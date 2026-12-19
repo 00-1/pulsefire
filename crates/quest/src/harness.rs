@@ -255,6 +255,22 @@ pub struct Driver {
     pub frame_hook: Option<fn(bool)>,
 }
 
+// Follow the displayed obstacle even while the judge is waiting for a
+// clock sample or has already advanced to the next one. Ease back over
+// half a second so a hold ray never teleports after contact.
+fn dodge_at(list: &[pulsefire_core::obstacle::Obstacle], display: i64) -> Vec3 {
+    let sec = i64::from(RATE);
+    let i = list.partition_point(|o| o.frame < display - sec / 2);
+    let Some(o) = list.get(i) else { return Vec3::ZERO };
+    let until = (o.frame - display) as f32 / RATE as f32;
+    let t = ((1.0 - until).min(0.5 + until) * 2.0).clamp(0.0, 1.0);
+    o.way_out() * (t * t * (3.0 - 2.0 * t))
+}
+
+fn shifted([x, y, z]: [f32; 3], delta: Vec3) -> [f32; 3] {
+    [x + delta.x, y + delta.y, z + delta.z]
+}
+
 impl Driver {
     /// A driver whose song bank has every song ready.
     pub fn new(profile: Profile) -> Driver {
@@ -325,12 +341,13 @@ impl Driver {
                 self.aim[h] = a;
             }
         }
-        let hands = [0, 1].map(|h| HandPose { pos: self.hands[h], rot: math::quat_look(self.aim[h]), valid: tracked[h] });
+        let motion = self.motion();
+        let hands = [0, 1].map(|h| HandPose { pos: shifted(self.hands[h], motion), rot: math::quat_look(self.aim[h]), valid: tracked[h] });
         let input = Input {
             t: self.t_ns as f64 / 1e9,
             now_ns: self.t_ns,
             display_ns: self.t_ns,
-            head: self.frozen_head.unwrap_or_else(|| self.head()),
+            head: self.frozen_head.unwrap_or_else(|| shifted(self.head, motion)),
             head_lost: self.frozen_head.is_some(),
             head_rot: math::QUAT_ID,
             yaw: 0.0,
@@ -366,14 +383,14 @@ impl Driver {
         i64::from(self.app.fe.profile.settings.get(key)) * i64::from(RATE) / 1000
     }
 
-    /// Where the player's head is: leaning or ducking as an obstacle comes
-    /// near, else at rest.
-    fn head(&self) -> [f32; 3] {
-        let Some((play, gen, _)) = self.app.running().filter(|_| self.dodges) else { return self.head };
-        let Some(o) = self.host.transport.origin_at(self.host.deck.mixer.stream_frame() - 1).filter(|o| o.gen == gen) else { return self.head };
-        let now = self.host.deck.mixer.stream_frame() - o.origin;
-        let w = play.judge.obstacles().dodge(now + self.offset_frames(pulsefire_game::Key::VisualOffset), RATE);
-        [self.head[0] + w.x, self.head[1] + w.y, self.head[2] + w.z]
+    fn motion(&self) -> Vec3 {
+        if !self.dodges || !self.app.playing() {
+            return Vec3::ZERO;
+        }
+        let Some((play, gen, _)) = self.app.running() else { return Vec3::ZERO };
+        let presented = self.host.deck.mixer.stream_frame();
+        let Some(o) = self.host.transport.origin_at(presented - 1).filter(|o| o.gen == gen) else { return Vec3::ZERO };
+        dodge_at(play.judge.obstacles().list(), presented - o.origin + self.offset_frames(pulsefire_game::Key::VisualOffset))
     }
 
     /// One display frame of audio and time with no app frame (the game is
@@ -449,6 +466,7 @@ impl Driver {
                 let now = presented - o.origin - self.offset_frames(pulsefire_game::Key::InputOffset);
                 let j = &play.judge;
                 let st = self.style;
+                let obstacles = if self.dodges && self.app.playing() { j.obstacles().list() } else { &[] };
                 // A new run, a fresh play (section loop) or a rewind: shoot again.
                 if self.fired_run.0 != gen || now < self.fired_run.1 || self.fired.len() != j.targets().len() {
                     self.fired.clear();
@@ -471,7 +489,9 @@ impl Driver {
                         };
                         why.push(format!("hand{hand} <- #{} {:?} {:?} @{} (busy {busy:?})", t.id, t.kind, t.role, t.frame));
                         busy[hand] = true;
-                        let o = self.hands[hand];
+                        // The trigger pose predates the display pose by the
+                        // fraction of this poll since the physical edge.
+                        let o = shifted(self.hands[hand], dodge_at(obstacles, display - (now - fire)));
                         let d = st.aim([c.x - o[0], c.y - o[1], c.z - o[2]], t.id, t.sub);
                         if aims_wide(o, d, [c.x, c.y, c.z], j.hit_radius(t)) {
                             wide.push((t.id, t.sub));
@@ -488,7 +508,7 @@ impl Driver {
                         if aim[h].is_none() {
                             let hold = &j.holds()[i];
                             let c = j.hold_cursor(hold, hold.start + st.hold_follow(display - hold.start));
-                            let o = self.hands[h];
+                            let o = shifted(self.hands[h], dodge_at(obstacles, display));
                             aim[h] = Some(st.biased([c.x - o[0], c.y - o[1], c.z - o[2]]));
                         }
                     }

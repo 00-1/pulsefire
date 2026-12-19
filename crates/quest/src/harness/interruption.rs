@@ -9,7 +9,7 @@ use pulsefire_core::{
 
 fn lose_view(d: &mut Driver, lc: &mut Lifecycle) -> i64 {
     let start = d.t_ns + STEP * NS_PER_FRAME;
-    d.frozen_head = Some(d.head());
+    d.frozen_head = Some(shifted(d.head, d.motion()));
     loop {
         let next = d.t_ns + STEP * NS_PER_FRAME;
         let live = lc.view_input(true, false, next, d.app.playing());
