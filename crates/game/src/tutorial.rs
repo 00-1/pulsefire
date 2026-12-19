@@ -195,14 +195,24 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
             }
         }
         Stage::Colours => {
-            let beats = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 13.0, 14.0, 15.0];
-            for (k, &b) in beats.iter().enumerate() {
-                let row = if k % 4 < 2 { 2.0 } else { 2.5 };
-                if k % 2 == 0 {
-                    d.tap(b, L, if k % 4 == 0 { 2 } else { 1 }, row);
-                } else {
-                    d.tap(b, R, if k % 4 == 1 { 4 } else { 5 }, row);
-                }
+            // After the two ghost shots, follow each hand out and back.
+            // End with a bar of switches. Never stack approaching targets
+            // on the same spot, even in the faster last bar.
+            let shots = [
+                (0, L, 2),
+                (2, R, 4),
+                (4, R, 5),
+                (6, L, 1),
+                (8, L, 2),
+                (10, R, 4),
+                (12, R, 5),
+                (13, L, 2),
+                (14, R, 4),
+                (15, L, 1),
+            ];
+            for (beat, kind, col) in shots {
+                let row = if matches!(col, 1 | 5) { 2.5 } else { 2.0 };
+                d.tap(beat as f32, kind, col, row);
             }
         }
         Stage::Holds => {
@@ -625,18 +635,39 @@ mod tests {
     use super::*;
     use pulsefire_core::judge::{Arena, Judge};
 
-    fn play_mines(chart: &Chart, seated: bool, hand: Hand, mut fire: impl FnMut(&Note) -> bool) -> ScoreState {
+    fn play_mines(
+        chart: &Chart,
+        seated: bool,
+        hand: Hand,
+        mut fire: impl FnMut(&Note) -> bool,
+    ) -> ScoreState {
+        play_taps(chart, seated, |_, n| fire(n).then_some(hand))
+    }
+
+    fn play_taps(
+        chart: &Chart,
+        seated: bool,
+        mut fire: impl FnMut(usize, &Note) -> Option<Hand>,
+    ) -> ScoreState {
         use pulsefire_core::{geom::Ray, judge::Shot};
 
         chart.validate().unwrap();
-        let arena = Arena { seated, ..Arena::default() };
+        let arena = Arena {
+            seated,
+            ..Arena::default()
+        };
         let mut judge = Judge::new(chart, 48_000, arena);
-        let origin = arena.head + v3(if hand == Hand::Left { -0.2 } else { 0.2 }, -0.3, -0.3);
         let mut shots = Vec::new();
-        for (note, t) in chart.notes.iter().zip(judge.targets()) {
-            if fire(note) {
+        for (i, (note, t)) in chart.notes.iter().zip(judge.targets()).enumerate() {
+            if let Some(hand) = fire(i, note) {
+                let origin =
+                    arena.head + v3(if hand == Hand::Left { -0.2 } else { 0.2 }, -0.3, -0.3);
                 let dir = judge.position(t, t.frame) - origin;
-                shots.push(Shot { frame: t.frame, hand, ray: Ray { origin, dir } });
+                shots.push(Shot {
+                    frame: t.frame,
+                    hand,
+                    ray: Ray { origin, dir },
+                });
             }
         }
         let mut out = Vec::new();
@@ -646,6 +677,25 @@ mod tests {
             score.apply(o);
         }
         score
+    }
+
+    #[test]
+    fn colours_require_reading_both_hands() {
+        let chart = stage_chart(Stage::Colours, 4);
+        for seated in [false, true] {
+            for [hand, other] in [[Hand::Left, Hand::Right], [Hand::Right, Hand::Left]] {
+                for alternate in [false, true] {
+                    let score = play_taps(&chart, seated, |i, _| {
+                        Some(if alternate && i % 2 == 1 { other } else { hand })
+                    });
+                    assert!(!passed(Stage::Colours, &score));
+                }
+            }
+            let score = play_taps(&chart, seated, |_, n| {
+                Some(if n.col < 3 { Hand::Left } else { Hand::Right })
+            });
+            assert_eq!(score.perfect, 10);
+        }
     }
 
     #[test]
