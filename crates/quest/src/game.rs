@@ -1980,11 +1980,11 @@ impl Play {
                 let u = from_u + (1.0 - from_u) * k as f32 / STEPS as f32;
                 let p = a(self.judge.hold_point(h, u));
                 line(scene, prev, p, 0.05 * live, [colour[0], colour[1], colour[2], bright]);
-                // A body in joints, thinner towards the tail.
+                // A body in joints, thinner and darker towards the tail.
                 let w = self.judge.radius * (0.62 - 0.3 * u) * live;
                 let mid = [0, 1, 2].map(|i| (prev[i] + p[i]) / 2.0);
                 scene.sightlines.trail(mid, w * 0.7);
-                let shade = if k % 2 == 0 { 1.0 } else { 0.6 };
+                let shade = crate::hold_tone::shade(k, STEPS);
                 scene.push(MeshId::Cube, mid, [w, w, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
                 prev = p;
             }
