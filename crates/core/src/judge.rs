@@ -103,7 +103,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   from its place at the start. Recorded head samples still judge as in 21.
 /// * 23: center confirmed clock jumps and hold suspect callback shots.
 ///   Recorded song frames still judge as in rules 22.
-pub const RULES: u16 = 23;
+/// * 24: recover missing shot poses at the observing sync before display.
+///   Recorded rays still judge as in rules 23.
+pub const RULES: u16 = 24;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

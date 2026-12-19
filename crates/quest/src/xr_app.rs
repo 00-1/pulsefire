@@ -1076,13 +1076,9 @@ unsafe fn run_vulkan(
                 if press.xr_to_mono.is_some() {
                     game.perf.edge_sync(mono_ns, press.seen_ns);
                 }
-                // Only raw XR times can locate a historical aim pose. With
-                // no timestamp, keep the valid display pose instead.
-                let pose = (press.edge > 0).then(|| xr::Time::from_nanos(press.edge))
-                    .and_then(|time| locate_hand(&hands.aim_spaces[h], &stage, time))
-                    .map(|(pose, _)| pose)
-                    .filter(|p| p.valid)
-                    .map_or(hand_poses[h], |p| p.tilted(tilt));
+                let pose = press.aim(t_display, pose, |t| {
+                    locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(t)).map(|(p, _)| p)
+                }).tilted(tilt);
                 shots.push(Shot { hand: h, pose, mono_ns });
             }
         }

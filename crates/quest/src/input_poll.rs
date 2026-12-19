@@ -17,6 +17,7 @@
 
 use std::collections::VecDeque;
 
+use crate::game::HandPose;
 use crate::trigger::{Edges, FireMode, Sample, Trigger};
 use pulsefire_game::Screen;
 
@@ -80,6 +81,25 @@ pub struct Press {
 }
 
 impl Press {
+    /// Prefer the edge. If history is missing, try one closer observation
+    /// before using the predicted hand. Use the offset from this poll even
+    /// if the frame thread has since acquired a different clock mapping.
+    pub fn aim(self, display: i64, predicted: HandPose, mut locate: impl FnMut(i64) -> Option<HandPose>) -> HandPose {
+        if self.edge > 0 {
+            if let Some(p) = locate(self.edge).filter(|p| p.valid) {
+                return p;
+            }
+        }
+        if let Some(sync) = self.xr_to_mono.and_then(|o| self.seen_ns.checked_sub(o)) {
+            if sync > self.edge.max(0) && sync < display {
+                if let Some(p) = locate(sync).filter(|p| p.valid) {
+                    return p;
+                }
+            }
+        }
+        predicted
+    }
+
     pub fn mono_ns(self) -> i64 {
         crate::xr_clock::mono_ns(self.edge, self.xr_to_mono, self.seen_ns)
     }
@@ -317,6 +337,41 @@ mod tests {
 
     const MS: i64 = 1_000_000;
     const UP: Sample = Sample { down: false, changed: false, last_change_time: 0 };
+
+    #[test]
+    fn missing_history_on_a_500_degree_per_second_swing() {
+        let hand = |t| HandPose {
+            valid: true,
+            rot: crate::math::quat_axis_angle([0., 1., 0.], ((t - 100 * MS) as f32 * 5e-7).to_radians()),
+            ..HandPose::default()
+        };
+        let press = Press { edge: 100 * MS, seen_ns: 604 * MS, xr_to_mono: Some(500 * MS), clicked: false };
+        let display = 120 * MS;
+        let predicted = hand(display);
+        let error = |p: HandPose| p.forward()[0].abs().asin().to_degrees();
+        assert!((error(predicted) - 10.).abs() < 0.001);
+        let recovered = press.aim(display, predicted, |t| (t > press.edge).then(|| hand(t)));
+        assert!((error(recovered) - 2.).abs() < 0.001);
+        let exact = press.aim(display, predicted, |t| {
+            assert_eq!(t, press.edge);
+            Some(hand(t))
+        });
+        assert_eq!(error(exact), 0.);
+    }
+
+    #[test]
+    fn failed_locates_never_repeat_or_guess_an_epoch() {
+        let p = Press { edge: 100, seen_ns: 604, xr_to_mono: Some(500), clicked: false };
+        for (offset, calls) in [(None, 1), (Some(504), 1), (Some(484), 1), (Some(500), 2)] {
+            let mut n = 0;
+            let pose = Press { xr_to_mono: offset, ..p }.aim(120, HandPose { valid: true, ..HandPose::default() }, |_| {
+                n += 1;
+                Some(HandPose::default())
+            });
+            assert!(pose.valid);
+            assert_eq!(n, calls);
+        }
+    }
 
     fn cfg() -> Config {
         Config { live: true, fire: FireMode::Trigger, point: None, click: true, xr_to_mono: Some(0) }
