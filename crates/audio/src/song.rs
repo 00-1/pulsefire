@@ -8,6 +8,7 @@ use crate::rng::Rng;
 use crate::synth::{midi_to_hz, Instr, Patch};
 use pulsefire_core::chart::{Chart, Difficulty, Hand, Note, NoteKind, Shape, HOLD_TICK};
 use pulsefire_core::tempo::{TempoChange, TempoMap, PPQ};
+use std::collections::BTreeSet;
 
 mod bursts;
 pub(crate) mod figures;
@@ -1234,11 +1235,15 @@ impl Song {
         // 1-2. Events at or above the threshold, one per tick (highest
         // salience, then instrument priority).
         let mut by_tick: Vec<&SeqEvent> = Vec::new();
+        let thin = diff != Difficulty::Easy && self.drop_is_thin();
         // In drops Easy also takes the tune's beats, and every other bar the
         // drums', or they feel like verses.
         let extra = |e: &SeqEvent| e.instr == self.spec.lead || (e.tick / BAR) % 2 == 1;
         let easy_drop = |e: &SeqEvent| diff == Difficulty::Easy && e.section == Section::Drop && e.salience >= 1 && e.tick % BEAT == 0 && extra(e);
-        let heard = |e: &SeqEvent| e.salience >= rules.salience || easy_drop(e);
+        // Where drops have no more to shoot at than verses, their quieter
+        // events count as well.
+        let thin_drop = |e: &SeqEvent| thin && e.section == Section::Drop && e.salience + 1 == rules.salience;
+        let heard = |e: &SeqEvent| e.salience >= rules.salience || easy_drop(e) || thin_drop(e);
         for e in self.events.iter().filter(|e| heard(e) && e.tick < self.end_tick() && chartable(e.instr)) {
             match by_tick.last_mut() {
                 Some(last) if last.tick == e.tick => {
@@ -1280,19 +1285,25 @@ impl Song {
             let mut added: Vec<usize> = Vec::new();
             for &i in &group {
                 let t = by_tick[i].tick;
-                if accepted.range((t + 1).saturating_sub(rules.any_gap)..t + rules.any_gap).next().is_none() {
+                // Beats are short in fast songs: hands need the time as well.
+                let near = |j: usize| (secs[j] - secs[i]).abs() < rules.any_secs - 1e-9;
+                let (before, after) = (accepted.range(..t).next_back(), accepted.range(t..).next());
+                let clear = |n: Option<(&u64, &usize)>| n.map_or(true, |(&u, &j)| u.abs_diff(t) >= rules.any_gap && !near(j));
+                if clear(before) && clear(after) {
                     accepted.insert(t, i);
                     added.push(i);
                 }
             }
             // Over the cap in some 2 s window: the set goes, unless only the
             // odd one out (a section's edge) is over.
-            let over: Vec<usize> = added.iter().copied().filter(|&i| densest_2s(&accepted, &secs, i) > rules.per_2s).collect();
+            let over: Vec<usize> = added.iter().copied().filter(|&i| densest_2s(&accepted, &secs, i) > rules.cap(by_tick[i].section)).collect();
             let drop = if 4 * over.len() > added.len() { &added } else { &over };
             for &i in drop {
                 accepted.remove(&by_tick[i].tick);
             }
         }
+
+        let doubles = self.doubles(diff, &rules, &places, &accepted.keys().copied().collect::<Vec<_>>());
 
         // 4. Hands and lanes, a four-bar phrase at a time. Hands take
         // turns, snares go to their own hand when there is time, and answers
@@ -1369,14 +1380,16 @@ impl Song {
             // Max angular jump between consecutive same-hand notes.
             if let Some((pc, pr)) = last_cell[hand] {
                 let dist = cell_sweep_deg((pc, pr), (col, row));
-                if dist > rules.max_jump {
-                    let k = rules.max_jump / dist;
+                let max_jump = rules.jump(ev.section);
+                if dist > max_jump {
+                    let k = max_jump / dist;
                     col = pc + ((col - pc) * k).trunc();
                     row = pr + ((row - pr) * k * 2.0).trunc() / 2.0;
                 }
             }
             last_cell[hand] = Some((col, row));
-            last = Some((secs[i], hand));
+            // Both hands take a double, so it is nobody's turn.
+            last = Some((secs[i], if doubles.contains(&tick) { 1 - hand } else { hand }));
             let kind = match crossed || unit(hash3(seed, k, 1)) < rules.coloured {
                 false => NoteKind::Any,
                 true if hand == 0 => NoteKind::Left,
@@ -1391,7 +1404,7 @@ impl Song {
         // Keep the sorted shot ticks before bursts fold their pips into
         // the head. A pip is still an occupied tick for mine clearance.
         let shots: Vec<_> = notes.iter().map(|n| n.tick).collect();
-        let mut notes = self.shape_pass(diff, seed, &rules, notes, srcs);
+        let mut notes = self.shape_pass(diff, seed, &rules, notes, srcs, &doubles);
 
         // 6. Mines on rests away from surrounding notes.
         let mut mines: Vec<Note> = Vec::new();
@@ -1445,6 +1458,39 @@ impl Song {
             radius: None,
             notes,
         }
+    }
+
+    /// True if the drops sound no more often than the busiest verse or
+    /// build (within a tenth): their weight is in the sound, not the rhythm.
+    fn drop_is_thin(&self) -> bool {
+        let per_bar = |kind: Section| {
+            let mut ticks: Vec<u64> = self.events.iter().filter(|e| e.salience >= 1 && chartable(e.instr) && e.section == kind).map(|e| e.tick).collect();
+            ticks.dedup();
+            let bars = self.bar_sections.iter().filter(|&&s| s == kind).count();
+            1000 * ticks.len() / bars.max(1)
+        };
+        10 * per_bar(Section::Drop) <= 11 * per_bar(Section::Verse).max(per_bar(Section::Build))
+    }
+
+    /// Beats that both hands shoot at once, in drops with few sounds to shoot
+    /// at: on Hard the backbeats in the second half of each phrase, on Expert
+    /// every beat but the downbeats. `ticks`: every shot of the chart.
+    fn doubles(&self, diff: Difficulty, rules: &Rules, places: &[Place], ticks: &[u64]) -> BTreeSet<u64> {
+        let in_drop = |t: u64| self.bar_sections.get((t / BAR) as usize) == Some(&Section::Drop);
+        let roomy = || {
+            let bars = self.bar_sections.iter().filter(|&&s| s == Section::Drop).count() as u64;
+            let cap = self.tempo.tick_to_seconds(bars * BAR) * rules.per_2s as f64 / 2.0;
+            (ticks.iter().filter(|&&t| in_drop(t)).count() as f64) < 0.75 * cap
+        };
+        let wanted = match diff {
+            Difficulty::Hard => self.drop_is_thin() || roomy(),
+            Difficulty::Expert => self.drop_is_thin(),
+            _ => false,
+        };
+        let expert = diff == Difficulty::Expert;
+        let on = |t: u64| in_drop(t) && (expert || places[(t / BAR) as usize].bar >= 2) && (t % TWO_BEATS == BEAT || expert && t % BAR == TWO_BEATS);
+        let alone = |i: usize| (i == 0 || ticks[i] - ticks[i - 1] >= HALF_BEAT) && ticks.get(i + 1).map_or(true, |t| t - ticks[i] >= HALF_BEAT);
+        (0..ticks.len()).filter(|&i| wanted && on(ticks[i]) && alone(i)).map(|i| ticks[i]).collect()
     }
 
     /// Bars of the last of several drops, which is charted on its own (none
@@ -1516,7 +1562,7 @@ impl Song {
     /// physically playable: a hold's hand has no coloured notes from its
     /// head until half a beat after its end, holds never overlap, and
     /// bursts and twins stay clear of hold windows.
-    fn shape_pass(&self, diff: Difficulty, seed: u64, rules: &Rules, mut notes: Vec<Note>, mut srcs: Vec<Src>) -> Vec<Note> {
+    fn shape_pass(&self, diff: Difficulty, seed: u64, rules: &Rules, mut notes: Vec<Note>, mut srcs: Vec<Src>, doubles: &BTreeSet<u64>) -> Vec<Note> {
         let sr = ShapeRules::for_difficulty(diff);
         // Holds.
         let mut holds: Vec<(u64, u64)> = Vec::new();
@@ -1594,7 +1640,7 @@ impl Song {
         let mut i = 0;
         while i < notes.len() {
             let n0 = notes[i];
-            let plain = |n: &Note| n.shape == Shape::Tap && n.kind != NoteKind::Mine && !in_hold(n.tick) && !crossover.contains(&n.tick);
+            let plain = |n: &Note| n.shape == Shape::Tap && n.kind != NoteKind::Mine && !in_hold(n.tick) && !crossover.contains(&n.tick) && !doubles.contains(&n.tick);
             if sr.max_pips >= 2 && i + 1 < notes.len() && plain(&n0) {
                 let step = notes[i + 1].tick - n0.tick;
                 let mut j = i + 1;
@@ -1620,7 +1666,12 @@ impl Song {
                 let key = srcs[i].key;
                 let tune_led = |run: &[Src]| 2 * run.iter().filter(|s| s.ev.instr == self.spec.lead).count() > run.len();
                 let plates = more.min(usize::from(sr.max_plates));
+                // The hand that shot it needs a moment before its next target.
+                let rested = notes.get(i + plates + 1).map_or(true, |n| {
+                    srcs[i + plates + 1].hand != srcs[i].hand || self.tempo.tick_to_seconds(n.tick) - self.tempo.tick_to_seconds(notes[i + plates].tick) >= RUN_SECS
+                });
                 if plates >= 1
+                    && rested
                     && matches!(step, HALF_BEAT | BEAT | TWO_BEATS)
                     && paced(plates, ARMOUR_STEP_SECS)
                     && unit(hash3(seed, key, 11)) < sr.armour_chance * eager
@@ -1687,26 +1738,29 @@ impl Song {
         // Shields on some of what is left, one side or the other.
         for (n, &key) in out.iter_mut().zip(&keys) {
             let eager = if boss.contains(&(n.tick / BAR)) { 1.6 } else { 1.0 };
-            let alone = n.shape == Shape::Tap && n.kind != NoteKind::Mine && !in_hold(n.tick) && n.tick % BAR != 0;
+            let alone = n.shape == Shape::Tap && n.kind != NoteKind::Mine && !in_hold(n.tick) && n.tick % BAR != 0 && !doubles.contains(&n.tick);
             if alone && unit(hash3(seed, key, 13)) < sr.guard_chance * eager {
                 n.shape = Shape::Guard { side: if hash3(seed, key, 14) % 2 == 0 { Hand::Left } else { Hand::Right } };
             }
         }
 
-        // Twins on bar downbeats with both hands free around them.
+        // Twins on bar downbeats with both hands free around them, and the
+        // doubles of a drop.
         let mut twins = 0;
         for i in 0..out.len() {
             let t = out[i].tick;
             let clear = (i == 0 || out[i - 1].end_tick() + BEAT / 2 <= t) && out.get(i + 1).map_or(true, |n| n.tick >= t + BEAT / 2);
-            if twins < sr.max_twins
+            let drop = self.bar_sections.get((t / BAR) as usize) == Some(&Section::Drop);
+            let double = doubles.contains(&t);
+            if (double || (twins < sr.max_twins && t % BAR == 0 && unit(hash3(seed, keys[i], 9)) < sr.twin_chance))
                 && out[i].shape == Shape::Tap
                 && out[i].kind != NoteKind::Mine
-                && t % BAR == 0
                 && clear
                 && !in_hold(t)
-                && unit(hash3(seed, keys[i], 9)) < sr.twin_chance
             {
-                let k = 1 + (hash3(seed, keys[i], 10) % u64::from(sr.twin_spread)) as u8;
+                // Arms wide is for drops.
+                let spread = if drop { sr.twin_spread } else { sr.twin_spread.min(2) };
+                let k = 1 + (hash3(seed, keys[i], 10) % u64::from(spread)) as u8;
                 out[i].kind = NoteKind::Any;
                 out[i].col = 3 - k;
                 // Hard and Expert: often one hand higher, the one whose turn it was.
@@ -1715,7 +1769,7 @@ impl Song {
                 let left_high = hands[i] == 0;
                 out[i].row = if left_high { high } else { low };
                 out[i].shape = Shape::Twin { col2: 3 + k, row2: if left_high { low } else { high } };
-                twins += 1;
+                twins += usize::from(!double);
             }
         }
         out
@@ -1911,7 +1965,11 @@ pub struct Rules {
     pub salience: u8,
     pub hand_gap: u64,
     pub any_gap: u64,
-    /// Max notes in any 2-second window (2x the notes/sec cap).
+    /// The least time between any two shots, seconds: 1/4 beats are quick in
+    /// a fast song.
+    pub any_secs: f64,
+    /// Max notes in any 2-second window (2x the notes/sec cap) of a drop;
+    /// [`Rules::cap`] has the others.
     pub per_2s: usize,
     pub coloured: f32,
     pub max_jump: f32,
@@ -1921,10 +1979,37 @@ pub struct Rules {
 impl Rules {
     pub fn for_difficulty(d: Difficulty) -> Rules {
         match d {
-            Difficulty::Easy => Rules { salience: 3, hand_gap: BEAT, any_gap: BEAT / 2, per_2s: 4, coloured: 0.0, max_jump: 24.0, mine_chance: 0.0 },
-            Difficulty::Normal => Rules { salience: 2, hand_gap: BEAT / 2, any_gap: BEAT / 4, per_2s: 7, coloured: 0.3, max_jump: 36.0, mine_chance: 0.0 },
-            Difficulty::Hard => Rules { salience: 1, hand_gap: BEAT / 4, any_gap: BEAT / 8, per_2s: 11, coloured: 0.6, max_jump: 60.0, mine_chance: 0.15 },
-            Difficulty::Expert => Rules { salience: 0, hand_gap: BEAT / 8, any_gap: BEAT / 16, per_2s: 16, coloured: 0.8, max_jump: 72.0, mine_chance: 0.35 },
+            Difficulty::Easy => Rules { salience: 3, hand_gap: BEAT, any_gap: BEAT / 2, any_secs: 0.25, per_2s: 4, coloured: 0.0, max_jump: 24.0, mine_chance: 0.0 },
+            Difficulty::Normal => Rules { salience: 2, hand_gap: BEAT / 2, any_gap: BEAT / 4, any_secs: 0.16, per_2s: 7, coloured: 0.3, max_jump: 36.0, mine_chance: 0.0 },
+            Difficulty::Hard => Rules { salience: 1, hand_gap: BEAT / 4, any_gap: BEAT / 8, any_secs: 0.075, per_2s: 11, coloured: 0.6, max_jump: 60.0, mine_chance: 0.15 },
+            Difficulty::Expert => Rules { salience: 0, hand_gap: BEAT / 8, any_gap: BEAT / 16, any_secs: 0.055, per_2s: 16, coloured: 0.8, max_jump: 72.0, mine_chance: 0.35 },
+        }
+    }
+}
+
+impl Rules {
+    /// Drops are the peak of a song: what leads up to them asks for less.
+    fn share(section: Section) -> usize {
+        match section {
+            Section::Drop => 100,
+            Section::Verse | Section::Build => 65,
+            Section::Intro | Section::Outro => 60,
+            Section::Break => 50,
+        }
+    }
+
+    /// Max notes in any 2-second window of a section.
+    pub fn cap(&self, section: Section) -> usize {
+        (self.per_2s * Rules::share(section) + 50) / 100
+    }
+
+    /// Furthest one hand moves between two shots in a section, degrees. Easy
+    /// and Normal have little to take away.
+    pub fn jump(&self, section: Section) -> f32 {
+        match section {
+            Section::Drop => self.max_jump,
+            _ if self.max_jump <= 36.0 => self.max_jump,
+            _ => self.max_jump * Rules::share(section).max(60) as f32 / 100.0,
         }
     }
 }
@@ -2170,7 +2255,8 @@ mod tests {
                         }
                         Shape::Twin { .. } => {
                             totals[d as usize][2] += 1;
-                            assert_eq!(n.tick % BAR, 0);
+                            let backbeat = d >= Difficulty::Hard && n.tick % BEAT == 0 && song.bar_sections.get((n.tick / BAR) as usize) == Some(&Drop);
+                            assert!(n.tick % BAR == 0 || backbeat, "{} {d:?}: twin at {}", spec.id, n.tick);
                         }
                         Shape::Armour { n: more, step } => {
                             totals[d as usize][3] += 1;
@@ -2418,7 +2504,11 @@ mod tests {
                     while secs[hi] - secs[lo] >= 2.0 {
                         lo += 1;
                     }
-                    assert!(hi - lo + 1 <= r.per_2s, "{} {d:?}: density at {:.2}s", spec.id, secs[hi]);
+                    // A window inside one section has that section's cap.
+                    let sec = |n: &Note| song.bar_sections.get((n.tick / BAR) as usize).copied().unwrap_or(Outro);
+                    let cap = if (lo..=hi).all(|i| sec(real[i]) == sec(real[hi])) { r.cap(sec(real[hi])) } else { r.per_2s };
+                    assert!(hi - lo + 1 <= cap, "{} {d:?}: density at {:.2}s", spec.id, secs[hi]);
+                    assert!(hi == 0 || secs[hi] - secs[hi - 1] >= r.any_secs - 1e-6, "{} {d:?}: too quick at {:.2}s", spec.id, secs[hi]);
                 }
                 // Share over single enemies: twins and mixed bursts are hand-neutral by design.
                 let taps: Vec<&&Note> = real.iter().filter(|n| !matches!(n.shape, Shape::Twin { .. } | Shape::Burst { .. } | Shape::Hold { .. })).collect();

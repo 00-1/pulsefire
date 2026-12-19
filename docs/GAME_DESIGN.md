@@ -81,7 +81,7 @@ Walls and beams ride in with the land and reach the player on a beat (`core/src/
 * Hold tube radius is max(0.30 m, the difficulty hit radius), so Easy's tube is never narrower than its targets. The ray must follow a cursor moving along the path at constant speed from head time to end time.
 * A broken hold resets combo and multiplier, ends the Full Combo and costs half a Miss of health; its remaining ticks count 0 accuracy. Pips cost or earn half a note's health.
 * The multiplier streak counts taps, heads and Twins; pips and held ticks add combo and points (at the current multiplier) but not streak.
-* Auto-charter: holds come from pads and leads of at least one beat; the holding hand gets no coloured notes until half a beat after the end, and the free hand gets notes at least a quarter beat apart. Bursts come from evenly spaced runs. Twins sit on bar downbeats with both hands free. Easy: up to 4 straight holds and a few armoured targets.
+* Auto-charter: holds come from pads and leads of at least one beat; the holding hand gets no coloured notes until half a beat after the end, and the free hand gets notes at least a quarter beat apart. Bursts come from evenly spaced runs. Twins sit on bar downbeats with both hands free, and in some drops on other beats (§5). Easy: up to 4 straight holds and a few armoured targets.
 
 **Hit volumes.** A hit volume is a sphere at the target's position evaluated at the corrected shot time. Its radius is larger than the visual shell, and aim is pass/fail (it does not grade):
 
@@ -165,8 +165,9 @@ Pips, splitter shards and extra armour hits apply half the listed note change. A
 | --- | --- | --- | --- | --- |
 | Minimum same-hand spacing | 1 beat | 1/2 | 1/4 | 1/8 (1/16 inside bursts) |
 | Minimum any-hand spacing | 1/2 | 1/4 | 1/8 | 1/16 |
+| and at least, whatever the tempo | 250 ms | 160 ms | 75 ms | 55 ms |
 | Salience threshold | 3 | 2 | 1 | 0 |
-| Notes/sec cap (1 s window) | 2.0 | 3.5 | 5.5 | 8.0 |
+| Notes/sec cap in drops (over 2 s) | 2.0 | 3.5 | 5.5 | 8.0 |
 | Hand-coloured share | 0% (all Pulse) | 30% | 60% | 80% |
 | Armoured / splitters / shielded | 1 extra hit / none / none | 1 extra hit / yes / few | ≤2 extra / yes / yes | ≤2 extra / yes / yes |
 | Twins / bursts / holds / mines | none / none / ≤4 / none | few / 2–3 pips / yes / none | yes / ≤5 pips / yes / light | yes / ≤8 pips / yes / yes |
@@ -196,6 +197,17 @@ The **auto-charter** is a deterministic function of (song seed, difficulty):
 7. Aim each burst toward the next target on its starting side within two beats. Try eight directions at half a cell per pip. Keep the inward sweep unless a clear path shortens the return or clears an overlap at equal distance. Check every pip against heads, both twin halves and mines through one beat after the burst, leaving half a cell of space on new paths.
 
 8. On Easy and Normal, the first armoured target, hold, twin and so on comes alone: no single target within two beats of it.
+
+**The drop is the peak.** Outside drops a chart gets less (`Rules::cap`, `Rules::jump`):
+
+| | Drop | Verse, build | Intro, outro | Break |
+| --- | --- | --- | --- | --- |
+| Share of the notes/sec cap | 100% | 65% | 60% | 50% |
+| Share of the angular jump, Hard and Expert | 100% | 65% | 60% | 60% |
+
+Twins also open only two columns a side outside drops. Some drops are big in sound but have few notes. If a song's drops have at most a tenth more notes per bar than its busiest verse or build, they also take events one salience lower (not on Easy). Both hands then shoot together as twins: on Expert on every beat but the downbeats, on Hard on the backbeats in the second half of each phrase. Hard does that too where its drops use less than three quarters of the cap.
+
+The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every shot, more for a far or quick one, and recovers in between. A test on every song but the tutorial's holds the charts to it: no other section is harder than the drops (Easy may tie), each difficulty is at least 1.25 times the one below, and the hardest song is at most 2.3 times the easiest at the same difficulty. The numbers compare charts; no player has been measured.
 
 **Choreography** (`audio/src/song/figures.rs`). Every two bars have a figure for both hands. Each song goes through all seven in an order of its own. The same two bars of a verse or drop keep their figure when they come back, answers mirror it, and the second eight bars of a long section have others. The first drop always has a crossover.
 

@@ -95,8 +95,10 @@ fn main() {
     let _ = writeln!(report, "|---|---|---|---|---|---|---|---|");
     let mut flow = String::from(pulsefire_audio::flow::HEADER);
     let mut sections = String::from(pulsefire_audio::flow::SECTION_HEADER);
-    for (rows, flows, by_section) in per_song(|spec| {
-        let (mut report, mut flow, mut sections) = (String::new(), String::new(), String::new());
+    let mut ratings = String::from(pulsefire_audio::flow::RATING_HEADER);
+    for (rows, flows, by_section, rated) in per_song(|spec| {
+        let (mut report, mut flow, mut sections, mut ratings) = (String::new(), String::new(), String::new(), String::new());
+        let mut below = None;
         let song = Song::generate(spec);
         for d in Difficulty::ALL {
             // The chart the game plays: an authored override when one fits.
@@ -107,6 +109,9 @@ fn main() {
             std::fs::write(out.join("charts").join(format!("{}-{}.pfc", spec.id, d.name())), chart.to_text()).expect("write chart");
             flow.push_str(&pulsefire_audio::flow::row(&song, &chart));
             sections.push_str(&pulsefire_audio::flow::section_row(&song, &chart));
+            let rating = pulsefire_core::rating::rate(&chart);
+            ratings.push_str(&pulsefire_audio::flow::rating_row(&song, &chart, &rating, below));
+            below = Some(rating.total);
             let res: Vec<String> = [Bot::PERFECT, Bot::GOOD, Bot::NOVICE]
                 .iter()
                 .map(|&b| {
@@ -125,15 +130,17 @@ fn main() {
                 res.join(" | ")
             );
         }
-        (report, flow, sections)
+        (report, flow, sections, ratings)
     }) {
         report.push_str(&rows);
         flow.push_str(&flows);
         sections.push_str(&by_section);
+        ratings.push_str(&rated);
     }
 
     report.push_str(&flow);
     report.push_str(&sections);
+    report.push_str(&ratings);
 
     // Offline render of the first 40 s of three songs, with mixer timing.
     let _ = writeln!(report, "\n## Mixer render timing (block = 192 frames = 4 ms at 48 kHz)\n");

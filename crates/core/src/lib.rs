@@ -13,6 +13,7 @@ pub mod judge;
 pub mod modifier;
 pub mod obstacle;
 pub mod pace;
+pub mod rating;
 pub mod replay;
 pub mod score;
 pub mod sha256;

@@ -6,6 +6,7 @@
 use crate::song::figures;
 use crate::song::{Section, Song};
 use pulsefire_core::chart::{Chart, Note, NoteKind, Shape};
+use pulsefire_core::rating::Rating;
 use pulsefire_core::tempo::PPQ;
 use std::collections::HashMap;
 
@@ -179,6 +180,30 @@ pub fn section_row(song: &Song, c: &Chart) -> String {
     format!("| {} | {} | {} | {} |\n", c.song, c.difficulty.name(), rates.join(" | "), holds.map(|h| h.to_string()).join(" | "))
 }
 
+/// Title and head of the rating table, for [`rating_row`]s.
+pub const RATING_HEADER: &str = "\n## Chart rating\n\nEffort of aiming and of pulling the trigger (`core/src/rating.rs`); only comparisons mean anything. Step: times the difficulty below. Then the hard part (mean of the top fifth) of each kind of section.\n\n| song | difficulty | rating | aim | tap | step | intro | build | verse | break | drop | last drop |\n|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n";
+
+/// The hard part of one kind of section, `None` without any. The last of
+/// several drops counts on its own with `finale`.
+pub fn strain(song: &Song, r: &Rating, kind: Section, finale: bool) -> Option<f64> {
+    let last = song.finale_bars();
+    let within = |t: f64| {
+        let b = (song.tempo.beat_at_seconds(t).max(0.0) / 4.0) as usize;
+        song.bar_sections.get(b) == Some(&kind) && last.contains(&b) == finale
+    };
+    let any = song.bar_sections.iter().enumerate().any(|(b, s)| *s == kind && last.contains(&b) == finale);
+    any.then(|| r.strain(within))
+}
+
+/// One chart's line of the rating table. `below`: the rating of the next
+/// easier difficulty.
+pub fn rating_row(song: &Song, c: &Chart, r: &Rating, below: Option<f64>) -> String {
+    let cell = |kind, finale| strain(song, r, kind, finale).map_or("-".into(), |s| format!("{s:.1}"));
+    let parts = [Section::Intro, Section::Build, Section::Verse, Section::Break, Section::Drop].map(|k| cell(k, false));
+    let step = below.map_or("-".into(), |b| format!("{:.2}", r.total / b));
+    format!("| {} | {} | {:.1} | {:.1} | {:.1} | {step} | {} | {} |\n", c.song, c.difficulty.name(), r.total, r.aim, r.tap, parts.join(" | "), cell(Section::Drop, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +233,34 @@ mod tests {
             }
         }
         assert!(follow.0 / follow.1 as f32 >= 0.65, "the tune is followed on {follow:?}");
+    }
+
+    /// In every song the hard part is a drop, every difficulty is a clear
+    /// step up from the one below, and its name means about the same in all.
+    #[test]
+    fn drops_are_the_peak_and_difficulties_step_up() {
+        let mut totals = vec![Vec::new(); Difficulty::ALL.len()];
+        for spec in CATALOGUE.iter().filter(|s| !s.tutorial) {
+            let song = Song::generate(*spec);
+            let mut below = None;
+            for (i, d) in Difficulty::ALL.into_iter().enumerate() {
+                let r = pulsefire_core::rating::rate(&song.chart(d));
+                let of = |k, finale| strain(&song, &r, k, finale).unwrap_or(0.0);
+                let drop = of(Section::Drop, false).max(of(Section::Drop, true));
+                for k in [Section::Intro, Section::Build, Section::Verse, Section::Break] {
+                    // Easy has few shots anywhere: a tie will do.
+                    assert!(drop >= 0.97 * of(k, false), "{} {d:?}: {k:?} {:.1} over the drop's {drop:.1}", spec.id, of(k, false));
+                }
+                if let Some(b) = below {
+                    assert!(r.total >= 1.25 * b, "{} {d:?}: {:.1} after {b:.1}", spec.id, r.total);
+                }
+                below = Some(r.total);
+                totals[i].push(r.total);
+            }
+        }
+        for (d, t) in Difficulty::ALL.into_iter().zip(&totals) {
+            let (low, high) = t.iter().fold((f64::MAX, 0.0f64), |(a, b), &x| (a.min(x), b.max(x)));
+            assert!(high <= 2.3 * low, "{d:?}: from {low:.1} to {high:.1}");
+        }
     }
 }
