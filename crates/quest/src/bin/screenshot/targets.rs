@@ -1,0 +1,182 @@
+//! How well targets, mines and slugs stand out from the land and sky behind
+//! them, in every song. Each is measured as the player sees it on its way
+//! in: the same moment is drawn with and without it, and the part that
+//! changed is compared with what it covers.
+use super::*;
+use legible::luma;
+use pulsefire::game::PulseTrack;
+use pulsefire_core::chart::Chart;
+use pulsefire_core::judge::Arena;
+use pulsefire_core::obstacle::Level;
+
+/// Seconds before its beat at which a target counts: later it is being shot,
+/// earlier nobody has to pick it out yet.
+const LOOK_SECS: std::ops::Range<f32> = 0.1..0.8;
+/// Moments per song, as percent of its notes. Verses, breaks and drops.
+const MOMENTS: [usize; 8] = [4, 16, 28, 40, 52, 64, 78, 92];
+
+/// What one thing adds to an eye's picture.
+struct Seen {
+    /// WCAG contrast of its brightest fifth, or its darkest if that is more.
+    ratio: f32,
+    /// Distance in hue and lightness of its average colour (OKLab; 0.02 is
+    /// the least anyone can tell side by side).
+    colour: f32,
+    /// Side of the picture's square that shows it: middle and half width.
+    at: [usize; 3],
+}
+
+pub(super) fn stand_out(cam: &mut Camera, out: &Path) {
+    let profile = Profile::default();
+    let temp = std::env::temp_dir().join("targets.png");
+    let mut weak = Vec::new();
+    for spec in pulsefire_audio::song::CATALOGUE {
+        let song = Song::generate(spec);
+        let pulses = PulseTrack::from_song(&song);
+        let chart = song.chart(Difficulty::Hard);
+        let view = pulsefire::app::view_of(&profile, spec.id);
+        let mut draw = |chart: &Chart, obstacles: Level, frame: i64| {
+            let mut play = Play::with_arena(chart, RATE, Arena { obstacles, ..Arena::default() });
+            play.view = view;
+            let t = frame as f64 / f64::from(RATE);
+            let mut scene = Scene::default();
+            play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), Some(&pulses), false, &[HandPose::default(); 2], &mut scene);
+            let mut rgba = Vec::new();
+            cam.draw(&scene, Some(&temp), |p| rgba.extend_from_slice(p));
+            (play, rgba)
+        };
+        // Only what comes after the moment, so that nothing counts as missed.
+        let after = |tick: u64| {
+            let mut c = chart.clone();
+            c.notes.retain(|n| n.tick > tick);
+            c
+        };
+        let mut seen: [Vec<Seen>; 3] = Default::default();
+        let mut worst: Option<(f32, Vec<u8>)> = None;
+        for percent in MOMENTS {
+            let tick = chart.notes[chart.notes.len() * percent / 100].tick;
+            let frame = chart.tempo.tick_to_frame(tick, RATE);
+            let (play, with) = draw(&after(tick), Level::Off, frame);
+            let (_, without) = draw(&after(u64::MAX), Level::Off, frame);
+            for i in play.judge.visible_range(frame) {
+                let tg = play.judge.targets()[i];
+                let left = (tg.frame - frame) as f32 / RATE as f32;
+                if !LOOK_SECS.contains(&left) {
+                    continue;
+                }
+                let kind = usize::from(tg.kind == NoteKind::Mine);
+                for eye in 0..2 {
+                    let Some(s) = look(&with, &without, eye, play.seen_at(&tg, frame), play.judge.radius * tg.radius_scale) else { continue };
+                    if kind == 0 && worst.as_ref().is_none_or(|w| s.ratio < w.0) {
+                        worst = Some((s.ratio, crop(&with, eye, s.at)));
+                    }
+                    seen[kind].push(s);
+                }
+            }
+        }
+        // Slugs half way in, against the same moment without them.
+        let slugs: Vec<_> = Play::with_arena(&chart, RATE, Arena { obstacles: Level::Full, ..Arena::default() })
+            .judge.obstacles().list().iter().filter(|o| o.is_slug()).copied().collect();
+        for o in slugs.iter().step_by(slugs.len().div_ceil(6).max(1)) {
+            let frame = (o.frame + o.fired(RATE)) / 2;
+            let Some(at) = o.slug_at(frame, RATE) else { continue };
+            let (_, with) = draw(&chart, Level::Full, frame);
+            let (_, without) = draw(&chart, Level::Off, frame);
+            let at = [HEAD[0] + at.x, HEAD[1] + at.y, HEAD[2] + at.z];
+            seen[2].extend((0..2).filter_map(|eye| look(&with, &without, eye, at, 0.25)));
+        }
+        for (name, seen) in ["target", "mine", "slug"].into_iter().zip(seen) {
+            if seen.is_empty() {
+                continue;
+            }
+            let part = |of: fn(&Seen) -> f32, div: usize| {
+                let mut v: Vec<f32> = seen.iter().map(of).collect();
+                v.sort_unstable_by(f32::total_cmp);
+                v[v.len() / div]
+            };
+            let low = part(|s| s.ratio, 10);
+            println!("stand-out {} {name}: {} seen, contrast p10 {low:.1} median {:.1}, colour p10 {:.2} median {:.2}",
+                spec.id, seen.len(), part(|s| s.ratio, 2), part(|s| s.colour, 10), part(|s| s.colour, 2));
+            if low < 3.0 {
+                weak.push(format!("{} {name} {low:.1}", spec.id));
+            }
+        }
+        if let Some((_, rgba)) = worst {
+            write_stereo_png(&out.join(format!("faintest-{}.png", spec.id)), &rgba, EYE);
+        }
+    }
+    println!("stand-out under 3:1: {weak:?}");
+}
+
+/// The pixels that the thing of `radius` metres at `at` changes, against
+/// what they show without it. None if it is out of view or hidden.
+fn look(with: &[u8], without: &[u8], eye: usize, at: [f32; 3], radius: f32) -> Option<Seen> {
+    let size = EYE as usize;
+    let place = |p: [f32; 3]| {
+        let [x, y, _, w] = math::transform(&eyes()[eye], p);
+        (w > 0.0).then(|| [(x / w * 0.5 + 0.5) * EYE as f32, (y / w * 0.5 + 0.5) * EYE as f32])
+    };
+    let [cx, cy] = place(at)?;
+    let r = (place([at[0], at[1] + radius, at[2]])?[1] - cy).abs().max(2.0);
+    if cx < r || cy < r || cx + r >= EYE as f32 || cy + r >= EYE as f32 {
+        return None;
+    }
+    let (mut new, mut old) = (Vec::new(), Vec::new());
+    for y in (cy - r) as usize..=(cy + r) as usize {
+        for x in (cx - r) as usize..=(cx + r) as usize {
+            if (x as f32 - cx).powi(2) + (y as f32 - cy).powi(2) > r * r {
+                continue;
+            }
+            let i = (eye * size * size + y * size + x) * 4;
+            let (a, b) = (&with[i..i + 3], &without[i..i + 3]);
+            old.push([b[0], b[1], b[2]]);
+            if (0..3).any(|k| a[k].abs_diff(b[k]) > 12) {
+                new.push([a[0], a[1], a[2]]);
+            }
+        }
+    }
+    if new.len() < 8 {
+        return None;
+    }
+    let mut lit: Vec<f32> = new.iter().map(|p| luma(p)).collect();
+    lit.sort_unstable_by(f32::total_cmp);
+    let behind = old.iter().map(|p| luma(p)).sum::<f32>() / old.len() as f32 + 0.05;
+    let (dark, bright) = (lit[lit.len() / 10] + 0.05, lit[lit.len() * 9 / 10] + 0.05);
+    let [a, b] = [lab(&new), lab(&old)];
+    Some(Seen {
+        ratio: (bright / behind).max(behind / dark),
+        colour: (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt(),
+        at: [cx as usize, cy as usize, (r * 6.0) as usize],
+    })
+}
+
+/// Average colour in OKLab.
+fn lab(pixels: &[[u8; 3]]) -> [f32; 3] {
+    let mut rgb = [0.0f32; 3];
+    for p in pixels {
+        for k in 0..3 {
+            rgb[k] += (f32::from(p[k]) / 255.0).powf(2.2) / pixels.len() as f32;
+        }
+    }
+    let [r, g, b] = rgb;
+    let l = (0.4122 * r + 0.5363 * g + 0.0815 * b).cbrt();
+    let m = (0.2119 * r + 0.6807 * g + 0.1074 * b).cbrt();
+    let s = (0.0883 * r + 0.2817 * g + 0.6300 * b).cbrt();
+    [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.9780 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s]
+}
+
+/// The surroundings of a thing, enlarged to a whole eye, beside the whole view.
+fn crop(rgba: &[u8], eye: usize, [cx, cy, half]: [usize; 3]) -> Vec<u8> {
+    let size = EYE as usize;
+    let half = half.clamp(24, size / 2);
+    let (x0, y0) = (cx.clamp(half, size - half) - half, cy.clamp(half, size - half) - half);
+    let layer = &rgba[eye * size * size * 4..][..size * size * 4];
+    let mut out = layer.to_vec();
+    for y in 0..size {
+        for x in 0..size {
+            let i = ((y0 + y * 2 * half / size) * size + x0 + x * 2 * half / size) * 4;
+            out.extend_from_slice(&layer[i..i + 4]);
+        }
+    }
+    out
+}

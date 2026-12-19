@@ -9,6 +9,8 @@
 mod dither;
 #[path = "screenshot/legible.rs"]
 mod legible;
+#[path = "screenshot/targets.rs"]
+mod targets;
 
 use std::path::{Path, PathBuf};
 
@@ -574,6 +576,7 @@ unsafe fn run(out: &Path) {
         ("lesson", lesson_demos),
         ("aftermath", aftermath_gallery),
         ("score", legible::digits),
+        ("targets", targets::stand_out),
     ];
     assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.iter().enumerate() {
