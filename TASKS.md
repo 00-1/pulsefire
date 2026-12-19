@@ -45,6 +45,16 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## From cloud agents
+- [ ] Before pass F1 (any worker, S): apply the synth patch in docs/research/cloud-20261219-0505.md. It adds PolyBLEP saw and pulse, a tuning allpass for the Karplus-Strong pluck, and retriggers that attack from the current level. Add its two tests (pluck within 3 cents over MIDI 59-100, no drop to silence on a mono retrigger). Plucks are currently out of tune by +4 to +68 cents in every song. Sandbox: audio tests pass, LUFS unchanged, charts byte-identical; CI not yet run.
+- [ ] Before F1 (any worker, S): a 30 Hz high-pass on the music bus (`Biquad2::highpass`, `mixer.rs:216`). Move the Bass sub-octave (`synth.rs:411`) and the Reese sub sine (`:419`) from `f*0.5` to `f` for low roots. Up to 17% of Ember Relay's energy is below 45 Hz. Re-trim LUFS with the sim.
+- [ ] Before F1 (any worker, M): one shared send reverb (8-line Householder FDN, sketch in cloud-20261219-0505 §A). Add per-`Instr` reverb sends, a 250 Hz high-pass on the send and RT60 1.6 s. Add a sim check that the tail decays and re-trim LUFS.
+- [ ] Music-only lookahead limiter (1.5 ms, −1 dBFS) before the SFX are summed, and `soft_clip` made linear below 0.9 (`mixer.rs:701`). First confirm how the 72-frame delay interacts with the audio clock stamp. M.
+- [ ] Remove the DC offset of the PWM Pulse (`synth.rs:427`) and fade instruments over their last 10 ms (`synth.rs:583`). S.
+- [ ] Metallic hats (squares at 808-style ratios plus a TPT band-pass) with velocity and decay variation (`synth.rs:404`). S.
+- [ ] Pan pad notes by their index in the chord (`song.rs:1137`), not by note parity, and fade in the Lead vibrato (`synth.rs:461`). S.
+- [ ] Decorative humanisation: hat velocity ±8%, ±2 ms jitter, optional 54% swing on Straight grooves. Never move salience ≥ 1 events; check that `sim-out/charts` is unchanged. S.
+- [ ] Open a music-only filter across each Build and snap it open on the drop downbeat (`MasterFilter` or a new music filter). S to M.
+- [ ] Only if A4 shows late callbacks on the headset: compute `tan` in `svf_lp` once per block, replace `exp` decays with per-voice multipliers, and move the 2 KB `ks` buffers out of `Voice`. M.
 - [ ] **Fun check (owner, 10 min, before block A).** Play the tutorial, then Ember Relay and Copper Circuit on Normal. Note whether it was fun, the flattest moment, how comfortable the ride was, and whether the mines read clearly. Any worker (XS): add this check as block 0.5 at the top of `docs/OWNER_HEADSET_PASS.md`. ([report](docs/plans/cloud-20261219-0451.md))
 - [ ] **Pause log tooling (workers).** No new A4 or latency log-tooling tasks until a real `pf-session.log` arrives. Spend the time on M-FUN. ([report](docs/plans/cloud-20261219-0451.md))
 - [ ] **Twin first half (S).** In the `Part::TwinHalf` branch (`quest/src/game.rs:1169`): shatter at 0.5 force plus `Sfx::HitGreat` at gain 0.4. For the pair: 1.5× debris, a haptic on both hands, a ring at the midpoint. Test: the first half produces debris. ([report](docs/plans/cloud-20261219-0451.md))
