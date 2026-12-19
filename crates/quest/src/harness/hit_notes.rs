@@ -102,3 +102,26 @@ fn a_replay_rings_its_perfects_on_the_beat() {
     assert!(t.on_beat > 15);
     assert_eq!((t.late, t.cut), (0, 0));
 }
+
+/// A twin is one chord: both halves on the beat, no second sound.
+#[test]
+fn a_twin_rings_once_on_the_beat() {
+    use pulsefire_core::judge::{Judgement, Part, Role};
+    let mut d = start(Difficulty::Hard, BotStyle { aim_ahead_ms: 80.0, ..BotStyle::default() }, 30);
+    let first = d.app.running().unwrap().0.judge.targets().iter().find(|t| matches!(t.role, Role::TwinHalf { .. })).expect("a twin").frame;
+    d.bot_until(90 * 120, |d| d.app.running().is_none_or(|(_, _, f)| f >= first - 24_000));
+    let (before, tally) = (d.host.hits, d.app.hits.tally);
+    let mut twins = 0;
+    let mut hits = 0;
+    while twins == 0 {
+        d.bot_step();
+        for o in d.app.running().unwrap().0.outcomes() {
+            twins += u32::from(o.part == Part::TwinHalf);
+            hits += u32::from(o.part != Part::TwinHalf && o.judgement == Judgement::Perfect && !matches!(o.part, Part::Tick(_)));
+        }
+    }
+    d.bot_until(9, |_| false);
+    assert_eq!(d.app.hits.tally.on_beat - tally.on_beat, hits);
+    assert_eq!((d.app.hits.tally.late, d.app.hits.tally.cut), (tally.late, tally.cut));
+    assert_eq!(d.host.hits, before, "a sound beside the chord");
+}

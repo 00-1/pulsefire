@@ -174,6 +174,8 @@ pub struct SimHost {
     pub cues: usize,
     /// Perfects sounded as they were judged, not on their beat.
     pub perfects: usize,
+    /// Hit sounds of any grade among the cues.
+    pub hits: usize,
     /// Perfects ring on their beat where they can.
     pub on_beat: bool,
     /// Set to Some before play to capture the last profile write. Leave
@@ -200,6 +202,7 @@ impl Host for SimHost {
     }
     fn cue(&mut self, cue: Cue) {
         self.cues += 1;
+        self.hits += usize::from(matches!(cue, Cue::Sfx(c) if c.sfx.is_hit()));
         self.perfects += usize::from(matches!(cue, Cue::Sfx(c) if c.sfx == pulsefire_audio::synth::Sfx::HitPerfect));
     }
     fn save_profile(&mut self, _player: usize, p: &Profile) {
@@ -296,7 +299,7 @@ impl Driver {
         app.wait_for_songs();
         Driver {
             app,
-            host: SimHost { day: 20_805, transport, deck, cues: 0, perfects: 0, on_beat: true, saved_profile: None, replays: Vec::new() },
+            host: SimHost { day: 20_805, transport, deck, cues: 0, perfects: 0, hits: 0, on_beat: true, saved_profile: None, replays: Vec::new() },
             scene: Scene::default(),
             peak: (0, 0),
             t_ns: 1_000_000_000,

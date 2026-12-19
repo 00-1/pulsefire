@@ -713,7 +713,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 * So the note of every target is filed with the mixer 350 ms ahead. It starts on the target's exact sample if a hand that may shoot it is on it at that moment, as the mixer sees it.
 * A Perfect keeps that note and gets no other. Anything else cuts it: Great, Good and Miss sound when they are judged, as does a Perfect whose hand arrived too late. The click, haptics and everything drawn always stay with the trigger.
-* Twins wait for both hands, so they sound when judged. WATCH knows its shots and rings them all on the beat.
+* A twin files one chord, for when both hands are on their halves. WATCH knows its shots and rings them all on the beat.
 * Judging, scores and replays do not change. `adb shell setprop debug.pulsefire.hitbody off` (then restart) turns it off. The log counts each run: `hit notes on_beat= late= cut=`.
 
 **Feedback never masks the beat:**
