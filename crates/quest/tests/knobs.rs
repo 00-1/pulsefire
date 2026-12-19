@@ -9,8 +9,7 @@ use pulsefire_core::knobs::{self, Knob};
 use pulsefire_game::profile::Record;
 use pulsefire_game::{Act, Profile, Screen};
 
-/// Song 1 to 4 in the setlist, one per difficulty: holds, twins, armour,
-/// mines, obstacles and a boss are all among them.
+/// The first four songs of the setlist. No Expert: it needs a Hard clear first.
 const CHARTS: [(usize, Difficulty); 4] = [(0, Difficulty::Easy), (1, Difficulty::Normal), (2, Difficulty::Hard), (3, Difficulty::Hard)];
 
 fn open_profile() -> Profile {
