@@ -219,7 +219,10 @@ def shoot(headset, secs):
     hands = (LEFT, RIGHT)
     n = 0
     while time.time() < end:
-        headset.press(f"{hands[n % 2]}/trigger/value", 60)
+        path = f"{hands[n % 2]}/trigger/value"
+        headset.say(f"set {path} 0.30")
+        time.sleep(0.060)
+        headset.say(f"set {path} 0")
         time.sleep(0.15)
         n += 1
 
@@ -254,6 +257,7 @@ def main(apk, out):
         shell(f"am force-stop {PKG}")
 
         print("\n-- launch")
+        shell("setprop debug.pulsefire.input poll4", check=True)
         install_runtime()
         write_profile()
         log.mark()
@@ -262,6 +266,8 @@ def main(apk, out):
         headset = Headset()
         log.wait(r"session READY -> SYNCHRONIZED", "session begun", 30, must=True)
         log.wait(r"-> FOCUSED", "session in focus after its first frame", 30, must=True)
+        log.wait(r"timespec ext false", "runtime has no time conversion")
+        log.wait(r"input: polling every 4 ms", "poll4 active")
         log.wait(r"blend mode OPAQUE of", "opaque chosen over passthrough")
         log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "profile read from the app's own files")
         log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
@@ -283,7 +289,7 @@ def main(apk, out):
         shoot(headset, 8)
         headset.picture(out, "3-song")
         s = headset.stats()
-        need(s["counts"].get("pulls", 0) >= 10, f"trigger pulls read ({s['counts'].get('pulls')})")
+        need(s["counts"].get("pulls", 0) == 0, f"no digital trigger pulls ({s['counts'].get('pulls')})")
         need(s["counts"].get("pcm", 0) + s["counts"].get("buzzes", 0) > 0, "shots felt")
         playing = mixer(out, "audio_flinger.txt")
         need(shell(f"pidof {PKG}") in tracks(playing, active_only=True), "the game's track is active")
@@ -354,13 +360,16 @@ def main(apk, out):
 
         print("\n-- to the results")
         # Nobody shoots: the life bar runs out.
-        log.wait(r"run end cleared=\d", "run ended", 90)
+        result = log.wait(r"run end cleared=\d .* stray=(\d+)", "run ended", 90)
+        need(result and int(result[1]) >= 5, "30% pulls judged with PULL at 20% while the boolean action stayed up")
         log.wait(r"profile saved", "profile saved")
         time.sleep(2)
         headset.picture(out, "5-results")
         saved = shell(f"run-as {PKG} cat files/profile.txt")
         (out / "profile.txt").write_text(saved)
-        need(re.search(r"^best \S+ normal ", saved, re.M), "the run is in the profile")
+        need("set fire_point 1" in saved, "profile retained the threshold")
+        need(not re.search(r"^(best|practice|medal|tour) ", saved, re.M), "practice run earned no records")
+        need(not shell(f"run-as {PKG} sh -c 'ls files/replays/*.pfr 2>/dev/null'"), "practice run wrote no best replay")
 
         s = headset.stats()
         (out / "stats.json").write_text(json.dumps(s, indent=2))

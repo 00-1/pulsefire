@@ -45,11 +45,10 @@ pub(crate) fn log(line: &str) {
 
 /// Name and version. The four foveation extensions are left out: they need
 /// a fragment density map, which the emulator's GPU does not have.
-const EXTENSIONS: [(&CStr, u32); 10] = [
+const EXTENSIONS: [(&CStr, u32); 9] = [
     (c"XR_KHR_android_create_instance", 3),
     (c"XR_KHR_android_thread_settings", 6),
     (c"XR_KHR_vulkan_enable2", 2),
-    (c"XR_KHR_convert_timespec_time", 1),
     (c"XR_FB_display_refresh_rate", 1),
     (c"XR_FB_haptic_pcm", 1),
     (c"XR_EXT_performance_settings", 4),
