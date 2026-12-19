@@ -163,7 +163,7 @@ mod tests {
             let f = bank(piece, drop);
             let mut strips = Vec::new();
             for q in f.front.chunks_exact(6).chain(f.back.chunks_exact(6)) {
-                let corners: Vec<_> = [0, 1, 2, 5]
+                let mut corners: Vec<_> = [0, 1, 2, 5]
                     .into_iter()
                     .map(|i| &q[i])
                     .filter(|v| v.pos[2] == edge)
@@ -171,6 +171,8 @@ mod tests {
                     .collect();
                 if !corners.is_empty() {
                     assert_eq!(corners.len(), 2);
+                    // Which of two corners comes first depends on the winding.
+                    corners.sort_by(|a, b| a.partial_cmp(b).unwrap());
                     strips.push(corners);
                 }
             }

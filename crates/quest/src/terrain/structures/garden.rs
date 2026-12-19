@@ -168,6 +168,8 @@ mod tests {
                 }
             }
             assert_eq!(ends.len(), 6);
+            // Which of two corners comes first depends on the winding.
+            ends.chunks_exact_mut(2).for_each(|c| c.sort_by(|a, b| a.partial_cmp(b).unwrap()));
             ends
         };
         for drop in [false, true] {
