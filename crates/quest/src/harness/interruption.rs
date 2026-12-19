@@ -170,3 +170,53 @@ fn a_regrip_survives_a_clock_gap_across_the_original_cut() {
     }
     panic!("hold never finished");
 }
+
+/// A or X on the frame the clock comes back, or while it is away, spends the
+/// charge at the moment of the press and costs none of the shots made on
+/// time during the gap.
+#[test]
+fn an_overdrive_press_around_a_clock_gap_costs_no_hits() {
+    const GAP: usize = 14;
+    let play = |press: Option<usize>| {
+        let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
+        d.spends = false;
+        d.idle(5);
+        d.press(Act::Play);
+        d.press(Act::Diff(Difficulty::Hard));
+        d.press(Act::Start);
+        // A full charge, and two notes to shoot early in the gap.
+        let ready = |d: &Driver| {
+            let (p, _, at) = d.app.running().unwrap();
+            let soon = |g: &&pulsefire_core::judge::Target| (at + 2 * STEP..at + 9 * STEP).contains(&g.frame);
+            p.score.charged() && p.judge.targets().iter().filter(soon).count() >= 2
+        };
+        d.bot_until(90 * 150, ready);
+        assert!(ready(&d));
+        let before = d.app.running().unwrap().0.score.perfect;
+        d.missing_anchors = GAP;
+        let mut pressed = None;
+        for i in 0..=GAP {
+            if press == Some(i) {
+                d.confirm = true;
+            }
+            d.bot_step();
+            if press == Some(i) {
+                pressed = Some(d.t_ns);
+            }
+        }
+        let (p, _, at) = d.app.running().unwrap();
+        if let Some(ns) = pressed {
+            let frame = at - (d.t_ns - ns) / NS_PER_FRAME;
+            assert_eq!(p.score.overdrives, 1);
+            assert!((p.score.overdrive.start - frame).abs() <= 2, "{:?}, pressed at {frame}", p.score.overdrive);
+        }
+        assert!(p.score.perfect > before, "shots in the gap count");
+        d.bot_until(45, |_| false);
+        let s = &d.app.running().unwrap().0.score;
+        (s.perfect, s.great, s.good, s.miss, s.holds_broken)
+    };
+    let without = play(None);
+    for press in [4, GAP] {
+        assert_eq!(play(Some(press)), without, "pressed {press} frames into the gap");
+    }
+}

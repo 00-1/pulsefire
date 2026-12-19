@@ -84,6 +84,8 @@ struct GapPoll {
     hands: [HandPose; 2],
     held: [bool; 2],
     releases: [Option<i64>; 2],
+    /// When A or X went down.
+    confirm: Option<i64>,
     shots: std::ops::Range<usize>,
 }
 
@@ -1384,6 +1386,7 @@ impl App {
                         hands: input.hands,
                         held: input.held,
                         releases: input.releases,
+                        confirm: input.confirm,
                         shots: start..r.gap.shots.len(),
                     });
                 }
@@ -1400,7 +1403,7 @@ impl App {
                 // the viewer's trigger calibration. Play::watch keeps each
                 // edge's own timestamp and the recording's order.
                 let now = if r.watch.is_some() { display } else { presented - input_off };
-                let polls = pass::Polls { input, head, armed, input_off, visual_off };
+                let polls = pass::Polls { input, head, armed, input_off, visual_off, spends: r.end_t.is_none() };
                 if let Some(l) = &mut r.section {
                     // The deck wrapped back to the count-in: a fresh pass starts.
                     if now < r.last_frame - (l.loop_end - l.loop_start) / 2 {
@@ -1443,10 +1446,6 @@ impl App {
                 if let Some(w) = &mut r.watch {
                     r.play.watch(&w.inputs, &mut w.next, now, input.t, &mut self.cues);
                 } else {
-                    // At the judge's frame, after every shot up to it.
-                    if r.end_t.is_none() && input.confirm.is_some_and(|ns| ns > armed) {
-                        r.play.press_overdrive(now);
-                    }
                     polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Current(r.section.as_ref()), &mut self.cues);
                     r.gap.polls.clear();
                     r.gap.shots.clear();

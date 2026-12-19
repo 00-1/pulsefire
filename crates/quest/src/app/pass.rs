@@ -10,6 +10,8 @@ pub(super) struct Polls<'a> {
     pub armed: i64,
     pub input_off: i64,
     pub visual_off: i64,
+    /// A or X may spend Overdrive: the run has not ended.
+    pub spends: bool,
 }
 
 pub(super) enum Pass<'a> {
@@ -35,7 +37,7 @@ impl Polls<'_> {
         let mut tail_releases = [None; 2];
         // A later press would clamp an earlier release past the next hold
         // head. Keep each poll separate, in delivery order.
-        let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot], head: &HandPose| {
+        let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot], confirm: Option<i64>, head: &HandPose| {
             let inside = in_pass(&ns);
             if !inside && !ending {
                 return;
@@ -58,14 +60,20 @@ impl Polls<'_> {
             let aim_frame = drawn_frame(anchor.song_frame(display_ns), self.visual_off);
             play.hold_input(frame, aim_frame, held, hands, releases);
             play.head_input(frame, aim_frame, head.valid.then_some(head.pos), input.t, cues);
+            // With the poll it was made in, at the button's own time. Any
+            // earlier, it would settle the judge past the shots of the gap
+            // polls still to come.
+            if let Some(ns) = confirm.filter(|ns| self.spends && *ns > self.armed && in_pass(ns)) {
+                play.press_overdrive(corrected(ns).min(frame));
+            }
             // App::frame clears the outcomes once before any of these polls.
             play.continue_update(frame, input.t, cues);
             play.record_pose(aim_frame, hands, head);
         };
         for p in &gap.polls {
-            poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &gap.shots[p.shots.clone()], &p.head);
+            poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &gap.shots[p.shots.clone()], p.confirm, &p.head);
         }
-        poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, &self.head);
+        poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, input.confirm, &self.head);
         if let Pass::Ending(l) = pass {
             play.finish_section(l.loop_end, tail_releases, input.t, cues);
         }

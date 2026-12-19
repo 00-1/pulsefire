@@ -137,9 +137,11 @@ impl Quality {
         }
     }
 
-    /// Not a running song: the next interval spans something else.
+    /// Not a running song: the next interval spans something else, and a bad
+    /// second before a pause says nothing about the one after it.
     pub fn gap(&mut self) {
         self.last_ns = None;
+        self.unsettle();
     }
 
     /// A song starts. Returns the new step when one is given back.
@@ -245,7 +247,7 @@ mod tests {
         // One step takes two bad seconds after a second to settle.
         let mut rig = Rig::new([14.0; 5]);
         assert_eq!(rig.play(2.8), []);
-        assert_eq!(rig.play(0.8), [1]);
+        assert_eq!(rig.play(3.6), [1]);
         assert_eq!(rig.play(60.0), [2, 3, 4], "and never past the last");
     }
 
@@ -281,6 +283,17 @@ mod tests {
             rig.t += 10 * SECOND_NS;
         }
         assert_eq!(rig.q.step(), 0);
+    }
+
+    #[test]
+    fn a_bad_second_on_each_side_of_a_pause_sheds_nothing() {
+        let mut rig = Rig::new([14.0; 5]);
+        for _ in 0..5 {
+            // A second to settle and one bad one.
+            assert_eq!(rig.play(2.3), []);
+            rig.t += 10 * SECOND_NS;
+        }
+        assert_eq!(rig.play(3.6), [1], "two in a row still do");
     }
 
     #[test]
