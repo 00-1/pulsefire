@@ -102,17 +102,69 @@ mod tests {
         play.update(now, 1.0, cues);
     }
 
-    fn check(play: &Play, chart: &Chart, cues: &[Cue], passed: bool) {
-        let sounds: Vec<_> = cues.iter().filter_map(|c| match c {
+    fn dodge_sounds(cues: &[Cue]) -> Vec<Sfx> {
+        cues.iter().filter_map(|c| match c {
             Cue::Sfx(s) if matches!(s.sfx, Sfx::MineHit | Sfx::Whoosh) => Some(s.sfx),
             _ => None,
-        }).collect();
+        }).collect()
+    }
+
+    fn check(play: &Play, chart: &Chart, cues: &[Cue], passed: bool) {
+        let sounds = dodge_sounds(cues);
         assert_eq!(sounds, [if passed { Sfx::Whoosh } else { Sfx::MineHit }]);
         let saved = Replay::from_bytes(&play.replay.to_bytes()).unwrap();
         let (back, _) = saved.play_back(chart).unwrap();
         for score in [&play.score, &back] {
             assert_eq!((score.obstacles_passed, score.obstacles_hit), if passed { (1, 0) } else { (0, 1) });
         }
+        // Watch at 120, 90 and 72 Hz, and with a stall longer than the window.
+        let beat = play.judge.obstacles().list()[0].frame;
+        for step in [400, 533, 667, 12_000] {
+            let mut watch = Play::with_arena(chart, RATE, saved.arena());
+            let mut heard = Vec::new();
+            let mut next = 0;
+            for now in (beat - 2 * i64::from(RATE)..=beat + i64::from(RATE)).step_by(step) {
+                watch.watch(&saved.inputs, &mut next, now, now as f64 / f64::from(RATE), &mut heard);
+            }
+            assert_eq!(next, saved.inputs.len());
+            assert_eq!(dodge_sounds(&heard), sounds, "watch step {step}");
+            assert_eq!(watch.score.score, back.score);
+            assert_eq!(watch.score.obstacles_hit, back.obstacles_hit);
+        }
+    }
+
+    #[test]
+    fn the_displayed_window_decides_the_sound_score_and_watch_at_both_offset_extremes() {
+        for lead in [-400, -240, -140, -60, -40, 10, 410] {
+            for clear in [false, true] {
+                let (chart, mut play, wall) = run();
+                let mut cues = Vec::new();
+                for shown in (-600..=600).step_by(10) {
+                    poll(&mut play, wall, shown - lead, shown, clear && shown == 20, &mut cues);
+                    if shown == 20 {
+                        assert!(dodge_sounds(&cues).is_empty(), "inclusive edge, lead {lead}");
+                        assert!(play.judge.obstacles().current().is_some());
+                    }
+                    if shown == 30 {
+                        assert_eq!(dodge_sounds(&cues).len(), 1, "immediate cue, lead {lead}");
+                    }
+                }
+                check(&play, &chart, &cues, clear);
+                assert_eq!(play.replay.to_bytes()[4], if lead < -50 { 8 } else { 7 });
+            }
+        }
+    }
+
+    #[test]
+    fn a_pause_during_a_delayed_window_keeps_the_remaining_chance_to_dodge() {
+        let (chart, mut play, wall) = run();
+        let mut cues = Vec::new();
+        poll(&mut play, wall, 130, -10, false, &mut cues);
+        play.replay.record_pause(wall.frame + 130 * MS);
+        for shown in [-2000, -80, -10, 0, 20, 30, 80] {
+            poll(&mut play, wall, shown + 140, shown, shown == 20, &mut cues);
+        }
+        check(&play, &chart, &cues, true);
     }
 
     #[test]
