@@ -837,22 +837,25 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         if spec.id == "tin-carousel" {
             dither::compare(cam, &scene, out, "arena-tin-carousel");
         }
-        if spec.id == "first-light" {
-            // A chart edit can put the usual shot behind the gate. Hold
-            // the view on each bank four bars apart in the first drop.
-            for (beat, bank) in [(32u32, "right"), (48, "left")] {
-                let mut ride = Play::new(&chart, RATE, HEAD);
-                ride.view = pulsefire::app::view_of(&profile, spec.id);
-                let frame = chart.tempo.tick_to_frame(u64::from(beat) * u64::from(pulsefire_core::tempo::PPQ), RATE);
-                let shots = ride.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
-                render_frame(&mut ride, shots);
-                let t = frame as f64 / f64::from(RATE);
-                ride.update(frame, t, &mut Vec::new());
-                let hands = hands_for(&ride, frame);
-                scene.clear();
-                ride.build_scene_with(frame, t, f64::from(beat), Some(&pulses), true, &hands, &mut scene);
-                cam.capture(&scene, &out.join(format!("abbey-{bank}.png")));
-            }
+        // Chart edits move the usual shot. At fixed beats the same
+        // banks are always 24 to 48 m ahead (pieces 2, 0 and 3).
+        let banks: &[(u32, &str)] = match spec.id {
+            "first-light" => &[(32, "abbey-right"), (48, "abbey-left")],
+            "glasswork" => &[(32, "glass-right"), (48, "glass-left"), (56, "glass-bridge")],
+            _ => &[],
+        };
+        for &(beat, name) in banks {
+            let mut ride = Play::new(&chart, RATE, HEAD);
+            ride.view = pulsefire::app::view_of(&profile, spec.id);
+            let frame = chart.tempo.tick_to_frame(u64::from(beat) * u64::from(pulsefire_core::tempo::PPQ), RATE);
+            let shots = ride.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+            render_frame(&mut ride, shots);
+            let t = frame as f64 / f64::from(RATE);
+            ride.update(frame, t, &mut Vec::new());
+            let hands = hands_for(&ride, frame);
+            scene.clear();
+            ride.build_scene_with(frame, t, f64::from(beat), Some(&pulses), true, &hands, &mut scene);
+            cam.capture(&scene, &out.join(format!("{name}.png")));
         }
     }
 }
