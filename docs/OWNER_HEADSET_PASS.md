@@ -119,8 +119,13 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - Do the build, the dark beat and the drop feel like the music? Is the dark beat too much?
    - Do you notice the beams lighting as the multiplier rises and going out when you lose it?
    - Do beams or the floor wave ever distract from targets? Any discomfort from the slow swing?
+14. **Voxel look.** Play Ember Relay, then Night Courier on Normal.
+   - Do targets bursting into blocks feel good, and can you still see the next target through the blocks?
+   - Do the drifting motes, rain and swarms make it feel like moving? Any discomfort, or anything that looks like a target?
+   - Do the block guns look right up close, or do their edges shimmer?
+   - Are targets still plainly round, and mines plainly not?
 
-Closes: light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
+Closes: voxel look, light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 
 ## D. Menus, song select and results (10 min)
 
