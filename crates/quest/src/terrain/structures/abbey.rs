@@ -3,18 +3,17 @@
 
 use super::{Faces, Mat, FLOOR};
 
+/// Inside face of the metre-thick wall, measured from the centre of the ride.
+const WALL_X: f32 = 23.0;
+
 // Elevations looking out from the ride, far end first. Each column is
 // one metre along the wall. The bottom course extends into the hillside.
 // # masonry, = dress stone, + grass, . open air.
 type Course = &'static [u8; 22];
 const NAVE: &[Course] = &[
-    b".....##...............",
-    b"...#######............",
-    b"..###..###..++........",
-    b"..##....######.....##.",
-    b"####....#######..#####",
-    b"======================",
-    b"######################",
+    b".........##...........",
+    b"....++...###..........",
+    b"..###########.#####...",
     b"####====######====####",
     b"###==..==####==..==###",
     b"##==....==##==....==##",
@@ -22,11 +21,8 @@ const NAVE: &[Course] = &[
     b"##........##........##",
 ];
 const RUIN: &[Course] = &[
-    b"...........#..........",
-    b"..........###.......++",
-    b"..........#####..#####",
-    b"..........============",
-    b"..........############",
+    b"...................++.",
+    b"..............########",
     b".........#####====####",
     b"........#####==..==###",
     b"........####==....==##",
@@ -53,8 +49,8 @@ fn strips(n: usize, at: impl Fn(usize) -> Option<Mat>, mut draw: impl FnMut(usiz
 impl Faces {
     pub(super) fn abbey(&mut self, side: f32) {
         let wall = if side > 0.0 { NAVE } else { RUIN };
-        let face = side * 20.0;
-        let x = [face.min(face + side), face.max(face + side)];
+        let face = side * WALL_X;
+        let x = if side > 0.0 { [face, face + 1.0] } else { [face - 1.0, face] };
         let z = |j: usize| 1.0 + j as f32;
         let y = |i: usize| if i == wall.len() { FLOOR } else { 4.0 + 1.25 * (wall.len() - 1 - i) as f32 };
 
@@ -93,19 +89,19 @@ impl Faces {
             }
         }
 
-        // Buttresses with a second, shorter step on the valley side.
+        // Buttresses, with a second, shorter step at the central pier.
         // Their bases reach the lowest point of this dry bank.
         let mut stone = |distance, z, width, length, top: f32, mat| {
             self.block([side * distance, (top + FLOOR) * 0.5, z], [width, top - FLOOR, length], mat);
         };
         for z in [2.0, 12.0, 22.0] {
-            let broken = side < 0.0 && z == 2.0;
-            stone(19.5, z, 1.0, 2.5, if broken { -2.5 } else { 1.25 }, Mat::Rock);
-            stone(18.5, z, 1.0, 1.5, if broken { -4.0 } else { -2.0 }, Mat::Dark);
+            stone(WALL_X - 0.5, z, 1.0, 2.5, if side < 0.0 && z == 2.0 { 0.25 } else { 1.25 }, Mat::Rock);
         }
+        stone(WALL_X - 1.5, 12.0, 1.0, 1.5, -2.0, Mat::Dark);
         if side < 0.0 {
             // A stump, its fallen shaft and pieces of pale coping.
-            stone(20.5, 2.0, 1.0, 2.0, -1.25, Mat::Dark);
+            stone(WALL_X + 0.5, 2.0, 1.0, 2.0, 1.5, Mat::Dark);
+            stone(WALL_X - 1.5, 2.0, 1.0, 1.5, -1.0, Mat::Turf);
             stone(19.5, 6.0, 1.0, 5.0, -4.75, Mat::Rock);
             stone(18.25, 5.25, 1.5, 1.5, -5.5, Mat::Pale);
             stone(19.25, 9.5, 1.5, 1.5, -5.0, Mat::Pale);
@@ -117,6 +113,18 @@ impl Faces {
 mod tests {
     use super::*;
     use crate::terrain::{column, laid, land, structures::taken, FIELD_X, HALF, PIECE_M};
+
+    #[test]
+    fn each_wall_fits_the_building_and_stones_it_replaced() {
+        // Quads for the temple (left) and keep (right) with the seven
+        // standing stones each site gave up. Six corners per quad.
+        for (side, ahead, all) in [(-1.0, 64, 89), (1.0, 83, 108)] {
+            let mut f = Faces::default();
+            f.abbey(side);
+            assert!(f.front.len() <= 6 * ahead);
+            assert!(f.front.len() + f.back.len() <= 6 * all);
+        }
+    }
 
     #[test]
     fn both_banks_are_dry_reserved_and_outside_the_field() {
@@ -165,7 +173,7 @@ mod tests {
                 f.props(0, piece);
                 for x in [-0.032, 0.032] {
                     for height in [1.1, 1.6] {
-                        let wall = |y, z| blocked(&f, [x, height, -placed.z], [side * 20.5, y, z]);
+                        let wall = |y, z| blocked(&f, [x, height, -placed.z], [side * (WALL_X + 0.5), y, z]);
                         assert!(wall(3.0, 12.0)); // Central pier.
                         for z in [7.0, 17.0] {
                             assert_eq!(wall(9.5, z), side > 0.0 || z == 17.0);
