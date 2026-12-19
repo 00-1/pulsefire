@@ -216,7 +216,7 @@ fn an_overdrive_press_around_a_clock_gap_costs_no_hits() {
         (s.perfect, s.great, s.good, s.miss, s.holds_broken)
     };
     let without = play(None);
-    for press in [4, GAP] {
+    for press in [GAP, 4] {
         assert_eq!(play(Some(press)), without, "pressed {press} frames into the gap");
     }
 }
