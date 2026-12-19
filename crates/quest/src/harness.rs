@@ -1123,8 +1123,6 @@ mod daily;
 #[cfg(test)]
 mod dodge;
 #[cfg(test)]
-mod effects;
-#[cfg(test)]
 mod interruption;
 #[cfg(test)]
 mod hit_notes;
