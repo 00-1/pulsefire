@@ -152,3 +152,32 @@ fn offsets_accepted_before_a_relaunch_belong_to_the_new_output() {
     fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut Vec::new());
     assert_eq!(fe.profile.route_offsets(AudioRoute::Usb), None);
 }
+
+#[test]
+fn inherited_offsets_survive_repeated_saves_without_growing_the_profile() {
+    for suffix in ["", " future data"] {
+        let row = format!("guess 20 -5{suffix}");
+        let mut p = Profile::parse(&format!("pulsefire-profile 1\n{row}")).unwrap();
+        for _ in 0..3 {
+            let text = p.to_text();
+            assert_eq!(text.lines().find(|l| l.starts_with("guess ")), Some(row.as_str()));
+            p = Profile::parse(&text).unwrap();
+        }
+    }
+}
+
+#[test]
+fn damaged_guesses_do_not_claim_a_new_output_or_survive_calibration() {
+    for row in ["guess 10", "guess", "guess 999 0", "guess 0 -999", "guess x 0"] {
+        let mut p = Profile::parse(&format!("pulsefire-profile 1\n{row}")).unwrap();
+        p.route = Some(AudioRoute::Bluetooth);
+        p.route_offsets.push((AudioRoute::BuiltIn, 0, 0));
+        let mut fe = FrontEnd::new(p, songs());
+        fe.set_calibration_enabled(true, 48_000);
+        fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut Vec::new());
+        fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut Vec::new());
+        assert!(fe.route_prompt(), "{row}");
+        fe.calibration_done();
+        assert!(!fe.profile.to_text().lines().any(|l| l.starts_with("guess")), "{row}");
+    }
+}

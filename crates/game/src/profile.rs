@@ -518,6 +518,7 @@ fn layout(kind: &str) -> (usize, usize) {
         "set" => (3, 2),
         "seen" | "route" => (2, 2),
         "offsets" => (4, 2),
+        "guess" => (3, 1),
         "best" => (12, 3),
         "practice" => (7, 4),
         "medal" => (4, 3),
@@ -850,7 +851,18 @@ impl Profile {
                     }
                 }
                 // Damaged: menu::routes falls back to the live offsets.
-                ["guess", i, v, ..] => p.route_guess = i.parse().ok().zip(v.parse().ok()),
+                ["guess", fields @ ..] => {
+                    // An impossible guess would make even untouched live offsets
+                    // look like a manual edit and suppress NEW AUDIO next time.
+                    let valid = |k: Key, s: &str| s.parse::<i32>().ok().filter(|&v| k.clamp_value(v) == v);
+                    p.route_guess = match fields {
+                        [i, v, ..] => valid(Key::InputOffset, i).zip(valid(Key::VisualOffset, v)),
+                        _ => None,
+                    };
+                    if p.route_guess.is_none() {
+                        continue;
+                    }
+                }
                 // A new difficulty has its own independent records. Keep them
                 // out of totals without treating the entire slot as corrupt.
                 ["best", _, diff, _, _, _, _, _, _, _, _, ..]
