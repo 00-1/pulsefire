@@ -11,7 +11,7 @@
 //! thread. The host (`xr_app`) owns the runtime calls.
 
 /// Longest one-shot, in samples. 4000 is the runtime's documented maximum;
-/// the longest cue (mine, 80 ms) needs 160 at 2 kHz and 640 at 8 kHz.
+/// the longest cue (the fail, 120 ms) needs 240 at 2 kHz and 960 at 8 kHz.
 pub const MAX_SAMPLES: usize = 1024;
 
 /// Carrier frequency for a cue of `ms`: short cues are a high tick, hit

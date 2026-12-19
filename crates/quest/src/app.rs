@@ -26,6 +26,7 @@ use pulsefire_game::calib::{CalCommand, Stimulus, VerifyResult};
 use pulsefire_game::tutorial::{self, Tutorial, Verdict};
 use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
+use crate::danger::{self, Danger};
 use crate::handloss::HandLoss;
 use crate::game::{self, Cue, HandPose, Play, Scene};
 use crate::mesh::MeshId;
@@ -352,6 +353,7 @@ struct Running {
     section: Option<SectionLoop>,
     endless: Option<EndlessDrop>,
     hand_loss: HandLoss,
+    danger: Danger,
     /// The count-in being played (song start, resume, section loop):
     /// metronome clicks in the schedule and the closing ring on screen.
     count_in: CountIn,
@@ -913,6 +915,10 @@ impl App {
 
     /// Host: the audio output after every stream open (offsets are per route).
     pub fn set_audio_route(&mut self, route: Option<pulsefire_core::calibration::AudioRoute>, host: &mut dyn Host) {
+        // A new stream plays unfiltered.
+        if let Some(r) = &mut self.run {
+            r.danger.reopened();
+        }
         self.fe.set_audio_route(route, &mut self.cmds);
         self.run_commands(host, [0.0, 1.6, 0.0]);
     }
@@ -1228,6 +1234,10 @@ impl App {
                     poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
                     let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
                     r.play.record_pose(drawn_frame(anc.song_frame(input.display_ns), visual_off), &input.hands, &head);
+                }
+                let beat = r.prep.beat_index(now, self.rate);
+                if let Some(hz) = r.danger.update(&r.play.score, beat, input.t, r.play.milestone_key, &mut self.cues) {
+                    host.lowpass(hz, danger::SWEEP_MS);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
@@ -1956,6 +1966,7 @@ impl App {
                     watch: None,
                     gap: Gap::default(),
                     hand_loss,
+                    danger: Danger::default(),
                     section,
                     endless,
                 });
@@ -2106,7 +2117,8 @@ impl App {
                         count_in,
                         watch: Some(Watch { inputs: lr.replay.inputs.clone(), next: 0, poses: lr.replay.poses.clone(), auto: lr.auto }),
                         gap: Gap::default(),
-                    hand_loss: HandLoss::default(),
+                        hand_loss: HandLoss::default(),
+                        danger: Danger::default(),
                     });
                 }
             }
@@ -2399,6 +2411,8 @@ mod tests {
         ambience: (u8, f32),
         /// Latest `heat` call.
         heat: u8,
+        /// Latest `lowpass` cutoff.
+        lowpass: f32,
         /// `audio_stalled` calls.
         stalls: usize,
         /// `retry_audio` calls.
@@ -2428,7 +2442,9 @@ mod tests {
         fn clear_player(&mut self, player: usize) {
             self.cleared.push(player);
         }
-        fn lowpass(&mut self, _hz: f32, _ms: f32) {}
+        fn lowpass(&mut self, hz: f32, _ms: f32) {
+            self.lowpass = hz;
+        }
         fn ambience(&mut self, bed: u8, level: f32) {
             self.ambience = (bed, level);
         }
@@ -2498,7 +2514,7 @@ mod tests {
             let deck = Deck::new(Mixer::new(RATE, Arc::new(SfxQueue::new())), transport.clone());
             Rig {
                 app: App::new(Profile::default(), RATE),
-                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, stalls: 0, retries: 0 },
+                host: TestHost { transport, deck, cues: Vec::new(), read_only: false, saves: 0, saved: None, player: None, cleared: Vec::new(), volume: 0.0, replays: Vec::new(), deferred: None, read_gate: None, ambience: (0, 0.0), heat: 0, lowpass: 20_000.0, stalls: 0, retries: 0 },
                 scene: Scene::default(),
                 t_ns: 1_000_000_000,
                 buf: vec![0.0; 2 * 533],
@@ -3052,6 +3068,45 @@ mod tests {
         }
         assert!(rig.app.run.is_some(), "lessons started");
         assert!(!rig.app.take_recentre_cancel(), "nothing to drop");
+    }
+
+    #[test]
+    fn a_failing_run_is_heard_and_felt_before_it_ends() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let mut low = 20_000.0f32;
+        let mut beats = 0;
+        let fails = |cues: &[Cue]| cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Fail)).count();
+        for n in 0.. {
+            assert!(n < 90 * 300, "never failed");
+            rig.host.cues.clear();
+            rig.step(&[], None, false);
+            let Some(r) = rig.app.run.as_ref() else { continue };
+            let health = r.play.score.health;
+            if r.play.score.failed {
+                break;
+            }
+            assert_eq!(fails(&rig.host.cues), 0);
+            let beat = rig.host.cues.iter().any(|c| matches!(c, Cue::Haptic { ms: 30, .. }));
+            if health >= danger::LOW {
+                assert!(!beat && rig.host.lowpass == 20_000.0, "calm at {health}");
+            } else {
+                assert!(rig.host.lowpass <= 18_000.0, "{health}: {}", rig.host.lowpass);
+                low = low.min(rig.host.lowpass);
+            }
+            beats += usize::from(beat);
+        }
+        assert!(low < 5_000.0, "the music closed in to {low}");
+        assert!(beats >= 2, "{beats} heartbeats");
+        assert_eq!(fails(&rig.host.cues), 1);
+        assert_eq!(rig.host.lowpass, 150.0, "then the fail sweep");
+        for _ in 0..(90.0 * (FAIL_SECS + 0.5)) as usize {
+            rig.step(&[], None, false);
+            assert!(rig.app.screen() == Screen::Results || rig.host.lowpass == 150.0);
+        }
+        assert!(rig.host.lowpass > 1_000.0, "the results loop is heard again");
     }
 
     #[test]

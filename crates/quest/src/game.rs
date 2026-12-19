@@ -980,6 +980,10 @@ impl Play {
             }
             if self.score.failed && self.fail_t.is_none() {
                 self.fail_t = Some(t);
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Fail, pan: 0.0, gain: 0.7, variant: 0 }));
+                for hand in 0..2 {
+                    cues.push(Cue::Haptic { hand, amplitude: 0.8, ms: 120 });
+                }
             }
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good)
                 && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))
@@ -2188,7 +2192,7 @@ fn hud(scene: &mut Scene, s: &ScoreState, base: [f32; 3], scale: f32, pulse: f32
     // Life bar.
     let w = 3.6 * k;
     let life = (s.health / pulsefire_core::score::HEALTH_MAX).clamp(0.0, 1.0);
-    let lc = if life < 0.25 { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
+    let lc = if s.health < crate::danger::LOW { [1.0, 0.2, 0.2, 1.0] } else { [0.3, 1.0, 0.6, 0.8] };
     scene.push(MeshId::Cube, [base[0], base[1] - 1.45 * k, base[2]], [w + 0.06 * scale, 0.1 * scale, 0.02 * scale], QUAT_ID, [0.1, 0.12, 0.2, 0.2]);
     // A row of blocks; the last one lit shrinks with what is left of it.
     let cell = w / LIFE_BLOCKS as f32;
