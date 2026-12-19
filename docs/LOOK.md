@@ -72,6 +72,10 @@ In the stereo gallery, check the hand marks in `kinds-static-bloom-mono.png` and
 
 ## Lantern Drift
 
+Three [tiered roofs](../crates/quest/src/terrain/structures/paddies.rs) rise on the right above the rice terraces. Look for the turned-up corners and the pale spike at the top of the pagoda. Four bars later, stone steps on the left lead through the open middle of a gatehouse. A covered bridge runs along the bank, with a paper lantern hanging under its raised roof. The low bridge still crosses the water below the targets.
+
+Compare `paddy-pagoda.png`, `paddy-gate.png` and `paddy-bridge.png` on beats 32, 48 and 56 in the stereo gallery. Reduce Motion holds the pagoda view. The paper screens and hanging lanterns stay unlit while the existing lights drift up past the roofs.
+
 The lamps stay on the banks. Out of the rice paddies come a [tadpole, dragonfly and water boatman](../crates/quest/src/enemies/paddy.rs). Look for the tadpole’s trailing tail and the gap between the dragonfly’s two wings on each side. The wings beat twice per beat. The boatman pulls with both paddles together, spreading them on the beat and folding them on the way back.
 
 The bullfrog’s eyes peek over the armour. Each breath takes two beats, slowing to a full bar for the giant in the last drop. Reduce Motion stills the frog and leaves the wings and paddles spread.
