@@ -10,6 +10,7 @@
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
 | Progress | Stars, medals, unlocks, records, replays, four player slots with a crown per chart |
+| First launch | STAND or SIT, 24 clicks, the tutorial, then a first song on Easy; every step can be skipped |
 | Setup | Calibration per audio output, seated mode, aim assist, hand colours, recentre, refresh rate |
 | Responsiveness | AAudio low-latency stream, shots judged on the audio clock at trigger time (practice at sync time if XR conversion is unavailable), a `perf` log line and HUD |
 
@@ -108,3 +109,11 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - On [Second Wind’s water](https://github.com/00-1/pulsefire/actions/runs/50476989834/artifacts/17305681427), mismatches fell from 5/32 to zero in ordinary stereo and from 17/32 to zero with double magnification in one eye. The [96-pair comparison](https://github.com/00-1/pulsefire/actions/runs/50476989834/job/155750497075) measured median draw time changes of −2.99% in Tin Carousel’s Hard arena and −3.39% at the Expert instance peak on the software GPU. Shader invocation counts matched.
   - At f6711ad, [Android CI on main](https://github.com/00-1/pulsefire/actions/runs/50478360877) passed all seven jobs, including 477 Quest library tests, [64 matching light and fog samples](https://github.com/00-1/pulsefire/actions/runs/50478360877/job/155755023706) and [111,533 steady frames without allocations](https://github.com/00-1/pulsefire/actions/runs/50478360877/job/155755023694). The [emulator](https://github.com/00-1/pulsefire/actions/runs/50476989782) and [Monado](https://github.com/00-1/pulsefire/actions/runs/50476989735) passed on the comparison branch at f2edc1c.
   - **Untested on Quest 3.** Check for shimmer and changes in dot size near the edges of the view during C16, seated and standing. Measure GPU time in A5.
+
+- 2026-12-19 · Claude worker 3 (lw3): **a new player is led to a first song** (`game/src/menu/guide.rs`, [GAME_DESIGN §7](docs/GAME_DESIGN.md#first-launch)). Before, a fresh install opened on a title with nine buttons.
+  - **The way in:** STAND or SIT, the clicks of the calibration, the tutorial, then PLAY starts Glasswork on Easy. Each step shows as an icon. Unused player slots get the same. The full three-step CALIBRATE is still on the title.
+  - **The way on:** results after a plain clear used to offer nothing below an A. Now NEXT opens a song not played yet, then Easy offers Normal. 1 HAND stays 1 HAND.
+  - **Song select** opens on the difficulty played most, Easy at first. It was always Normal.
+  - **Bluetooth on a first launch:** the clicks alone cannot measure the picture's delay, so past 60 ms the picture is held back by the same amount. That is an estimate. CALIBRATE measures it.
+  - **Checked:** a simulated player goes from STAND to the results of the first song through the panels alone (`a_guided_first_launch_reaches_the_results_of_a_first_song`). On the branch at 8ba2ed5 the [Android emulator](https://github.com/00-1/pulsefire/actions/runs/50477896403) and [Monado](https://github.com/00-1/pulsefire/actions/runs/50477896316) passed, and six of seven [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50477896319). The seventh, a bot sweep, failed the same way on main at d272782. ce614bd on main changed that check.
+  - **Untested on Quest.** Nobody new to the game has tried it: whether the panels explain themselves is step A1 of the headset session.
