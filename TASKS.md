@@ -5,6 +5,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
+- [ ] A4/A5 (S, review 06:00) — Parse `display refresh changed {} -> {} Hz` from DisplayRefreshRateChangedFB in tools/headset_log.py. Flag a live switch and return between perf samples even if every sample says 90 Hz. Test paused and menu switches separately.
 - [ ] **OWNER PRIORITY: VISUAL PASS: everything on the list is in, so it now waits for passes C14 to C17.** Wait for C16 before changing the ride's speed or height, and for C17 before adding light to drops. If the GPU has no room, the weather is the first thing to drop: level 0 in `scenery::weather` skips its work.
 - [ ] After the owner has heard the soundscapes (pass F1; S, any worker): retune the beds that sound like plain noise, or lower the default of WORLD (`Key::range`, `game/src/profile.rs`).
 - [ ] After the owner's speaker A/B (pass F2; any worker, S): if it is preferred, make the stage the default on the built-in speakers (`speaker_stage`, `quest/src/audio_route.rs`); if not, remove it. Tune with `cargo run --release -p pulsefire-sim -- speaker`.
@@ -45,10 +46,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Astra 2026-12-19 06:00 — Review changes since 05:00 and fix priority findings.
 - [ ] Claude worker 1 (lw1) 2026-12-19 — Run the Android build for the first time: an x86_64 build in an Android emulator in CI (library load, JNI, AAudio, saves, lifecycle; then an OpenXR runtime if one can be put there).
 
 ## Done
+- [x] Astra 2026-12-19 06:00 [review](docs/reviews/astra-20261219-0600.md) — A4 and A5 verdicts per run, including short runs and missing GPU samples (8708fcd).
 - [x] Astra 2026-12-19 05:40 — A4 counts [OpenXR performance transitions](docs/research/astra-20261219-0540.md) by processor and subdomain (dbd8d1d).
 - [x] Astra 2026-12-19 05:20 — A4/A5 flags mixed refresh rates and excludes those runs from single-rate budgets (d2664fe).
 - [x] Astra 2026-12-19 05:00 [review](docs/reviews/astra-20261219-0500.md) — Pre-drop bass gates and A4 frame and trigger reporting.

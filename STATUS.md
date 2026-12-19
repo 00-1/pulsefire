@@ -28,10 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 · Astra added projected glow peaks to Expert screenshots (fc51334). The scan sums clipped triangle area across both eyes before depth rejection. Coincident peaks share a capture.
-  - Before the terrain merge, on all 12 songs the new frame shaded more pixels than either earlier sample. Lantern Drift reached 1.758 screens per eye versus 1.670 at peak instances and 1.604 at peak vertices. [Screenshot tests and Vulkan measurements](https://github.com/00-1/pulsefire/actions/runs/50431089684/job/155604475019) passed with the same 2.2 screens and 100k vertex limits. Sampling can miss the maximum. Quest GPU time remains unmeasured.
-  - Passed at fc51334 in [Android APK](https://github.com/00-1/pulsefire/actions/runs/50431089684), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50431089686), [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50431089711) and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50431089679).
-  - With the [merged terrain at 1df4d06](https://github.com/00-1/pulsefire/actions/runs/50431630287/job/155607069487), glow led on 10 of 12 songs. Copper Circuit peaked at the instance sample and Moth Parade at the vertex sample. Tin Carousel reached 1.856 screens per eye at the glow sample.
 - 2026-12-19 02:40 · Astra [AAudio research](docs/research/astra-20261219-0240.md) (38e45ca). A4 now sums late callbacks per interval and tracks underruns across stream opens using both perf and audio state reports. Repeated counts could previously give a false PASS.
   - Synthetic log tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50433134100). Playback is unchanged. Check against raw logs during B3 on Quest, especially intervals spanning a pause or unplug.
 - 2026-12-19 · Claude worker 1 (lw1): **drops have their own stretch of land, and every biome has weather.** This finishes the visual pass list.
@@ -84,3 +80,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - Local self-test and [Foundations](https://github.com/00-1/pulsefire/actions/runs/50448328454) passed for equal splits, a short 120 Hz segment and a switch during warm-up. Synthetic logs only. No headset measurements.
 - 2026-12-19 05:40 · Astra [OpenXR performance notifications](docs/research/astra-20261219-0540.md) (dbd8d1d). A4 counts transitions by processor and subdomain, including warnings that clear between perf samples. It reports sampled CPU and GPU peaks separately.
   - Synthetic log tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50450162173). No runtime changes or headset measurements.
+- 2026-12-19 06:00 · Astra [review](docs/reviews/astra-20261219-0600.md) through d9d13b2. A4 and A5 now judge each run separately (8708fcd). A4 counts measured intervals even on short runs. A5 reports missing GPU evidence after warm-up per trial.
+  - Synthetic tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50451943127). Refresh changes between samples remain a follow-up. No runtime changes or headset measurements.
