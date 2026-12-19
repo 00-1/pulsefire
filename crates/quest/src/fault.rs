@@ -7,6 +7,7 @@ pub(crate) enum Step {
     Submit,
     AudioOpen,
     AudioClose,
+    Session,
 }
 
 pub(crate) struct Fault(AtomicU8);
@@ -18,6 +19,7 @@ impl Fault {
             b"submit" => Step::Submit as u8,
             b"audio-open" => Step::AudioOpen as u8,
             b"audio-close" => Step::AudioClose as u8,
+            b"session-lost" => Step::Session as u8,
             _ => 0,
         }))
     }
@@ -54,6 +56,7 @@ impl Step {
             Self::Submit => "submit",
             Self::AudioOpen => "audio-open",
             Self::AudioClose => "audio-close",
+            Self::Session => "session-lost",
         }
     }
 }
@@ -95,6 +98,7 @@ mod tests {
             ("submit", Submit, Swapchain),
             ("audio-open", AudioOpen, AudioClose),
             ("audio-close", AudioClose, AudioOpen),
+            ("session-lost", Session, Submit),
         ] {
             let fault = Fault::parse(name.as_bytes());
             fault.check(other).unwrap();
