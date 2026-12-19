@@ -6,6 +6,8 @@ use crate::font;
 use crate::icon::{self, Icon};
 use pulsefire_core::geom::{v3, Ray, Vec3};
 
+mod tone;
+
 /// One box to draw with the shared unit-cube mesh. `rot` is an (x, y, z, w)
 /// quaternion; `colour` alpha is the emissive amount (Instance convention).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -340,8 +342,8 @@ impl Rim {
     }
 }
 
-/// The panel itself: a dark face with faint patches, in a rim of uneven
-/// stone blocks with a few glowing crystals. The rim lies outside `w` x `h`,
+/// The panel itself: a dark face in dithered tone steps (see `tone`), in a
+/// rim of uneven stone blocks with a few glowing crystals. The rim lies outside `w` x `h`,
 /// so it never covers content; the bottom is one even row because the play
 /// HUD is right under the pause panel.
 fn slab(pose: &PanelPose, w: f32, h: f32, rim: &Rim, out: &mut Vec<Quad>) {
@@ -349,15 +351,15 @@ fn slab(pose: &PanelPose, w: f32, h: f32, rim: &Rim, out: &mut Vec<Quad>) {
     let cells = |len: f32, side: f32| ((len / side).round() as i32).max(1);
     let (nx, ny) = (cells(w, PATCH), cells(h, PATCH));
     let (cw, ch) = (w / nx as f32, h / ny as f32);
+    let tones = tone::ramp(FACE, rim.stone);
     for y in 0..ny {
         for x in 0..nx {
-            let k = match grain(x, y, 1) {
-                g if g < 0.22 => 0.75,
-                g if g > 0.80 => 1.28,
-                _ => continue,
-            };
+            let step = tone::step(x, y, nx, ny);
+            if step == tone::BASE {
+                continue;
+            }
             let r = Rect::new((x as f32 + 0.5) * cw - w * 0.5, (y as f32 + 0.5) * ch - h * 0.5, cw, ch);
-            out.push(rect_quad(pose, r, 0.004, DEPTH, scale3(FACE, k), 0.6));
+            out.push(rect_quad(pose, r, 0.004, DEPTH, tones[step], 0.6));
         }
     }
     let (nx, ny) = (cells(w, BLOCK), cells(h, BLOCK));

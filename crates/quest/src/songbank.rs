@@ -28,7 +28,9 @@ pub struct Prepared {
     pub bpm: f64,
     pub events: Arc<[FrameEvent]>,
     /// Indexed by `Difficulty as usize` (Easy..Expert).
-    pub charts: Vec<Chart>,
+    charts: Vec<Chart>,
+    // Plain chart identities for records, computed after practice scaling.
+    hashes: [[u8; 32]; 4],
     /// Song frame where the music ends.
     pub end_frame: i64,
     /// Song frame of the first drop (menu preview loop point).
@@ -109,12 +111,17 @@ impl Prepared {
             hit_notes: Arc::new(song.hit_notes(rate)),
             tempo: song.tempo.clone(),
             events,
+            hashes: Difficulty::ALL.map(|d| charts[d as usize].hash()),
             charts,
         }
     }
 
     pub fn chart(&self, d: Difficulty) -> &Chart {
         &self.charts[d as usize]
+    }
+
+    pub fn chart_hash(&self, d: Difficulty) -> [u8; 32] {
+        self.hashes[d as usize]
     }
 
     /// The chart a run with modifier `m` plays: mirrored for MIRROR, for
@@ -136,6 +143,13 @@ impl Prepared {
             return self.run_chart(d, m, Hand::Left);
         }
         right
+    }
+
+    pub fn matches_replay(&self, d: Difficulty, h: &ReplayHeader) -> bool {
+        h.chart_hash == match self.replay_chart(d, h) {
+            Cow::Borrowed(_) => self.chart_hash(d),
+            Cow::Owned(chart) => chart.hash(),
+        }
     }
 
     /// Song frame of beat `b`. Beats before the song keep its opening tempo.
@@ -406,6 +420,8 @@ mod tests {
             let (a, b) = (full.chart(d), slow.chart(d));
             let ticks = |c: &Chart| c.notes.iter().map(|n| (n.tick, n.col, n.kind)).collect::<Vec<_>>();
             assert_eq!(ticks(a), ticks(b), "{d:?}: the same notes");
+            assert_eq!(full.chart_hash(d), a.hash());
+            assert_eq!(slow.chart_hash(d), b.hash());
             assert_ne!(a.hash(), b.hash(), "a practice chart is a different chart");
             let last = b.notes.last().unwrap().tick;
             let (fa, fb) = (a.tempo.tick_to_frame(last, 48_000), b.tempo.tick_to_frame(last, 48_000));

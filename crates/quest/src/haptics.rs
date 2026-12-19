@@ -25,6 +25,10 @@ pub fn carrier_hz(ms: u32) -> f32 {
         11 | 25 => 210.0,
         9 => 170.0,
         7 => 130.0,
+        // Multi-hit enemies, in grade order (Play::feedback).
+        18 | 23 | 28 => 135.0, // plate
+        24 | 29 | 34 => 105.0, // exposed core
+        13 | 16 | 19 => 230.0, // shard
         0..=12 => 250.0,
         13..=30 => 170.0,
         _ => 90.0,
@@ -370,6 +374,23 @@ mod tests {
             assert!((buf.len() as f32 * 1000.0 / hz - duration_ms).abs() < 0.001);
             assert_eq!(buf[0], 1.0);
             assert!(buf.last().unwrap().abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn enemy_impacts_survive_the_trigger_on_both_paths() {
+        for [core, plate, shard] in [[24, 18, 13], [29, 23, 16], [34, 28, 19]] {
+            assert!(carrier_hz(core) < carrier_hz(plate) && carrier_hz(plate) < carrier_hz(shard));
+            for ms in [core, plate, shard] {
+                let mut pcm = PcmHaptics::default();
+                pcm.set_rate(0, 2000.0);
+                pcm.add(0, 0.3, 10);
+                pcm.add(0, 0.5, ms);
+                assert_eq!(pcm.vibration(0), Some((0.5, ms)));
+                let (buf, rate) = pcm.pending(0).unwrap();
+                assert_eq!(buf.len(), len(ms, rate));
+                assert!(buf[len(10, rate)..].iter().any(|v| v.abs() > 0.01));
+            }
         }
     }
 

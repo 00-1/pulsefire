@@ -69,6 +69,7 @@ jobs:
         run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test soak -- --nocapture
 
   screenshots:
+    timeout-minutes: 25
     # Real renderer (render.rs) on Mesa lavapipe: catches pipeline/shader/
     # validation errors and shows what the scene looks like without a headset.
     runs-on: ubuntu-latest
@@ -83,16 +84,43 @@ jobs:
         working-directory: crates/quest
         run: cargo test --release --features desktop --bin screenshot
       - name: Render gameplay frames
+        id: render
+        shell: bash
         env: { REQUIRE_GPU_STATS: "1" }
         working-directory: crates/quest
-        run: cargo run --release --features desktop --bin screenshot -- ../../screens
+        # Bash pipefail keeps the render status. Bound the process here so
+        # a wedged driver still leaves time to collect the completed frames.
+        run: |
+          mkdir -p ../../screens
+          timeout --verbose -k 30s 12m cargo run --release --features desktop --bin screenshot -- ../../screens 2>&1 |
+            tee ../../screens/render.log
       - name: GPU work per picture
         if: always()
-        run: cat screens/gpu-work.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          if [[ -f screens/gpu-work.md ]]; then
+            cat screens/gpu-work.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Show last render output
+        if: failure() && steps.render.outcome == 'failure'
+        run: |
+          echo '### Screenshot render failed' >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          tail -c 8192 screens/render.log | tail -n 24 | sed 's/^/    /' >> "$GITHUB_STEP_SUMMARY"
+      # Keep incomplete runs separate from the reference gallery.
+      - uses: actions/upload-artifact@v7
+        if: failure() && steps.render.outcome == 'failure'
+        with:
+          name: quest-screenshots-failed
+          path: |
+            screens/*.png
+            screens/render.log
+            screens/gpu-work.md
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: quest-screenshots
           path: screens/*.png
+          if-no-files-found: error
           retention-days: 30
 
   apk:

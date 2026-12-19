@@ -1250,7 +1250,7 @@ impl Play {
         // when the two presses were resolved in separate batches.
         let pip = matches!(o.part, Part::Pip(_));
         let target = o.hand.zip(o.note_id).and_then(|(hand, id)| {
-            self.judge.targets().iter().find(|g| g.id == id && pip == matches!(g.role, Role::Pip(_)) && g.kind.accepts(hand)).copied()
+            self.judge.targets().iter().find(|g| g.id == id && g.frame == o.target_frame && g.kind.accepts(hand)).copied()
         });
         let twin = target.and_then(|g| {
             let Role::TwinHalf { partner } = g.role else { return None };
@@ -1316,11 +1316,22 @@ impl Play {
             // Tight runs get a shorter attack. Twins keep their shared chord
             // and mines their warning, regardless of the preceding rhythm.
             let rapid = twin.is_none() && gap > 0 && gap < i64::from(self.rate) * 150 / 1000;
+            // Good, Great, Perfect in ms. Keep fast runs clipped. Otherwise
+            // let plates knock, the exposed core land in full, and the
+            // two light shards answer the parent (see haptics::carrier_hz).
+            let form = target.map_or(Form::Plain, |g| g.form);
+            let [good, great, perfect] = match form {
+                _ if rapid => [7, 9, 11],
+                Form::Armour { left: 0 } => [24, 29, 34],
+                Form::Armour { .. } => [18, 23, 28],
+                Form::Shard { .. } => [13, 16, 19],
+                _ => [15, 20, 25],
+            };
             let (base, ms) = match o.judgement {
-                Judgement::Perfect => (0.9, if rapid { 11 } else { 25 }),
-                Judgement::Great => (0.7, if rapid { 9 } else { 20 }),
+                Judgement::Perfect => (0.9, perfect),
+                Judgement::Great => (0.7, great),
                 Judgement::MineHit => (1.0, 80),
-                _ => (0.5, if rapid { 7 } else { 15 }),
+                _ => (0.5, good),
             };
             let mut amplitude = base + 0.1 * heat;
             if o.judgement != Judgement::MineHit {
@@ -1333,7 +1344,7 @@ impl Play {
                     amplitude *= 1.0 - 0.25 * error.min(1.0);
                 }
             }
-            if pip {
+            if pip && !matches!(form, Form::Armour { left: 0 }) {
                 amplitude *= 0.8;
             }
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
@@ -2642,6 +2653,27 @@ mod tests {
     fn play() -> Play {
         let song = Song::generate(find("first-light").unwrap());
         Play::new(&song.chart(Difficulty::Normal), RATE, [0.0, 1.6, 0.0])
+    }
+
+    #[test]
+    fn multi_hit_pulses_follow_the_actual_plate_or_shard() {
+        use pulsefire_core::chart::{Note, Shape};
+        let mut chart = Song::generate(find("first-light").unwrap()).chart(Difficulty::Hard);
+        let mut pulses = |shape| {
+            chart.notes = vec![Note { shape, ..Note::tap(1, 960, NoteKind::Any, 2, 2.0) }];
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            [0, 1, 2].map(|i| {
+                let frame = p.judge.targets()[i].frame;
+                let mut cues = Vec::new();
+                p.shoot(frame, Hand::Left, aim_at(&p, i, frame), 0.0, &mut cues);
+                p.update(frame, 0.0, &mut cues);
+                let Cue::Haptic { amplitude, ms, hand: 0 } = *cues.last().unwrap() else { panic!() };
+                (amplitude, ms)
+            })
+        };
+        let light = 0.9 * 0.8;
+        assert_eq!(pulses(Shape::Armour { n: 2, step: 480 }), [(0.9, 28), (light, 28), (0.9, 34)]);
+        assert_eq!(pulses(Shape::Split { step: 480, dir: (1.0, 0.0) }), [(0.9, 25), (light, 19), (light, 19)]);
     }
 
     #[test]

@@ -306,6 +306,7 @@ pub struct FrontEnd {
     /// RECORDS only. None shows grades.
     record_filter: Modifier,
     show_crowns: bool,
+    records_from_select: bool,
     /// Modifier for the next start.
     modifier: Modifier,
     /// Modifier of the run in progress.
@@ -607,6 +608,7 @@ impl FrontEnd {
             no_fail: false,
             record_filter: Modifier::None,
             show_crowns: false,
+            records_from_select: false,
             modifier: Modifier::None,
             current_modifier: Modifier::None,
             speed_pct: 100,
@@ -1190,7 +1192,13 @@ impl FrontEnd {
         }
         // Records: the chart last chosen, so the stick starts near it.
         if self.screen == Screen::Records {
-            let at = self.layout.find(Act::Record(self.song, self.difficulty)).filter(|&i| self.layout.buttons[i].enabled);
+            // Locked songs have disabled cells. Stay in the chosen column
+            // near that row in unlock order. The tutorial has no row.
+            let row = self.layout.find(Act::Record(self.song, self.difficulty)).unwrap_or(0);
+            let buttons = &self.layout.buttons;
+            let at = (0..buttons.len())
+                .filter(|&i| buttons[i].enabled && matches!(buttons[i].act, Act::Record(_, d) if d == self.difficulty))
+                .min_by_key(|&i| i.abs_diff(row));
             if at.is_some() {
                 return at;
             }
@@ -1374,6 +1382,7 @@ impl FrontEnd {
                     self.current_modifier = if idle { Modifier::None } else { self.modifier };
                 }
             }
+            Act::Back if self.screen == Screen::Records && self.records_from_select => self.go(Screen::SongSelect, cmds),
             Act::Back => {
                 if self.screen == Screen::Calibrate {
                     self.leave_calibration(cmds);
@@ -1579,6 +1588,7 @@ impl FrontEnd {
                 self.go(Screen::Tour, cmds);
             }
             Act::Records => {
+                self.records_from_select = self.screen == Screen::SongSelect;
                 self.show_crowns = false;
                 self.record_filter = Modifier::None;
                 self.go(Screen::Records, cmds);
@@ -1709,7 +1719,8 @@ impl FrontEnd {
         let p = &self.profile;
         let s = &self.songs[self.song];
         let unlocked = progress::song_unlocked(p, s);
-        l.label(format!("{} / {}", self.song + 1, self.songs.len()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
+        let position = format!("{}/{}", self.song + 1, self.songs.len());
+        l.chip(Act::Records, Rect::new(0.0, 0.445, 0.32, 0.08), Icon::Records, position, true, ButtonLook::Normal);
         if self.estimated_input {
             l.label("PRACTICE", -0.76, 0.47, ui::SMALL_PX, Align::Left, ui::WARN);
         } else {
@@ -3223,6 +3234,53 @@ mod tests {
         assert!(medals.labels.iter().any(|m| m.text == "123456789"));
         assert!(medals.labels.iter().any(|m| m.text == d.fe.songs[song].title.to_uppercase() && m.colour == ui::ACCENT));
         assert_eq!(d.fe.screen(), Screen::Records);
+    }
+
+    #[test]
+    fn locked_carousel_card_offers_the_nearest_open_chart_by_stick() {
+        let mut d = Driver::new();
+        for act in [Act::Play, Act::Diff(Difficulty::Hard), Act::NextSong, Act::NextSong] {
+            d.click(act);
+        }
+        assert_eq!(d.fe.preview(), None);
+        d.frame(MenuInput { stick: [0.0, 1.0], ..Default::default() });
+        assert_eq!(d.fe.focus, d.fe.layout().find(Act::Records));
+        let confirm = MenuInput { confirm: true, ..Default::default() };
+        d.frame(confirm);
+        assert_eq!(d.fe.screen(), Screen::Records);
+        d.frame(MenuInput { stick: [0.0, 1.0], ..Default::default() });
+        assert_eq!(d.fe.focus, d.fe.layout().find(Act::Record(2, Difficulty::Hard)));
+        d.frame(MenuInput { confirm: true, ..Default::default() });
+        assert_eq!((d.fe.screen(), d.fe.preview(), d.fe.difficulty), (Screen::SongSelect, Some(2), Difficulty::Hard));
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.default_focus(), d.fe.layout().find(Act::Start));
+    }
+
+    #[test]
+    fn carousel_grid_cancels_to_the_same_loop_or_jumps_to_a_whole_chart() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        d.click(Act::Tempo);
+        d.click(Act::Section);
+        let speed = d.fe.speed_pct;
+        let song = d.fe.song;
+        assert!(d.fe.selected_section().is_some());
+        d.take();
+        d.click(Act::Records);
+        assert_eq!(d.take(), vec![Command::Preview(None)]);
+        d.click(Act::RecordFilter);
+        d.frame(MenuInput { back: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+        assert_eq!(d.take(), vec![Command::Preview(Some(song))]);
+        assert_eq!((d.fe.section, d.fe.speed_pct, d.fe.modifier), (1, speed, Modifier::None));
+        d.click(Act::Records);
+        assert_eq!(d.fe.record_filter, Modifier::None);
+        d.click(Act::Record(song, Difficulty::Hard));
+        assert_eq!((d.fe.difficulty, d.fe.speed_pct, d.fe.section), (Difficulty::Hard, speed, 0));
+        d.click(Act::Back);
+        d.click(Act::Records);
+        d.click(Act::Back);
+        assert_eq!(d.fe.screen(), Screen::Title);
     }
 
     #[test]

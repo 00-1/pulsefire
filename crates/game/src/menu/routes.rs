@@ -44,6 +44,8 @@ impl FrontEnd {
             self.leave_calibration(cmds);
             self.settings_dirty = false; // saved below with the new route
         }
+        // Unknown trailing fields describe only the outgoing guess.
+        self.profile.tails.remove("guess");
         let live = live_offsets(&self.profile);
         if self.profile.route_guess != Some(live) {
             self.profile.store_route_offsets();
@@ -76,6 +78,7 @@ impl FrontEnd {
 
     /// The offsets now belong to the current audio route.
     pub(super) fn calibration_done(&mut self) {
+        self.profile.tails.remove("guess");
         self.profile.store_route_offsets();
         self.profile.route_guess = None;
         self.settings_dirty = true;

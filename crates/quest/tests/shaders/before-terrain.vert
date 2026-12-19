@@ -6,7 +6,7 @@
 layout(push_constant) uniform PC { mat4 view_proj[2]; } pc;
 
 layout(location = 0) in vec3 a_pos;
-layout(location = 1) in vec3 a_nrm;   // axis * (1 + cover)
+layout(location = 1) in uint a_face;  // mesh/upload.rs
 layout(location = 2) in vec4 i_pos;   // offset, kick 0..1
 layout(location = 3) in vec4 i_base;  // arena rgb, light level
 layout(location = 4) in vec4 i_sun;   // accent rgb, accent flash 0..1
@@ -26,9 +26,10 @@ void main() {
     mat2 roll = mat2(co, s, -s, co);
     vec3 world = vec3(roll * a_pos.xy, a_pos.z) + i_pos.xyz;
     v_dir = world - vec3(0.0, 1.6, 0.0);
-    float len = abs(a_nrm.x) + abs(a_nrm.y) + abs(a_nrm.z);
+    float len = uintBitsToFloat((a_face >> 3) + floatBitsToUint(1.0));
     int cover = int(len + 0.5) - 1;
-    vec3 n = a_nrm / len;
+    vec3 axis = vec3(equal(uvec3(a_face & 3u), uvec3(0, 1, 2)));
+    vec3 n = (a_face & 4u) != 0u ? -axis : axis;
     // Just inside the voxel, so that a face never falls between two cells.
     v_cell = a_pos - n * 0.1;
     n.xy = roll * n.xy;

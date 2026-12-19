@@ -1,6 +1,9 @@
 //! Procedural low-poly meshes (flat-shaded, CPU-generated once at start).
 //! All meshes share one vertex buffer; `MeshId` indexes draw ranges.
 
+#[cfg(any(test, target_os = "android", feature = "desktop"))]
+pub(crate) mod upload;
+
 use crate::enemies;
 use crate::terrain::{self, Piece};
 
@@ -120,20 +123,27 @@ const WELD_BACK: usize = 8;
 /// `i` stands for corner `i`, so draw ranges hold for both, and every triangle
 /// keeps its first corner, which flat outputs are taken from.
 pub fn weld(corners: &[Vertex]) -> (Vec<Vertex>, Vec<u32>) {
-    let bits = |v: &Vertex| [v.pos, v.nrm].map(|a| a.map(f32::to_bits));
-    let mut vertices: Vec<Vertex> = Vec::with_capacity(corners.len() * 2 / 3 + 8);
-    let indices = corners
-        .iter()
-        .map(|c| {
-            let from = vertices.len().saturating_sub(WELD_BACK);
-            let at = vertices[from..].iter().position(|v| bits(v) == bits(c)).map_or(vertices.len(), |k| from + k);
-            if at == vertices.len() {
-                vertices.push(*c);
-            }
-            at as u32
-        })
-        .collect();
+    let mut vertices = vertex_buffer(corners);
+    let indices = append(&mut vertices, corners).map(|i| i as u32).collect();
     (vertices, indices)
+}
+
+fn vertex_buffer(corners: &[Vertex]) -> Vec<Vertex> {
+    Vec::with_capacity(corners.len() * 2 / 3 + 8)
+}
+
+// Each call starts a new local index space in the same vertex buffer.
+fn append<'a>(vertices: &'a mut Vec<Vertex>, corners: &'a [Vertex]) -> impl Iterator<Item = usize> + 'a {
+    let bits = |v: &Vertex| [v.pos, v.nrm].map(|a| a.map(f32::to_bits));
+    let base = vertices.len();
+    corners.iter().map(move |c| {
+        let from = vertices.len().saturating_sub(WELD_BACK).max(base);
+        let at = vertices[from..].iter().position(|v| bits(v) == bits(c)).map_or(vertices.len(), |k| from + k);
+        if at == vertices.len() {
+            vertices.push(*c);
+        }
+        at - base
+    })
 }
 
 type Tri = [[f32; 3]; 3];

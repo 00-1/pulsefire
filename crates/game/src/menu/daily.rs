@@ -36,6 +36,10 @@ fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     Difficulty::Easy
 }
 
+fn missing_medals<'a>(p: &'a Profile, song: &'a SongInfo) -> impl Iterator<Item = Modifier> + Clone + 'a {
+    Modifier::MEDALS.into_iter().filter(move |&m| p.medals(song.id, daily_level(p, song, m)) & m.medal_bit() == 0)
+}
+
 /// Keep plain days. On modifier days draw evenly from medals still
 /// missing at the suggested levels, reverting to all once complete.
 fn daily_modifier(p: &Profile, song: &SongInfo, draw: usize) -> Modifier {
@@ -43,7 +47,7 @@ fn daily_modifier(p: &Profile, song: &SongInfo, draw: usize) -> Modifier {
     if original == Modifier::None {
         return original;
     }
-    let mut missing = Modifier::MEDALS.into_iter().filter(|&m| p.medals(song.id, daily_level(p, song, m)) & m.medal_bit() == 0);
+    let mut missing = missing_medals(p, song);
     let count = missing.clone().count();
     if count == Modifier::MEDALS.len() || count == 0 {
         return original;
@@ -75,17 +79,36 @@ impl FrontEnd {
             return;
         }
         let day = same.map_or(day, |d| d.day);
-        let open: Vec<_> = self.songs.iter().filter(|s| eligible(s)).collect();
+        let mut open: Vec<_> = self.songs.iter().filter(|s| eligible(s)).collect();
         if open.is_empty() {
             return;
         }
         let h = mix(day);
-        let mut i = (h % open.len() as u64) as usize;
-        // Never the same song two days running.
-        if open.len() > 1 && old.is_some_and(|d| d.song == open[i].id) {
-            i = (i + 1) % open.len();
+        // Count offers, even across skipped dates. A legacy save starts
+        // with its current song. New unlocks join the pool immediately.
+        let drawn = &mut self.profile.drawn;
+        drawn.retain(|id| open.iter().any(|s| s.id == id));
+        if let Some(last) = old.filter(|d| open.iter().any(|s| s.id == d.song)) {
+            drawn.insert(last.song.clone());
         }
-        let modifier = daily_modifier(&self.profile, open[i], (h >> 32) as usize);
+        if open.iter().all(|s| drawn.contains(s.id)) {
+            drawn.clear();
+            // Even across rotations, avoid back-to-back repeats.
+            if let Some(last) = old.filter(|d| open.iter().any(|s| s.id != d.song)) {
+                open.retain(|s| last.song != s.id);
+            }
+        } else {
+            open.retain(|s| !drawn.contains(s.id));
+        }
+        // Save unfinished songs for modifier days when the rotation allows.
+        let draw = (h >> 32) as usize;
+        let medal_day = Modifier::ALL[draw % Modifier::ALL.len()] != Modifier::None;
+        let fits = |s: &&SongInfo| missing_medals(&self.profile, s).next().is_some() == medal_day;
+        if open.iter().any(fits) {
+            open.retain(fits);
+        }
+        let i = (h % open.len() as u64) as usize;
+        let modifier = daily_modifier(&self.profile, open[i], draw);
         let done = same.is_some_and(|d| d.done);
         let yesterday = old.filter(|d| d.done && d.day != 0 && d.day == day - 1);
         let streak = same.or(yesterday).map_or(0, |d| d.streak);
@@ -151,7 +174,7 @@ impl FrontEnd {
             (false, true) => ui::ACCENT,
             (false, false) => ui::DIM,
         };
-        l.icon(Icon::Daily, 0.17, 0.475, ui::SMALL_PX, c);
+        l.icon(Icon::Daily, 0.21, 0.475, ui::SMALL_PX, c);
     }
 }
 
@@ -159,6 +182,61 @@ impl FrontEnd {
 mod tests {
     use super::super::tests::Driver;
     use super::*;
+
+    #[test]
+    fn reserve_the_last_medal_for_a_modifier_day_when_possible() {
+        for day in 100..130 {
+            let mut d = Driver::new();
+            let p = &mut d.fe.profile;
+            p.add_medals("glasswork", Difficulty::Easy, 15);
+            p.add_medals("ember-relay", Difficulty::Easy, 13); // missing FADE
+            d.fe.set_day(day);
+            let pick = d.fe.profile.daily.as_ref().unwrap();
+            let plain = Modifier::ALL[(mix(day) >> 32) as usize % Modifier::ALL.len()] == Modifier::None;
+            let expected = if plain { ("glasswork", Modifier::None) } else { ("ember-relay", Modifier::Fade) };
+            assert_eq!((pick.song.as_str(), pick.modifier), expected);
+            d.fe.set_day(day + 1);
+            assert_ne!(d.fe.profile.daily.as_ref().unwrap().song, expected.0);
+        }
+    }
+
+    #[test]
+    fn a_new_unlock_joins_the_rotation_without_changing_today() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\ndaily 100 glasswork 0 1 4\ndrawn ember-relay\ndrawn retired\n").unwrap();
+        d.fe.set_day(100);
+        for level in [Difficulty::Easy, Difficulty::Normal] {
+            progress::record_result(&mut d.fe.profile, &d.fe.songs, &crate::progress::tests::run(1, level, Grade::A, 900, false));
+        }
+        d.fe.set_day(100);
+        assert_eq!(d.fe.profile.daily.as_ref().unwrap().song, "glasswork");
+        d.fe.set_day(101);
+        assert_eq!(d.fe.profile.daily.as_ref().unwrap().song, "lantern-drift");
+        assert!(!d.fe.profile.drawn.contains("retired"));
+    }
+
+    #[test]
+    fn daily_deals_every_open_song_before_repeating_across_reloads() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\ndaily 100 glasswork 0 1 4\n").unwrap();
+        d.fe.set_day(100);
+        for song in &mut d.fe.songs {
+            song.unlock_stars = 0;
+        }
+        let mut last = String::new();
+        for round in 0..10 {
+            let mut seen = std::collections::BTreeSet::new();
+            for i in 0..4 {
+                let day = 100 + 3 * (4 * round + i);
+                d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+                d.fe.set_day(day);
+                let pick = d.fe.profile.daily.as_ref().unwrap();
+                assert_ne!(pick.song, last);
+                assert!(seen.insert(pick.song.clone()), "repeat on day {day}");
+                last.clone_from(&pick.song);
+            }
+        }
+    }
 
     #[test]
     fn daily_leaves_headroom_on_an_unplayed_song() {

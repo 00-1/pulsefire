@@ -182,6 +182,36 @@ const FIRST_LIGHT: Style = Style {
     climb: &[(0, 0, 2), (4, 1, 2), (8, 2, 2), (12, 1, 2)],
     roll: &[8, 10, 12, 14],
 };
+
+// Dm Bb F C. Climb against the falling bells, then walk back down.
+// The lift opens the first and third climbs out to octaves. Keep the
+// E-to-D turnaround low, especially under the eight-bar snare fill.
+fn glasswork_bass(bar: u32, step: u8, lift: bool) -> (i32, f32) {
+    let degrees = if lift {
+        [[0, 4, 7, 4], [5, 7, 5, 7], [2, 6, 9, 6], [6, 3, 6, 1]]
+    } else {
+        [[0, 2, 4, 4], [5, 2, 0, 0], [2, 4, 6, 4], [6, 3, 1, 1]]
+    };
+    let beat = usize::from(step / 4);
+    let vel = if bar % 8 == 7 && beat >= 2 { 0.65 } else { [1.0, 0.8, 0.95, 0.82][beat] };
+    (degrees[bar as usize % 4][beat], vel)
+}
+
+// Echo the bells' 0-3-6 rhythm a sixteenth late. Trade the accent
+// between halves of the bar, then yield to the run and snare fill.
+fn glasswork_pluck(bar: u32, step: u64) -> f32 {
+    match step {
+        8.. if bar % 8 == 7 => 0.24,
+        // The fourth bar has a bell on 12. Answer it on 13.
+        12 if bar % 4 == 3 => 0.28,
+        13 if bar % 4 == 3 => 0.58,
+        1 | 4 | 7 | 9 | 12 | 15 => {
+            if (step < 8) == (bar % 2 == 0) { 0.58 } else { 0.44 }
+        }
+        _ => 0.28,
+    }
+}
+
 const GLASSWORK: Style = Style {
     // i VI III VII, falling bell threes over four.
     chords: [0, 5, 2, 6],
@@ -1019,7 +1049,9 @@ impl Song {
                     for &(st, up, len) in line.iter().filter(|n| !hush || n.0 < 12) {
                         // Release sustained notes on the last beat too.
                         let len = if hush { len.min(12 - st) } else { len };
-                        let (d, vel) = if sec == Drop && spec.id == "ember-relay" {
+                        let (d, vel) = if sec == Drop && spec.id == "glasswork" {
+                            glasswork_bass(bar_in_sec, st, lift)
+                        } else if sec == Drop && spec.id == "ember-relay" {
                             let (interval, vel) = ember_gallop(bar_in_sec, st, lift);
                             (degree + interval, vel)
                         } else if bar_in_sec % 4 == 3 && st >= 14 {
@@ -1067,7 +1099,14 @@ impl Song {
                         for (i, &st) in fast_steps.iter().enumerate() {
                             let d = chord[i % 3] + 7 * ((i / 3) % 2) as i32;
                             let sal = if if triple { st % 4 != 1 } else { i % 2 == 0 } { 1 } else { 0 };
-                            push(t0 + st * S16, arp_voice, spec.scale.note(lead_root, d), if i % round == 0 { 0.5 } else { 0.35 }, S16, sec, sal);
+                            let vel = if spec.id == "glasswork" {
+                                glasswork_pluck(bar_in_sec, st)
+                            } else if i % round == 0 {
+                                0.5
+                            } else {
+                                0.35
+                            };
+                            push(t0 + st * S16, arp_voice, spec.scale.note(lead_root, d), vel, S16, sec, sal);
                         }
                     }
                 }

@@ -398,13 +398,13 @@ ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops 
 
 DAILY on the title (beside TOUR; every title entry but PLAY is a cell of one two-column grid, `TITLE_ROWS_Y` in `menu.rs`) opens song select on the day's song with the day's modifier chosen (`game/src/menu/daily.rs`).
 
-* The pick is made once per local day from the songs unlocked then: never the same song two days running, and the modifier may be none.
-* On modifier days, DAILY prefers missing medals at the suggested difficulties. Song select suggests the highest open level with an unassisted B or better without No-Fail (also an FC for 1 LIFE). On an unplayed song it starts one level below the best such level elsewhere. Easy is the fallback. The suggestion can change with new records while the day's song and modifier stay fixed.
+* The pick is made once per local day from the songs unlocked then: each slot draws every open song once per rotation, avoiding consecutive repeats when possible. Skipped dates consume no picks. New unlocks join the remaining pool on the next draw. The modifier may be none.
+* Among remaining songs, modifier days prefer those with missing medals at the suggested difficulties. Plain days prefer those with all four earned at those levels. Song select suggests the highest open level with an unassisted B or better without No-Fail (also an FC for 1 LIFE). On an unplayed song it starts one level below the best such level elsewhere. Easy is the fallback. The suggestion can change with new records while the day's song and modifier stay fixed.
 * A clear of that song with that modifier on any difficulty completes the day: full tempo, no No-Fail, no aim assist. It can be retried freely.
 * Completed days in a row make a streak, shown on the button (gold icon and a tick once today is done). Missing a day resets it.
 * A calendar mark by the song counter is lit while the chosen settings would count, gold once done.
 * Moving the clock back one day changes nothing; further back starts a new streak. An unknown clock hides the button.
-* Profile line: `daily <day> <song> <modifier bit> <done> <streak> <longest streak>`. The longest streak opens COBALT, so a missed day does not lock it again.
+* Profile line: `daily <day> <song> <modifier bit> <done> <streak> <longest streak>`. Each `drawn <song>` line remembers an earlier pick in this rotation. Old saves start with their current pick. The longest streak opens COBALT, so a missed day does not lock it again.
 
 ### Players
 
@@ -497,7 +497,7 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
 
 ### Pause and resume
 
-Pause is triggered by the menu button, `XR_SESSION_STATE` leaving FOCUSED, a proximity sensor off-head event, or a controller in use dropping out: no pose for 1 s from a hand that fired in the 15 s before (`quest/src/handloss.rs`). The pause panel names the hand until it is back; RESUME plays on without it. A hand that is not shooting never pauses, so one controller may sleep; in a 1 HAND run only the dominant one counts.
+The menu button, `XR_SESSION_STATE` leaving FOCUSED and a proximity sensor off-head event pause play. So does losing aim tracking for 1 s on a controller in use (`quest/src/handloss.rs`). Normally a hand counts as in use if it fired in the 15 s before tracking stopped. In 1 HAND only the dominant controller counts, even before the first shot or after a long rest. The pause panel names the missing hand until it returns. RESUME plays on through the same outage. Once tracking returns, even in the pause menu, losing the required controller again can pause play.
 
 **On pause:**
 

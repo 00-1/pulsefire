@@ -141,6 +141,7 @@ pub fn blocks(mesh: &MeshSet) -> Vec<Partition> {
 
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Draw {
+    pub piece: u16,
     pub first: u32,
     pub count: u32,
     pub at: u32,
@@ -191,6 +192,7 @@ impl Stereo {
                     *extra -= 1;
                 }
                 draws.push(Draw {
+                    piece: g.piece,
                     first,
                     count: end - first,
                     at,
@@ -251,6 +253,7 @@ impl Stereo {
             }
         }
         draws.push(Draw {
+            piece: g.piece,
             first: p.first,
             count,
             at,
