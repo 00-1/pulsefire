@@ -62,6 +62,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has met the enemies (end of pass C; S, any worker): set how often armoured, splitting and shielded ones appear (`ShapeRules` in `audio/src/song.rs`), redraw any species that reads badly (`BODIES` in `quest/src/enemies.rs`, pixel pictures) and the boss's share of hits (`TO_KILL` in `quest/src/boss.rs`).
 
 ## From cloud agents
+- [ ] Owner on headset: are the lit stone lanterns in Lantern Drift too busy next to targets? If so, lower the 0.5 share in `Bit::Lantern` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261219-1012.md))
 - [ ] Owner on headset: in a Hard song, shoot a shield on purpose. Does the spark and the stronger buzz say "blocked, go round"? Tune `CLANG_HAPTIC` and `SPARK` in `deflect.rs` by feel. ([report](docs/cloud/enemies2-20261219-0952.md))
 - [ ] Owner, after pass C18: do drops with almost no obstacles on Hard and Expert feel right? If not, a short wall shown only between bursts is one option. ([report](docs/cloud/obstacles-20261219-0932.md))
 - [ ] Owner or lw1: `debris::shatter::tests::an_enemy_breaks_into_its_own_colours` fails on main at d40671b for Stamper (Ember Relay enemies). ([report](docs/cloud/structures-20261219-0922.md))
