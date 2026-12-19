@@ -110,9 +110,6 @@ impl Song {
             let Some((i, shape, more)) = best else {
                 // Nothing fits here: leave these and look further on.
                 from = row[0] + 1;
-                if rows(notes, solo).iter().all(|r| r.len() <= most || r[0] < from) {
-                    return;
-                }
                 continue;
             };
             if matches!(shape, Shape::Split { .. }) {
