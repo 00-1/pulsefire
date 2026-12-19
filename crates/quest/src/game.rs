@@ -281,20 +281,22 @@ pub const COUNT_IN_RING_M: (f32, f32) = (1.1, 0.5);
 pub const COUNT_IN_COLOUR: [f32; 3] = [1.0, 0.82, 0.45];
 
 /// `beats` is the time since the count-in started, in beats (`0..total`).
-pub fn count_in_scene(scene: &mut Scene, arena: &Arena, beats: f64, total: u32) {
+pub fn count_in_scene(scene: &mut Scene, arena: &Arena, beats: f64, total: u32, calm: bool) {
     if !(0.0..f64::from(total)).contains(&beats) {
         return;
     }
     let c = COUNT_IN_COLOUR;
     let h = arena.head;
     let centre = [h.x, h.y, h.z - (arena.strike + GAZE_BEHIND_M)];
-    let k = (beats / f64::from(total)) as f32;
+    // In reduced motion keep the compact final ring and full-contrast
+    // digits. Only the number changes, still on the click clock.
+    let k = if calm { 1.0 } else { (beats / f64::from(total)) as f32 };
     let (r0, r1) = COUNT_IN_RING_M;
     let r = r0 + (r1 - r0) * k;
     let lit = 0.45 + 0.55 * k;
     scene.push(MeshId::Ring, centre, [r, r, 1.0], QUAT_ID, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
     let left = total - beats.floor() as u32;
-    let flash = (1.0 - beats.fract() as f32).powi(2);
+    let flash = if calm { 1.0 } else { (1.0 - beats.fract() as f32).powi(2) };
     let lit = 0.55 + 0.45 * flash;
     number(scene, u64::from(left), if left >= 10 { 2 } else { 1 }, centre, 0.3, [c[0] * lit, c[1] * lit, c[2] * lit, 1.0]);
 }
@@ -4290,11 +4292,23 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_counts_down_without_flashing_between_clicks() {
+        let digits = |beat| {
+            let mut sc = Scene::default();
+            count_in_scene(&mut sc, &Arena::default(), beat, 4, true);
+            sc.lists[MeshId::Tile as usize].clone()
+        };
+        assert_eq!(digits(0.0), digits(0.99));
+        assert_eq!((digits(0.0).len(), digits(3.0).len()), (4, 2));
+        assert!(digits(4.0).is_empty());
+    }
+
+    #[test]
     fn count_in_ring_closes_over_the_count_in_and_shows_beats_left() {
         let arena = Arena::default();
         let ring = |beats: f64| {
             let mut sc = Scene::default();
-            count_in_scene(&mut sc, &arena, beats, 4);
+            count_in_scene(&mut sc, &arena, beats, 4, false);
             (sc.lists[MeshId::Ring as usize].first().map(|i| i.scale[0]), sc.lists[MeshId::Tile as usize].len())
         };
         assert_eq!(ring(-0.01), (None, 0), "nothing before");
@@ -4309,7 +4323,7 @@ mod tests {
         assert_eq!((segs4, segs1), (4, 2));
         // Behind the strike shell, straight ahead.
         let mut sc = Scene::default();
-        count_in_scene(&mut sc, &arena, 1.0, 4);
+        count_in_scene(&mut sc, &arena, 1.0, 4, false);
         let p = sc.lists[MeshId::Ring as usize][0].pos;
         assert!((arena.head.z - p[2] - arena.strike) > 0.1 && (p[0] - arena.head.x).abs() < 1e-6);
     }

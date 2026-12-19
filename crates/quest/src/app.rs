@@ -899,6 +899,10 @@ impl App {
         let Some(st) = &self.start_target else { return };
         let white = [0.92, 0.96, 1.0];
         if let Some(h) = st.hit_t {
+            // The gem disappearing, sound and haptics still confirm the hit.
+            if view.reduce_motion {
+                return;
+            }
             let k = ((input.t - h) / START_TARGET_SECS).clamp(0.0, 1.0) as f32;
             let y = input.yaw;
             let d = START_TARGET_DIST;
@@ -909,12 +913,13 @@ impl App {
             return;
         }
         let Some((c, yaw)) = st.at else { return };
-        let breath = 0.5 + 0.5 * (input.t * std::f64::consts::TAU * 0.5).sin() as f32;
+        let t = if view.reduce_motion { 0.0 } else { input.t };
+        let breath = 0.5 + 0.5 * (t * std::f64::consts::TAU * 0.5).sin() as f32;
         let tint = [0.5 * (view.hands[0][0] + view.hands[1][0]), 0.5 * (view.hands[0][1] + view.hands[1][1]), 0.5 * (view.hands[0][2] + view.hands[1][2])];
         let col = [0.5 * (tint[0] + white[0]), 0.5 * (tint[1] + white[1]), 0.5 * (tint[2] + white[2]), 0.75 + 0.25 * breath];
         let rot = crate::math::quat_look([c[0] - input.head[0], c[1] - input.head[1], c[2] - input.head[2]]);
         let s = START_TARGET_SIZE;
-        scene.push(MeshId::Gem, c, [s, s, s], crate::math::quat_axis_angle([0.0, 1.0, 0.0], input.t as f32 * 0.6), col);
+        scene.push(MeshId::Gem, c, [s, s, s], crate::math::quat_axis_angle([0.0, 1.0, 0.0], t as f32 * 0.6), col);
         let r = s * (1.45 + 0.15 * breath);
         scene.push(MeshId::Ring, c, [r, r, r], rot, [white[0], white[1], white[2], 0.35 + 0.3 * breath]);
         let pose = PanelPose { centre: Vec3 { x: c[0], y: c[1] + 0.7, z: c[2] }, yaw };
@@ -1553,7 +1558,7 @@ impl App {
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
                 r.play.build_tracked_scene(frame, input.t, beat, &r.prep.pulses, r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), input.head, scene);
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
-                    game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats as u32);
+                    game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats as u32, r.play.view.reduce_motion);
                 }
                 if r.watch.as_ref().is_some_and(|w| w.auto) {
                     // Chart preview lane overlay: the lock-point grid, labelled.
@@ -1567,7 +1572,7 @@ impl App {
                     // Replay marker just above the score, slow blink.
                     let (b, k) = (r.play.hud_base(), r.play.hud_scale());
                     let pose = PanelPose { centre: Vec3 { x: b[0], y: b[1] + (game::HUD_SCORE_TOP + 0.2) * k, z: b[2] }, yaw: 0.0 };
-                    let lit = 0.55 + 0.45 * (input.t * 2.0 * std::f64::consts::PI * 0.5).cos().abs() as f32;
+                    let lit = if r.play.view.reduce_motion { 1.0 } else { 0.55 + 0.45 * (input.t * std::f64::consts::PI).cos().abs() as f32 };
                     let c = gui::ACCENT;
                     let lab = &mut self.play_lab;
                     lab.text.clear();
@@ -1657,7 +1662,7 @@ impl App {
                 self.quads = quads;
                 let waiting = (self.pending.is_some() && !aiming) || self.replay_load.is_some();
                 if waiting && matches!(self.fe.screen(), Screen::Playing | Screen::Replay) {
-                    self.loading_ring(input.head, input.t, scene);
+                    self.loading_ring(input.head, if menu_view.reduce_motion { 0.0 } else { input.t }, scene);
                 }
             }
         }
@@ -4305,6 +4310,28 @@ mod tests {
     }
 
     #[test]
+    fn reduced_motion_keeps_the_tutorial_target_and_count_in_steady() {
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::ReduceMotion, 1);
+        rig.press(pulsefire_game::Act::Tutorial);
+        rig.step(&[], None, false);
+        let gem = rig.scene.lists[MeshId::Gem as usize][0];
+        for _ in 0..20 {
+            rig.step(&[], None, false);
+            assert_eq!(rig.scene.lists[MeshId::Gem as usize][0], gem);
+        }
+        rig.shoot_start_target();
+        let ring = |r: &Rig| *r.scene.lists[MeshId::Ring as usize].iter()
+            .find(|i| i.scale[0] == game::COUNT_IN_RING_M.1 && i.color[..3] == game::COUNT_IN_COLOUR).unwrap();
+        rig.step(&[], None, false);
+        let first = ring(&rig);
+        for _ in 0..60 {
+            rig.step(&[], None, false);
+            assert_eq!(ring(&rig), first);
+        }
+    }
+
+    #[test]
     fn a_clock_gap_coasts_the_visible_ring_then_holds_it() {
         let mut rig = Rig::new();
         rig.app.fe.profile.settings.set(Key::InputOffset, 80);
@@ -5225,6 +5252,32 @@ mod tests {
         rig.app.pause(&mut rig.host);
         assert_eq!(rig.app.screen(), Screen::SongSelect, "menu button stops the replay");
         assert!(rig.app.run.is_none());
+    }
+
+    #[test]
+    fn reduced_motion_keeps_the_autoplay_label_lit_as_the_beat_advances() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.app.fe.profile.settings.set(Key::ReduceMotion, 1);
+        rig.press(Act::Play);
+        rig.press(Act::Autoplay);
+        for _ in 0..2000 {
+            if rig.app.run.is_some() {
+                break;
+            }
+            rig.step(&[], None, false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut labels = std::collections::HashSet::new();
+        for _ in 0..90 * 6 {
+            rig.step(&[], None, false);
+            let lab = &rig.app.play_lab;
+            assert_eq!(lab.colour, gui::ACCENT);
+            if lab.text.starts_with("AUTOPLAY ") {
+                labels.insert(lab.text.clone());
+            }
+        }
+        assert!(labels.len() >= 2);
     }
 
     #[test]
