@@ -45,6 +45,16 @@ fn per_song<T: Send>(f: impl Fn(SongSpec) -> T + Sync) -> Vec<T> {
     out.into_iter().map(|(_, t)| t).collect()
 }
 
+/// One at a time, so the songs do not slow each other down.
+fn mixer_cost() -> String {
+    let mut out = String::from("\nShare of a 4 ms block over 20 s of the last drop, mean / 99th percentile:\n\n");
+    for spec in [CATALOGUE[2], CATALOGUE[7], CATALOGUE[10]] {
+        let [plain, full] = mix::layers_cost(spec);
+        let _ = writeln!(out, "- {}: plain {:.1}% / {:.1}%, x8 layers {:.1}% / {:.1}%", spec.title, plain[0], plain[1], full[0], full[1]);
+    }
+    out
+}
+
 fn main() {
     // Only the speaker report, for tuning that stage.
     if std::env::args().nth(1).as_deref() == Some("speaker") {
@@ -57,7 +67,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("layers") {
         let mut report = String::new();
         let failures = mix::append_layers(&mut report);
-        println!("{report}\n{}", failures.join("\n"));
+        println!("{report}\n{}\n{}", mixer_cost(), failures.join("\n"));
         return;
     }
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "target/sim-out".into()));
@@ -142,6 +152,7 @@ fn main() {
         let f = std::fs::File::create(out.join(format!("{}.wav", spec.id))).expect("wav");
         write_wav(std::io::BufWriter::new(f), RATE, 2, &pcm).expect("write wav");
     }
+    report.push_str(&mixer_cost());
     // The newest songs in full, for a listening pass without unlocking them.
     per_song(|spec| {
         if !FULL_WAVS.contains(&spec.id) {

@@ -456,6 +456,32 @@ pub fn append_layers(report: &mut String) -> Vec<String> {
     failures
 }
 
+/// Cost of the mixer over 20 s of a song's last drop, in 4 ms blocks, plain and
+/// with every layer: (mean, 99th percentile) share of the block's time, %.
+pub fn layers_cost(spec: pulsefire_audio::SongSpec) -> [[f64; 2]; 2] {
+    let song = Song::generate(spec);
+    let events: Arc<[_]> = Arc::from(pulsefire_audio::heat::schedule(&song, RATE));
+    let end = song.bar_sections.iter().rposition(|s| *s == Section::Drop).unwrap_or(0) as u64 + 1;
+    let from = song.tempo.tick_to_frame(end * 4 * PPQ as u64, RATE) - 20 * i64::from(RATE);
+    [0, pulsefire_audio::heat::LAYERS as u8].map(|heat| {
+        let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+        mixer.load(events.clone(), from);
+        mixer.set_delay(song.delay_secs());
+        mixer.controls().set_heat(heat);
+        mixer.set_playing(true);
+        let mut buf = [0.0f32; 2 * 192];
+        let mut times: Vec<f64> = (0..5_000)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                mixer.render(&mut buf);
+                t.elapsed().as_secs_f64() / 0.004 * 100.0
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        [times.iter().sum::<f64>() / times.len() as f64, times[times.len() * 99 / 100]]
+    })
+}
+
 /// A song's first drop as a player hears it build: four bars each at x1, x2,
 /// x4 and x8, then the combo is lost for the last four. Interleaved stereo.
 pub fn layers_demo(spec: pulsefire_audio::SongSpec) -> Vec<f32> {
