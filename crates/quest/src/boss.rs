@@ -24,6 +24,12 @@ const PLATES: u32 = 8;
 /// approach, long before it can be hit.
 const THROWN: f32 = 0.4;
 const FLASH_SECS: f64 = 0.12;
+/// A plate knocked off falls away and tumbles this long, so the player sees
+/// which hit broke it. It drops at `PLATE_G` m/s² and is thrown to its side.
+const FALL_SECS: f32 = 0.9;
+const PLATE_G: f32 = 12.0;
+const PLATE_OUT: f32 = 3.0;
+const PLATE_SPIN: f32 = 7.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Boss {
@@ -35,6 +41,8 @@ pub struct Boss {
     need: u32,
     hits: u32,
     flash: f64,
+    /// Display-clock seconds each plate was knocked off.
+    fell: [Option<f64>; PLATES as usize],
     /// Display-clock seconds it was killed, or got away.
     pub killed: Option<f64>,
     escaped: Option<f64>,
@@ -52,7 +60,7 @@ impl Boss {
     /// For the `targets` (no mines) judged in frames `from..to`; None if there
     /// are too few to make a fight.
     pub fn new(from: i64, to: i64, targets: u32) -> Option<Boss> {
-        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, killed: None, escaped: None })
+        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, fell: [None; PLATES as usize], killed: None, escaped: None })
     }
 
     /// Song frame where the rise begins, independent of the display and
@@ -69,8 +77,12 @@ impl Boss {
         }
         self.left -= 1;
         if hit {
+            let before = self.plates();
             self.hits += 1;
             self.flash = t;
+            for k in self.plates()..before {
+                self.fell[k as usize] = Some(t);
+            }
         }
         match (self.left, self.hits >= self.need) {
             (0, true) => {
@@ -89,6 +101,11 @@ impl Boss {
     /// Armour left, 1 to 0.
     pub fn armour(&self) -> f32 {
         1.0 - (self.hits as f32 / self.need as f32).min(1.0)
+    }
+
+    /// Plates still on it.
+    fn plates(&self) -> u32 {
+        (self.armour() * PLATES as f32).ceil() as u32
     }
 
     /// How far it is up at song frame `frame`, 0..=1.
@@ -153,11 +170,26 @@ impl Boss {
         });
         // Its armour circles it, and goes piece by piece.
         let turn = beat.map_or(0.0, |b| (b / 8.0).rem_euclid(1.0) as f32) * std::f32::consts::TAU;
-        for k in 0..(self.armour() * PLATES as f32).ceil() as u32 {
+        let on = self.plates();
+        for k in 0..PLATES {
+            // A knocked-off plate is thrown out from its place and drops,
+            // tumbling and shrinking. Reduce Motion only takes it away.
+            let fall = match self.fell[k as usize] {
+                _ if k < on => 0.0,
+                Some(t0) if !view.reduce_motion && t >= t0 && ((t - t0) as f32) < FALL_SECS => (t - t0) as f32,
+                _ => continue,
+            };
             let a = turn + k as f32 / PLATES as f32 * std::f32::consts::TAU;
             let o = [1.5 * SIZE * a.sin(), 1.15 * SIZE * a.cos()];
-            let rot = math::quat_axis_angle([0.0, 0.0, 1.0], -a);
-            scene.push(MeshId::Cube, [pos[0] + o[0] * live, pos[1] + o[1] * live, pos[2] + 1.0], [2.2 * live, 0.9 * live, 0.5], rot, [trim[0], trim[1], trim[2], 0.5]);
+            let out = PLATE_OUT * fall;
+            let drop = 0.5 * PLATE_G * fall * fall;
+            let at = [pos[0] + (o[0] + out * a.sin()) * live, pos[1] + o[1] * live - drop, pos[2] + 1.0];
+            let mut rot = math::quat_axis_angle([0.0, 0.0, 1.0], -a - PLATE_SPIN * fall);
+            if fall > 0.0 {
+                rot = math::quat_mul(rot, math::quat_axis_angle([1.0, 0.0, 0.0], 0.6 * PLATE_SPIN * fall));
+            }
+            let shrink = 1.0 - (fall / FALL_SECS).powi(2);
+            scene.push(MeshId::Cube, at, [2.2 * live * shrink, 0.9 * live * shrink, 0.5 * shrink], rot, [trim[0], trim[1], trim[2], 0.5]);
         }
     }
 }
@@ -249,6 +281,36 @@ mod tests {
         let (leaving, _) = draw(&escaped, 2000, 2.9);
         assert_eq!(leaving.pos[..3], CENTRE);
         assert_eq!(leaving.color, rising.color);
+    }
+
+    #[test]
+    fn a_knocked_off_plate_falls_away_tumbling_and_is_gone_in_under_a_second() {
+        let plates = |b: &Boss, t: f64, view: &View| {
+            let mut s = Scene::default();
+            b.scene(1500, RATE, t, 4.0, view, 1.0, &mut s);
+            s.lists[MeshId::Cube as usize].clone()
+        };
+        let view = View::default();
+        // Eight hits to kill: one plate each.
+        let mut b = Boss::new(1000, 2000, 13).unwrap();
+        let whole = plates(&b, 1.0, &view);
+        assert_eq!(whole.len(), PLATES as usize);
+        assert_eq!(b.decided(1500, false, 1.0), Blow::None);
+        assert_eq!(plates(&b, 1.0, &view).len(), PLATES as usize, "a miss knocks nothing off");
+        assert_eq!(b.decided(1500, true, 1.0), Blow::Hit);
+        assert_eq!(b.plates(), PLATES - 1);
+        // The plate that came off is the last one, still in its place as it breaks.
+        let k = PLATES as usize - 1;
+        let at = |t| plates(&b, t, &view);
+        assert_eq!(at(1.0)[k].pos, whole[k].pos);
+        let mid = at(1.0 + f64::from(FALL_SECS) / 2.0);
+        assert_eq!(mid.len(), PLATES as usize);
+        assert_eq!(mid[..k].iter().map(|c| c.pos).collect::<Vec<_>>(), whole[..k].iter().map(|c| c.pos).collect::<Vec<_>>(), "the rest stay on");
+        assert!(mid[k].pos[1] < whole[k].pos[1] - 1.0, "it drops: {:?}", mid[k].pos);
+        assert_ne!(mid[k].rot, whole[k].rot, "it tumbles");
+        assert!(mid[k].scale[0] < whole[k].scale[0], "it shrinks away");
+        assert_eq!(at(1.0 + f64::from(FALL_SECS)).len(), k, "and is gone");
+        assert_eq!(plates(&b, 1.5, &View { reduce_motion: true, ..View::default() }).len(), k, "Reduce Motion only takes it away");
     }
 
     #[test]
