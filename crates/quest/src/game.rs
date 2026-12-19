@@ -14,6 +14,7 @@ mod grade;
 mod hit_glow;
 mod hold_input;
 mod listener;
+mod scoring;
 
 pub(crate) use listener::Listener;
 
@@ -33,7 +34,6 @@ use pulsefire_core::obstacle::{Obstacle, Tracker};
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
 use pulsefire_game::aim::AimPlot;
-use pulsefire_game::progress::SectionAcc;
 use pulsefire_game::tutorial::Demo;
 
 use crate::boss::{self, Blow, Boss};
@@ -567,8 +567,8 @@ pub struct Play {
     pub finale: Option<Finale>,
     /// Out for the end of a whole song's last drop.
     boss: Option<Boss>,
-    /// Accuracy per section: end frame, sum of weights, judged parts.
-    sections: Vec<(i64, f64, u32)>,
+    /// End frame and exact accuracy for each section.
+    sections: Vec<(i64, pulsefire_core::score::Accuracy)>,
     /// Where live shots landed against their targets.
     pub aim: AimPlot,
     /// Live score difference against the player's best run of this chart.
@@ -696,11 +696,6 @@ impl Play {
         *f = if no_fail { *f | FLAG_NO_FAIL } else { *f & !FLAG_NO_FAIL };
     }
 
-    /// Keep accuracy apart for the sections that end at song frames `ends`.
-    pub fn set_sections(&mut self, ends: impl Iterator<Item = i64>) {
-        self.sections = ends.map(|e| (e, 0.0, 0)).collect();
-    }
-
     /// The song's boss is out for the targets in frames `from..to`.
     pub fn set_boss(&mut self, [from, to]: [i64; 2]) {
         // As the score counts them: a Twin is one.
@@ -710,13 +705,11 @@ impl Play {
     }
 
     /// The boss takes a blow: voxels fly off it, and all of it at the end.
-    fn boss_feels(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
+    fn boss_feels(&mut self, o: &Outcome, due: i64, t: f64, cues: &mut Vec<Cue>) {
         if !matches!(o.part, Part::Note | Part::Pip(_)) || matches!(o.judgement, Judgement::Stray | Judgement::MineHit | Judgement::MinePassed) {
             return;
         }
         let Some(b) = &mut self.boss else { return };
-        // A miss is judged at its window's close: file it by its target.
-        let due = if o.judgement == Judgement::Miss && o.error == 0 { o.frame - self.judge.windows.good } else { o.frame - o.error };
         let blow = b.decided(due, o.judgement != Judgement::Miss, t);
         if blow == Blow::None {
             return;
@@ -743,23 +736,6 @@ impl Play {
             for hand in 0..2 {
                 cues.push(Cue::Haptic { hand, amplitude: 1.0, ms: 90 });
             }
-        }
-    }
-
-    /// Accuracy of each section set with [`Play::set_sections`].
-    pub fn section_accuracy(&self) -> Vec<SectionAcc> {
-        let of = |&(_, sum, n): &(i64, f64, u32)| SectionAcc { acc_bp: (sum / f64::from(n.max(1)) * 10_000.0).round() as u32, judged: n };
-        self.sections.iter().map(of).collect()
-    }
-
-    /// File what the latest outcome `o` added to the accuracy since `before`
-    /// under its target's section (notes after the last one count there).
-    fn count_section(&mut self, o: &Outcome, before: (f64, u32)) {
-        let (sum, n) = self.score.accuracy_parts();
-        if n > before.1 && !self.sections.is_empty() {
-            let i = self.sections.partition_point(|s| s.0 <= o.frame - o.error).min(self.sections.len() - 1);
-            self.sections[i].1 += sum - before.0;
-            self.sections[i].2 += n - before.1;
         }
     }
 
@@ -1045,9 +1021,7 @@ impl Play {
         for i in start..self.outcomes.len() {
             let o = self.outcomes[i];
             let (combo, points) = (self.score.combo, self.score.score);
-            let accuracy = self.score.accuracy_parts();
-            self.score.apply(&o);
-            self.count_section(&o, accuracy);
+            let due = self.score_part(&o);
             if let Some(p) = &mut self.pace {
                 p.scored(&o, self.score.score - points);
             }
@@ -1077,7 +1051,7 @@ impl Play {
                 }
             }
             self.feedback(&o, t, cues);
-            self.boss_feels(&o, t, cues);
+            self.boss_feels(&o, due, t, cues);
         }
         if self.finale.is_none() && self.progress_end.is_some() && !self.score.failed && self.judge.finished() {
             self.finale = Some(Finale::new(Finish::of(&self.score), t));
