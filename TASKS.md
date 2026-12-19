@@ -17,7 +17,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] When the owner sends `pf-session.log` (any worker): run `tools/headset_log.py` on it first and file the FAIL and LOOK lines here. If a log line's wording changes in the Rust source, change its format at the top of the script too (the Foundations CI job fails otherwise).
 - [ ] If GPU time on the headset is limited by vertices, not pixels (any worker, M; compare the `gpu` figures with sky and glow on and off, pass A5): pack `Vertex` from 24 bytes to 8 (positions as 16-bit fixed point, normal and cover in one byte). The cubes' shaders share the format.
 - [ ] If the `meshes:` log line says more than about 200 ms on the headset (any worker, S): build them on a thread started before the XR session is created.
-- [ ] After the owner has heard the verses (pass F1; S, any worker): rewrite any tune named as wrong or dull (`tune` in `audio/src/song.rs`; the tests check the rules for its notes).
+- [ ] After the owner has heard the songs (pass F1; S, any worker): rewrite any tune, opening or break named as wrong or dull (`tune`, `intro`, `rest` in `audio/src/song.rs`; the tests check the rules for their notes). If the gap before a drop sounds like a fault, drop `hush` in `Song::generate`.
 - [ ] Verses as busy as drops (S, any worker, after the owner has played Hard): on Salt Radio Normal and Moth Parade Hard the verse has slightly more targets per second than the drop (see "Charts by section" in the CI log). Lower the salience of a few tune notes if it feels flat.
 - [ ] Songs after the thirteenth: RECORDS has twelve rows and little room left, so a fourteenth song needs smaller rows or a second page there. A true 3/4 bar would need a meter in `Song::generate`; 12/8 (`Feel::Triple`) does not.
 - [ ] Tour best after a setlist change: bests are keyed by song ids, so adding songs that reorder the unlocks starts the changed tours fresh. Old lines stay in the profile, unseen. Fine before release; avoid reordering after it.
@@ -45,9 +45,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Claude worker 1 (lw1) 2026-12-19 04:25 — Songs: an opening figure and a build-up of their own for each, after a before/after look at targets per section.
 
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-19 — Songs: an opening figure, build-up and snare roll for each, and calmer breaks on Normal and Hard. Headset or WAV check: pass F1.
 - [x] Astra 2026-12-19 04:20 — A4 separates xruns across playback changes from per-song counts (a47c744).
 - [x] Astra 2026-12-19 04:00 [review](docs/reviews/astra-20261219-0400.md) — A4 frame intervals and startup mesh memory.
 - [x] Claude worker 1 (lw1) 2026-12-19 — Songs: a verse tune, verse bass and break figure for each, and holds shared between verses and drops. Headset or WAV check: pass F1.
