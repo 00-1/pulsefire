@@ -105,7 +105,8 @@ impl Grades {
             let rise = if play.view.reduce_motion { 0.0 } else { 0.35 * (1.0 - (1.0 - k) * (1.0 - k)) };
             let centre = [f.pos[0], f.pos[1] + play.judge.radius * 1.3 + up + rise, f.pos[2]];
             let face = play.face_head(f.pos);
-            let [r, g, b] = f.colour.map(|c| c * (1.0 - k * k));
+            // Brightness in tone steps; size and rise stay smooth.
+            let [r, g, b] = f.colour.map(|c| c * crate::mark_tone::shade(k));
             let mut mark = Mark { fx, word, label, centre, face, px, colour: [r, g, b, 1.0], ..Mark::default() };
             mark.footprint = Footprint::new(v(centre) - viewer, face, mark.text(), px);
             grades.marks[grades.len] = mark;
@@ -183,6 +184,31 @@ mod tests {
         assert_eq!(later.marks[0].centre, start.marks[0].centre);
         later.protect(start.marks[0].centre, 0.2);
         assert!(later.marks[0].blocked);
+    }
+
+    #[test]
+    fn words_dim_in_the_hold_ramp_while_they_shrink_smoothly() {
+        use crate::hold_tone::TONES;
+        let mut p = play("tap 960 1 L d2");
+        p.push_fx(mark([0.0, 1.6, -7.0]));
+        let mut shades = Vec::new();
+        let mut last_px = f32::INFINITY;
+        for s in 0..40 {
+            let g = Grades::new(&p, MARK_SECS * s as f64 / 40.0, v(HEAD));
+            let m = g.marks[0];
+            assert!(m.px < last_px || s == 0, "size shrinks every step");
+            last_px = m.px;
+            let tone = m.colour[0] / INK[0];
+            assert!(TONES.iter().any(|t| (t - tone).abs() < 1e-5), "{s}: tone {tone}");
+            for c in 0..3 {
+                assert!((m.colour[c] - INK[c] * tone).abs() < 1e-5, "hue kept");
+            }
+            if shades.last() != Some(&tone) {
+                shades.push(tone);
+            }
+        }
+        assert_eq!(shades, TONES.to_vec(), "full on the hit, one step a quarter");
+        assert_eq!(Grades::new(&p, MARK_SECS, v(HEAD)).len, 0, "gone at the end");
     }
 
     #[test]

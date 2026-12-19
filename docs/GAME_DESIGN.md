@@ -664,6 +664,8 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
 
+**Words fade in steps.** Grade words and point labels hold each shade of the hold ramp (1.0, 0.82, 0.68, 0.56) for a quarter of their 0.4 s, then go; they still shrink and rise smoothly (`mark_tone`).
+
 **Heartbeat.** On PCM controllers each critical beat gives a low 85 Hz knock, then a softer 20 ms knock at 170 Hz starting 90 ms after the first. The next shot can interrupt the pair. Vibration fallback keeps the single 30 ms pulse.
 
 **On the beat.** The heartbeat and the ticks around a drop leave in the last frame before their beat is heard, with silence in front of them, so they are felt about 5 ms before the sound. Touch behind the sound is noticed sooner than touch ahead of it. The 10 ms allowed for the motor (`MOTOR_NS`, `quest/src/haptics.rs`) is a guess until it is measured. Feedback to a shot never waits, and a shot on the beat carries the rest of the pulse with it: each submission replaces the one before. Only the heartbeat's second knock is cut off. Vibration cannot wait inside a buffer, so it may start up to a frame earlier.
