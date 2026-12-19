@@ -66,6 +66,7 @@ FORMATS = {
     "cut": " | scene cut {}",
     "transition": "perf notification {:?}/{:?}: {:?} -> {:?}",
     "notif": "notif cpu {} gpu {}",
+    "relaxed": "audio clean: buffer {old} -> {got} frames",
     "resize": "audio xruns {}: buffer {} -> {} frames (asked {}, grow {})",
     "opened": "AAudio: rate {} ch {} fmt {:?} sharing {:?} perf {:?} burst {} buffer {}/{}",
     "audio_perf": " xruns {} sfxdrop {}",
@@ -224,6 +225,9 @@ class Log:
                 f"audio buffer adjustment at launch {len(self.launches) or '?'}, {context}: "
                 f"{old} -> {new} frames (asked {asked}, {change})"
             )
+        if "relaxed" in got:
+            old, new = got["relaxed"]
+            self.resizes.append(f"audio buffer given back after a clean stretch: {old} -> {new} frames")
         sample = got.get("resize") or got.get("audio_perf")
         if "state" in got or sample:
             x = num(got["state"][2] if "state" in got else sample[0])

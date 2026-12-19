@@ -347,14 +347,14 @@ impl AnchorSource {
         Some(Pick { anchor, presented: anchor.song_frame(now_ns), source: Source::Timestamp })
     }
 
-    /// The stream buffer grew by `frames` (xrun tuning): rendered frames
-    /// now wait about that much longer before presentation. Moves the
+    /// The stream buffer grew by `frames` (xrun tuning; negative = shrank):
+    /// rendered frames now wait about that much longer before presentation. Moves the
     /// callback clock's latency at once; learning refines it while
     /// timestamps are good.
-    pub fn buffer_grew(&mut self, frames: i32) {
-        if frames > 0 {
+    pub fn buffer_changed(&mut self, frames: i32) {
+        if frames != 0 {
             self.recovery.fill(None);
-            self.lat_ns = (self.lat_ns + f64::from(frames) * 1e9 / f64::from(self.rate)).min(LAT_MAX_NS);
+            self.lat_ns = (self.lat_ns + f64::from(frames) * 1e9 / f64::from(self.rate)).clamp(0.0, LAT_MAX_NS);
         }
     }
 
@@ -390,13 +390,14 @@ impl AnchorSource {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn buffer_growth_moves_the_callback_latency() {
+    fn buffer_changes_move_the_callback_latency() {
         let mut a = AnchorSource::new(1, 48_000, 96, 192);
         assert!((a.latency_ns() - 4_000_000.0).abs() < 1.0);
-        a.buffer_grew(96);
+        a.buffer_changed(96);
         assert!((a.latency_ns() - 6_000_000.0).abs() < 1.0);
-        a.buffer_grew(-96);
-        assert!((a.latency_ns() - 6_000_000.0).abs() < 1.0);
+        // Given back after a clean stretch (`BufferTuner::relax`).
+        a.buffer_changed(-96);
+        assert!((a.latency_ns() - 4_000_000.0).abs() < 1.0);
     }
 
     use super::*;
@@ -528,7 +529,7 @@ mod tests {
             sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
         }
         let mut split = sim.src;
-        split.buffer_grew(192);
+        split.buffer_changed(192);
         let mut spike = sim.src;
         let mut stopped = sim.src;
         let latency = sim.src.latency_ns();
@@ -736,7 +737,7 @@ mod tests {
         let mut sim = Sim::new(BURST as i32);
         let cb = sim.run();
         sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
-        sim.src.buffer_grew(192);
+        sim.src.buffer_changed(192);
         let grown = sim.src.latency_ns();
         // Two more presentation samples from the already queued 23 ms.
         // Neither contains information about the newly enlarged buffer.
@@ -859,7 +860,7 @@ mod tests {
             let mut cb = sim.run();
             match fault {
                 "repeat" => cb = first,
-                "growth" => sim.src.buffer_grew(BURST as i32),
+                "growth" => sim.src.buffer_changed(BURST as i32),
                 _ => cb.ns -= 5_000_000,
             }
             let old = sim.src.latency_ns();

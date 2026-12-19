@@ -165,6 +165,9 @@ impl AudioOut {
 
     /// Post a transport request; returns its generation.
     pub fn post(&self, req: Request) -> u32 {
+        if req.events.is_some() && req.playing {
+            self.relax_buffer();
+        }
         self.transport.post(req)
     }
 
@@ -224,7 +227,7 @@ impl AudioOut {
         ) {
             let _ = self.stream.set_buffer_size_in_frames(want);
             let got = self.stream.buffer_size_in_frames();
-            clock.buffer_grew(got - old);
+            clock.buffer_changed(got - old);
             log::warn!(
                 "audio xruns {}: buffer {} -> {} frames (asked {}, grow {})",
                 self.stream.x_run_count(),
@@ -233,6 +236,21 @@ impl AudioOut {
                 want,
                 tuner.grows
             );
+        }
+        self.tuner.set(tuner);
+    }
+
+    /// New music starts: give back a burst that one stall long ago cost.
+    fn relax_buffer(&self) {
+        let mut tuner = self.tuner.get();
+        let old = self.stream.buffer_size_in_frames();
+        if let Some(want) = tuner.relax(mono_now_ns(), old, self.stream.frames_per_burst()) {
+            let _ = self.stream.set_buffer_size_in_frames(want);
+            let got = self.stream.buffer_size_in_frames();
+            let mut clock = self.clock.get();
+            clock.buffer_changed(got - old);
+            self.clock.set(clock);
+            log::info!("audio clean: buffer {old} -> {got} frames");
         }
         self.tuner.set(tuner);
     }
