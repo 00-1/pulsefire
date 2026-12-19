@@ -833,9 +833,6 @@ unsafe fn run_vulkan(
             match reopening.0.take().unwrap().join() {
                 Ok(fresh) => {
                     audio = fresh;
-                    // The new stream starts silent with a fresh epoch: suspend
-                    // again so a run resumes (and previews restart) on it.
-                    lc.audio_lost();
                     let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
                     game.apply_volumes(&mut host);
                     // Headphones plugged or Bluetooth connected: swap to that route's offsets.
@@ -849,6 +846,7 @@ unsafe fn run_vulkan(
                 }
             }
         }
+        lc.audio_pending(reopening.0.is_some());
         if lc.take_pause() {
             if let Some(p) = &poller {
                 lock(&p.state.shared).suspend();

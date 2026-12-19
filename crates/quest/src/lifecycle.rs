@@ -138,6 +138,7 @@ pub struct Lifecycle {
     suspended: bool,
     /// A pause is due after draining events or locating the head.
     pending_pause: bool,
+    audio_pending: bool,
     /// Trigger gates must be reset before the next input sync.
     reset_gates: bool,
     presence: Presence,
@@ -221,6 +222,15 @@ impl Lifecycle {
         self.pending_pause = true;
     }
 
+    /// Keep drawing the pause panel during stream replacement. Neither a
+    /// preview nor RESUME should start on the temporary display clock.
+    pub fn audio_pending(&mut self, pending: bool) {
+        if self.audio_pending != pending {
+            self.audio_pending = pending;
+            self.audio_lost();
+        }
+    }
+
     /// XR_EXT_user_presence (GDD §7: the proximity sensor pauses): taking the
     /// headset off pauses like a focus loss, and input stays dead until it is
     /// back on, so a controller knocked on the desk cannot fire or press.
@@ -296,7 +306,7 @@ impl Lifecycle {
 
     /// Sync actions and read triggers/buttons this frame?
     pub fn input_live(&self) -> bool {
-        self.presence == Presence::PresentOrUnsupported && self.can_interact()
+        !self.audio_pending && self.presence == Presence::PresentOrUnsupported && self.can_interact()
     }
 
     fn can_interact(&self) -> bool {
@@ -473,6 +483,28 @@ mod tests {
         let mut lc = started();
         assert!(lc.running() && lc.input_live());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+    }
+
+    #[test]
+    fn stream_replacement_holds_foreground_across_refocus() {
+        let mut lc = started();
+        lc.audio_pending(true);
+        assert!(lc.take_pause());
+        lc.session(XrState::Visible);
+        lc.session(XrState::Focused);
+        lc.take_pause();
+        lc.take_gate_reset();
+        for t in 0..3 {
+            lc.audio_pending(true);
+            assert!(!lc.take_pause());
+            assert!(!lc.view_input(true, true, t));
+            assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false });
+        }
+        lc.audio_pending(false);
+        assert!(lc.take_pause());
+        assert!(lc.take_gate_reset());
+        assert!(lc.view_input(true, true, 4));
+        assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
     }
 
     #[test]
