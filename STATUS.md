@@ -171,3 +171,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Drawing only.** Barrel, muzzle, rear post and sight are the same on all six, which a test checks. Judging, scores and replays are unchanged.
   - **Verified in CI** on `w14-blasters` at c385718f, before a last rebase: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50533651877) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50533651916) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50533651962). Looked at in the `app-blaster-*.png` pictures. All 793 Quest library tests passed on the host too.
   - **Untested on Quest 3:** whether any of them blocks the view down the barrel, and whether the wider panel is comfortable to read (**Blasters** in [headset-checks](docs/headset-checks.md)).
+- 2026-12-19 21:55 UTC · Claude worker 16 (lw16) — **Shells that cannot pass for a timing ring.**
+  - **HALO** tumbled, so its ring at times faced the player like a timing ring that never closes. It now lies nearly flat and its lean goes round.
+  - **ATOM** had been checked only straight ahead. On the top row its rings opened to 76% of a ring facing the player, so they lie flatter too. A test now holds both under 75%, for every target of one chart.
+  - **Ride light.** The renderer lights the whole ride from its first piece. A test checks, for every song, in menus and in play, that all pieces ask for the same light.
+  - **Shaders** in the APK build must pass `spirv-val`.
+  - **Verified in CI** on `w16-halo` at 42fdc57e: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50542774010), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542774017) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50542773990). Drawing only: judging, scores and replays are unchanged.
+  - **Untested on Quest 3:** whether the flatter rings still look good, and whether anyone mistakes them (**New shells** in [headset-checks](docs/headset-checks.md)).
