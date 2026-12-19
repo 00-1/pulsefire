@@ -13,6 +13,7 @@
 mod deflect;
 mod dodge;
 mod grade;
+mod demo;
 mod hit_glow;
 mod hold_input;
 mod listener;
@@ -1137,9 +1138,7 @@ impl Play {
             }
             self.combo_swell = t;
         }
-        if self.view.demo == Some(Demo::WrongHand) {
-            self.wrong_hand_demo(now, t, cues);
-        }
+        self.ghost_shot_demo(now, t, cues);
         let t_now = t;
         self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
         self.particles.retain(|p| p.live(t_now));
@@ -1148,13 +1147,18 @@ impl Play {
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
 
-    /// `Demo::WrongHand`: just before the first Left-only and the first
+    /// `Demo::MineShot`: the same at the first mine. `Demo::WrongHand`: just before the first Left-only and the first
     /// Right-only target arrive, the other blaster fires a ghost shot that
     /// passes through with the stray clink, buzz and a grey fizzle. The
     /// judge never sees it, so the target is still there to hit properly.
-    fn wrong_hand_demo(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+    fn ghost_shot_demo(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
         let lead = (DEMO_LEAD_SECS * self.rate as f32) as i64;
-        for (bit, kind, wrong) in [(0u8, NoteKind::Left, Hand::Right), (1, NoteKind::Right, Hand::Left)] {
+        let shots: &[_] = match self.view.demo {
+            Some(Demo::WrongHand) => &[(0u8, NoteKind::Left, Hand::Right), (1, NoteKind::Right, Hand::Left)],
+            Some(Demo::MineShot) => &[(0, NoteKind::Mine, Hand::Right)],
+            _ => return,
+        };
+        for &(bit, kind, wrong) in shots {
             if self.demo_fired & (1 << bit) != 0 {
                 continue;
             }
@@ -1195,14 +1199,7 @@ impl Play {
         }
         let fade = 1.0 - (age / DEMO_SHOT_SECS) as f32;
         let head = a(self.judge.arena.head);
-        let hp = hands[d.hand];
-        let from = if hp.valid {
-            let o = math::quat_rotate(hp.rot, [0.0, 0.0, -0.13]);
-            [hp.pos[0] + o[0], hp.pos[1] + o[1], hp.pos[2] + o[2]]
-        } else {
-            let side = if d.hand == 0 { -0.2 } else { 0.2 };
-            [head[0] + side, head[1] - 0.35, head[2] - 0.3]
-        };
+        let from = self.muzzle(d.hand, &hands[d.hand]);
         let tg = self.judge.targets()[d.target];
         let p = a(self.judge.position(&tg, frame));
         let to = [p[0] - from[0], p[1] - from[1], p[2] - from[2]];
@@ -1222,12 +1219,14 @@ impl Play {
             s += PITCH;
         }
         let face = math::quat_mul(math::quat_look([head[0] - p[0], 0.0, head[2] - p[2]]), math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI));
-        let x = scale3(FIZZLE, 0.5 + 0.5 * fade);
+        // A mine has a dark X of its own: there it is large and red.
+        let (x, px) = if tg.kind == NoteKind::Mine { ([1.0, 0.35, 0.3], 0.10) } else { (FIZZLE, 0.05) };
+        let x = scale3(x, 0.5 + 0.5 * fade);
         // In front of the shell (towards the player) so the gem cannot hide it.
         let toward = math::normalize([head[0] - p[0], head[1] - p[1], head[2] - p[2]]);
         let r = self.judge.radius * 1.2;
         let at = [p[0] + toward[0] * r, p[1] + toward[1] * r, p[2] + toward[2] * r];
-        text(scene, "X", at, face, 0.05, [x[0], x[1], x[2], 1.0]);
+        text(scene, "X", at, face, px, [x[0], x[1], x[2], 1.0]);
     }
 
     fn push_fx(&mut self, fx: Fx) {
@@ -1764,6 +1763,11 @@ impl Play {
             f.scene(head, t, &self.view, scene);
         }
         self.demo_shot_scene(frame, t, hands, scene);
+        match self.view.demo {
+            Some(Demo::TwinGhost) => self.twin_demo_scene(frame, hands, scene),
+            Some(Demo::BurstSweep) => self.burst_demo_scene(frame, scene),
+            _ => {}
+        }
         if self.overlay_shown() {
             self.overlay_scene(frame, scene);
         }

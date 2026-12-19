@@ -56,6 +56,13 @@ pub enum Demo {
     /// A ghost bead runs each approaching hold's path at the hold's pace,
     /// reaching the head exactly when the hold starts.
     HoldPath,
+    /// A ghost shot from each blaster reaches its half of the first twins,
+    /// both on the beat.
+    TwinGhost,
+    /// A ghost bead crosses the pips of each coming burst at their pace.
+    BurstSweep,
+    /// The first mine takes a ghost shot that fizzles with an X.
+    MineShot,
 }
 
 pub const STAGES: [Stage; 9] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Dodge, Stage::Mix];
@@ -79,6 +86,9 @@ impl Stage {
         match self {
             Stage::Colours => Some(Demo::WrongHand),
             Stage::Holds => Some(Demo::HoldPath),
+            Stage::Twins => Some(Demo::TwinGhost),
+            Stage::Bursts => Some(Demo::BurstSweep),
+            Stage::Mines => Some(Demo::MineShot),
             _ => None,
         }
     }

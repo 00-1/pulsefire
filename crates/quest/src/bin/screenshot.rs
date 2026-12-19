@@ -173,6 +173,26 @@ fn endless_boss(cam: &mut Camera, out: &Path) {
     cam.app(&d, out, "app-endless-burst", Screen::Playing);
 }
 
+/// The lessons' demonstrations, each while its ghost is in flight.
+fn lesson_demos(cam: &mut Camera, out: &Path) {
+    use pulsefire_game::tutorial::{stage_chart, Stage};
+    const RATE: u32 = 48_000;
+    let hands = [HandPose::default(); 2];
+    for (stage, name, secs) in [(Stage::Twins, "demo-twin", 0.2), (Stage::Bursts, "demo-burst", 0.9), (Stage::Mines, "demo-mine", 0.35)] {
+        let mut play = Play::new(&stage_chart(stage, 4), RATE, [0.0, 1.6, 0.0]);
+        play.view.demo = stage.demo();
+        let due = play.judge.targets().iter().find(|t| stage != Stage::Mines || t.kind == NoteKind::Mine).unwrap().frame;
+        let frame = due - (secs * f64::from(RATE)) as i64;
+        let mut scene = Scene::default();
+        // Twice, so that a shot fired by the first is 50 ms old.
+        for (at, t) in [(frame - 2_400, 1.0), (frame, 1.05)] {
+            play.update(at, t, &mut Vec::new());
+        }
+        play.build_scene(frame, 1.05, 0.5, &hands, &mut scene);
+        cam.capture(&scene, &out.join(format!("{name}.png")));
+    }
+}
+
 /// Every front-end screen, reached through the real `App` with a pointer and
 /// a perfect bot on a lock-step audio deck (`pulsefire::harness`).
 fn app_screens(cam: &mut Camera, out: &Path) {
@@ -490,7 +510,7 @@ unsafe fn run(out: &Path) {
     // first six), so that a check of one change is quick.
     let want: Vec<String> = std::env::args().skip(2).collect();
     type Set = fn(&mut Camera, &Path);
-    let sets: [(&str, Set); 11] = [
+    let sets: [(&str, Set); 12] = [
         ("arena", arena_gallery),
         ("enemy", enemy_gallery),
         ("mine", mine_gallery),
@@ -502,6 +522,7 @@ unsafe fn run(out: &Path) {
         ("stereo", stereo_probe),
         ("dither", dither::probe),
         ("app", app_screens),
+        ("lesson", lesson_demos),
     ];
     assert!(want.iter().all(|w| w == "arenas" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.into_iter().enumerate() {

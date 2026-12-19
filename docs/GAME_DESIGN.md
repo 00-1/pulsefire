@@ -486,10 +486,10 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with th
 1. **PULSE** — eight shots two beats apart. Retries give a full bar between shots.
 2. **L R** — a ghost shows what happens with the wrong hand. Repeat pulls on each side before switching every beat. Retries keep one aim point per hand and drop the fast finish.
 3. **HOLD** — follow the bead. With no ticks held, retry from one spot, adding one leg of the turn per pull. Otherwise rehearse each half separately before the full turn.
-4. **TWIN** — start on the L and R spots. Move one hand at a time, then both. With no complete pairs, retry at fixed spots once per bar. With some pairs, retry moving one hand at a time.
-5. **BURST** — follow the sweep.
+4. **TWIN** — dashed ghost shots from both blasters land on the first two pairs together, on the beat. Start on the L and R spots. Move one hand at a time, then both. With no complete pairs, retry at fixed spots once per bar. With some pairs, retry moving one hand at a time.
+5. **BURST** — a white bead crosses the pips of each coming burst at their pace. Follow the sweep.
 6. **TOUGH** — armoured, splitting and shielded enemies.
-7. **MINE** — avoid every mine.
+7. **MINE** — the first mine of each attempt takes a ghost shot and shows a red X. Avoid every mine.
 8. **DODGE** — a wall each way, then a beam (another wall seated). Skipped with OBSTACLES off.
 9. **MIX** — scored, always passes. After the second sweep, shoot twice in place on the armour, then cross between the shards one row higher.
 
