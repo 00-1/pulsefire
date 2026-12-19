@@ -208,6 +208,14 @@ impl Lifecycle {
         }
     }
 
+    /// XR reports a session-wide binding change, with no hand or
+    /// guaranteed inactive sync between devices. On panels, discard
+    /// queued actions and wait for release on both hands. During play
+    /// preserve timed edges and holds on the other controller.
+    pub fn bindings_changed(&mut self, playing: bool) {
+        self.reset_gates |= !playing;
+    }
+
     /// Either direction of a presence change (or a whole interruption)
     /// could have gone missing. Pause before accepting any more input.
     /// A later sensor event in this same drain still wins.
@@ -510,6 +518,19 @@ mod tests {
             left = MenuGates::default();
             assert_eq!(left.stick(Some(push)), idle);
         }
+    }
+
+    #[test]
+    fn rebinding_does_not_interrupt_live_play_or_clear_a_pending_reset() {
+        let mut lc = started();
+        lc.take_gate_reset();
+        lc.bindings_changed(true);
+        assert!(!lc.take_gate_reset());
+        lc.bindings_changed(false);
+        lc.bindings_changed(true);
+        assert!(lc.take_gate_reset());
+        assert!(!lc.take_gate_reset());
+        assert!(lc.input_live() && !lc.take_pause());
     }
 
     #[test]

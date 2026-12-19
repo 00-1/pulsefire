@@ -751,6 +751,7 @@ unsafe fn run_vulkan(
                     }
                 }
                 xr::Event::InteractionProfileChanged(_) => {
+                    lc.bindings_changed(game.playing());
                     game.fe.cancel_holds();
                     // The PCM rate belongs to the controller now bound (0: none, or no PCM).
                     // `adb shell setprop debug.pulsefire.haptics buzz` (then restart) keeps the

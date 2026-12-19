@@ -682,6 +682,33 @@ mod tests {
     }
 
     #[test]
+    fn controller_swap_cannot_resume_from_a_buffered_press_or_a_held_replacement() {
+        let mut lc = crate::lifecycle::Lifecycle::default();
+        let mut s = armed();
+        let old = s.start();
+        let mut raw = edge(true, 1001 * MS);
+        raw[1].back = true;
+        raw[1].confirm = true;
+        raw[1].confirm_down = true;
+        raw[1].stick = [1.0, 0.0];
+        s.apply(old, raw, 1002 * MS, 10, |_| false);
+
+        lc.bindings_changed(false);
+        s.configure(cfg(), lc.take_gate_reset(), 1003 * MS, 8 * MS);
+        s.apply(old, raw, 1004 * MS, 10, |_| panic!("stale sync"));
+        assert_eq!(s.take(), FrameInput::default());
+
+        let new = s.start();
+        s.apply(new, edge(true, 1005 * MS), 1006 * MS, 10, |_| panic!("already down"));
+        let f = s.take();
+        assert!(!f.confirm_held && f.press == [None; 2]);
+        s.apply(new, edge(false, 1007 * MS), 1008 * MS, 10, |_| false);
+        s.take();
+        s.apply(new, edge(true, 1009 * MS), 1010 * MS, 10, |_| false);
+        assert_eq!(s.take().press[0].unwrap().edge, 1009 * MS);
+    }
+
+    #[test]
     fn confirm_hold_breaks_even_if_the_controller_returns_between_frames() {
         let mut s = armed();
         let e = s.start();
