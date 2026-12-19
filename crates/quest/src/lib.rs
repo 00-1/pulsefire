@@ -42,6 +42,7 @@ pub mod stats;
 pub mod terrain;
 pub mod transport;
 pub mod trigger;
+mod xr_clock;
 
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]
 mod audio_out;

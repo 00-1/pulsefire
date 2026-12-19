@@ -5,7 +5,8 @@
 //! `adb shell setprop debug.pulsefire.input poll4` (or `poll2`) a thread owns
 //! `xrSyncActions` and every button read, syncs each 4 (2) ms, answers a live
 //! shot with its click at once and hands the timed edges to the next frame,
-//! which judges them exactly as before (edge times, not poll times).
+//! which judges each edge at its converted time or, in practice without
+//! clock conversion, at the sync that observed it.
 //!
 //! Whether the Quest runtime refreshes button state between frames is not
 //! documented. Compare press phases with poll coverage and edge->sync
@@ -46,6 +47,14 @@ pub struct Config {
     pub xr_to_mono: Option<i64>,
 }
 
+/// Capture the clock mapping before entering xrSyncActions. The frame
+/// thread can refresh it while the runtime call is in flight.
+#[derive(Clone, Copy)]
+pub struct Poll {
+    pub config: Config,
+    pub epoch: u32,
+}
+
 /// One hand's action states after one sync.
 #[derive(Clone, Copy, Default)]
 pub struct Raw {
@@ -66,6 +75,13 @@ pub struct Press {
     pub edge: i64,
     pub seen_ns: i64,
     pub clicked: bool,
+    pub xr_to_mono: Option<i64>,
+}
+
+impl Press {
+    pub fn mono_ns(self) -> i64 {
+        crate::xr_clock::mono_ns(self.edge, self.xr_to_mono, self.seen_ns)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +94,7 @@ enum Event {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameInput {
     pub press: [Option<Press>; 2],
-    /// Raw XrTime.
+    /// CLOCK_MONOTONIC at release, resolved before queueing.
     pub release: [Option<i64>; 2],
     pub held: [bool; 2],
     pub confirm_held: bool,
@@ -162,17 +178,17 @@ impl Shared {
     }
 
     /// Poll thread: what to read, and the epoch to hand back to `apply`.
-    pub fn start(&self) -> (Config, u32) {
-        (self.cfg, self.epoch)
+    pub fn start(&self) -> Poll {
+        Poll { config: self.cfg, epoch: self.epoch }
     }
 
     /// Poll thread: one sync's states, read at `synced_ns`. `click(hand)`
     /// runs for each press that should sound now and returns whether it did.
-    pub fn apply(&mut self, epoch: u32, raw: [Raw; 2], synced_ns: i64, sync_us: u32, mut click: impl FnMut(usize) -> bool) {
+    pub fn apply(&mut self, poll: Poll, raw: [Raw; 2], synced_ns: i64, sync_us: u32, mut click: impl FnMut(usize) -> bool) {
         self.report.syncs += 1;
         self.report.sync_us_max = self.report.sync_us_max.max(sync_us);
         self.report.sync_us_sum += u64::from(sync_us);
-        if epoch != self.epoch || !self.cfg.live {
+        if poll.epoch != self.epoch || !self.cfg.live {
             return;
         }
         self.buttons.synced_ns = synced_ns;
@@ -182,7 +198,8 @@ impl Shared {
             self.report.polls[bin] += 1;
             bin
         });
-        let sync_xr = self.cfg.xr_to_mono.map(|o| synced_ns - o);
+        let xr_to_mono = poll.config.xr_to_mono;
+        let sync_xr = xr_to_mono.map(|o| synced_ns - o);
         let mut stick = [0.0f32; 2];
         for (h, r) in raw.iter().enumerate() {
             let hand = &mut self.hands[h];
@@ -206,7 +223,7 @@ impl Shared {
                 // Reserve room for the release even if the frame loop stalls.
                 if hand.events.len() + 2 <= MAX_EVENTS {
                     let clicked = self.cfg.click && click(h);
-                    hand.events.push_back(Event::Press(Press { edge, seen_ns: synced_ns, clicked }));
+                    hand.events.push_back(Event::Press(Press { edge, seen_ns: synced_ns, clicked, xr_to_mono }));
                 } else {
                     self.report.rejected += 1;
                     hand.rejected_until_up = true;
@@ -218,7 +235,7 @@ impl Shared {
             }
             if let Some(edge) = e.release {
                 if hand.events.len() < MAX_EVENTS {
-                    hand.events.push_back(Event::Release(edge));
+                    hand.events.push_back(Event::Release(crate::xr_clock::mono_ns(edge, xr_to_mono, synced_ns)));
                 }
             }
             self.confirm.sync(h, r.confirm, r.confirm_down);
@@ -302,7 +319,7 @@ mod tests {
     fn armed() -> Shared {
         let mut s = Shared::default();
         s.configure(cfg(), false, 1000 * MS, 8 * MS);
-        let (_, e) = s.start();
+        let e = s.start();
         s.apply(e, left(UP), 1000 * MS, 50, |_| panic!("no press"));
         s
     }
@@ -314,7 +331,7 @@ mod tests {
         let mut s = Shared::default();
         let cfg = Config { fire: FireMode::Both, point: Some(0.25), xr_to_mono: Some(30 * MS), ..cfg() };
         s.configure(cfg, false, 1030 * MS, 8 * MS);
-        let (_, epoch) = s.start();
+        let epoch = s.start();
         let mut reader = FireReader::default();
         let mut clicks = 0;
         // Trigger crosses at 1004, grip at 1005. Their final readings
@@ -343,9 +360,33 @@ mod tests {
     }
 
     #[test]
+    fn every_queued_edge_keeps_its_sync_across_clock_recovery() {
+        for offset in [None, Some(-9_000 * MS)] {
+            let mut s = Shared::default();
+            s.configure(Config { xr_to_mono: offset, ..cfg() }, false, 1000 * MS, 11 * MS);
+            let poll = s.start();
+            s.apply(poll, left(UP), 1000 * MS, 50, |_| panic!("up"));
+            s.apply(poll, edge(true, 10_001 * MS), 1004 * MS, 50, |_| true);
+            // The frame thread acquires a mapping while the release
+            // is in flight. Even the queued press still uses its own.
+            s.configure(Config { xr_to_mono: Some(-8_999 * MS), ..cfg() }, false, 1006 * MS, 11 * MS);
+            s.apply(poll, edge(false, 10_005 * MS), 1008 * MS, 50, |_| panic!("up"));
+            s.apply(s.start(), edge(true, 10_009 * MS), 1012 * MS, 50, |_| true);
+            let first = s.take();
+            let p = first.press[0].unwrap();
+            assert_eq!(p.edge, 10_001 * MS, "raw XR pose time");
+            assert_eq!(p.mono_ns(), if offset.is_some() { 1001 * MS } else { 1004 * MS });
+            assert_eq!(first.release[0], Some(if offset.is_some() { 1005 * MS } else { 1008 * MS }));
+            assert!(!first.held[0] && p.clicked);
+            assert_eq!(s.take().press[0].unwrap().mono_ns(), 1010 * MS);
+            assert!(s.take().press[0].is_none());
+        }
+    }
+
+    #[test]
     fn pause_silences_in_flight_press_without_losing_menu_input() {
         let mut s = armed();
-        let (_, epoch) = s.start();
+        let epoch = s.start();
         s.set_click(false);
         s.apply(epoch, edge(true, 1002 * MS), 1004 * MS, 50, |_| panic!("paused"));
         assert!(!s.take().press[0].unwrap().clicked);
@@ -354,7 +395,7 @@ mod tests {
     #[test]
     fn overflow_keeps_complete_taps_and_rejects_silent_press_until_release() {
         let mut s = armed();
-        let (_, epoch) = s.start();
+        let epoch = s.start();
         for i in 1..=MAX_EVENTS {
             let t = (1000 + i as i64) * MS;
             s.apply(epoch, edge(i % 2 == 1, t), t, 50, |_| true);
@@ -385,7 +426,7 @@ mod tests {
     #[test]
     fn press_clicks_at_once_and_reaches_the_next_frame_once() {
         let mut s = armed();
-        let (_, e) = s.start();
+        let e = s.start();
         let mut clicks = vec![];
         s.apply(e, edge(true, 1002 * MS), 1004 * MS, 50, |h| {
             clicks.push(h);
@@ -395,7 +436,7 @@ mod tests {
         s.apply(e, left(Sample { down: true, changed: false, last_change_time: 1002 * MS }), 1008 * MS, 50, |_| panic!("one click"));
         assert_eq!(clicks, [0]);
         let f = s.take();
-        assert_eq!(f.press, [Some(Press { edge: 1002 * MS, seen_ns: 1004 * MS, clicked: true }), None]);
+        assert_eq!(f.press, [Some(Press { edge: 1002 * MS, seen_ns: 1004 * MS, clicked: true, xr_to_mono: Some(0) }), None]);
         assert_eq!((f.release, f.held), ([None; 2], [true, false]));
         let f = s.take();
         assert_eq!((f.press, f.held), ([None; 2], [true, false]));
@@ -405,7 +446,7 @@ mod tests {
     fn no_click_outside_a_song_and_a_full_queue_says_so() {
         let mut s = armed();
         s.configure(Config { click: false, ..cfg() }, false, 1000 * MS, 8 * MS);
-        let (_, e) = s.start();
+        let e = s.start();
         s.apply(e, edge(true, 1002 * MS), 1004 * MS, 50, |_| panic!("menu press"));
         assert!(!s.take().press[0].unwrap().clicked);
         s.configure(cfg(), false, 1000 * MS, 8 * MS);
@@ -418,7 +459,7 @@ mod tests {
     #[test]
     fn tap_inside_a_frame_is_whole_and_a_quick_second_press_waits() {
         let mut s = armed();
-        let (_, e) = s.start();
+        let e = s.start();
         s.apply(e, edge(true, 1001 * MS), 1002 * MS, 50, |_| true);
         s.apply(e, edge(false, 1003 * MS), 1004 * MS, 50, |_| true);
         s.apply(e, edge(true, 1005 * MS), 1006 * MS, 50, |_| true);
@@ -431,7 +472,7 @@ mod tests {
     #[test]
     fn reset_drops_queued_edges_and_syncs_in_flight_and_needs_a_release() {
         let mut s = armed();
-        let (_, e) = s.start();
+        let e = s.start();
         s.apply(e, edge(true, 1001 * MS), 1002 * MS, 50, |_| true);
         s.configure(cfg(), true, 1008 * MS, 8 * MS);
         assert_eq!(s.take(), FrameInput::default());
@@ -439,7 +480,7 @@ mod tests {
         s.apply(e, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("stale"));
         assert_eq!(s.take(), FrameInput::default());
         // Held through the reset: not a press until released.
-        let (_, e) = s.start();
+        let e = s.start();
         s.apply(e, edge(true, 1009 * MS), 1011 * MS, 50, |_| panic!("held"));
         assert_eq!(s.take().press, [None; 2]);
         s.apply(e, edge(false, 1012 * MS), 1013 * MS, 50, |_| panic!("release"));
@@ -451,14 +492,14 @@ mod tests {
     #[test]
     fn suspend_silences_the_wait_and_discards_reads_across_resume() {
         let mut s = armed();
-        let (_, old) = s.start();
+        let old = s.start();
         s.suspend();
-        assert!(!s.start().0.live);
+        assert!(!s.start().config.live);
         s.apply(old, edge(true, 1001 * MS), 1002 * MS, 50, |_| panic!("paused click"));
         s.configure(cfg(), false, 1008 * MS, 8 * MS);
         s.apply(old, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("late click"));
         assert_eq!(s.take(), FrameInput::default());
-        let (_, fresh) = s.start();
+        let fresh = s.start();
         s.apply(fresh, edge(true, 1011 * MS), 1012 * MS, 50, |_| panic!("held"));
         assert_eq!(s.take().press, [None; 2]);
     }
@@ -467,7 +508,7 @@ mod tests {
     fn not_live_delivers_nothing() {
         let mut s = armed();
         s.configure(Config { live: false, ..cfg() }, false, 1008 * MS, 8 * MS);
-        let (_, e) = s.start();
+        let e = s.start();
         s.apply(e, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("not live"));
         assert_eq!(s.take(), FrameInput::default());
     }
@@ -475,7 +516,7 @@ mod tests {
     #[test]
     fn trigger_disappearing_between_frames_breaks_menu_holds() {
         let mut s = armed();
-        let (_, e) = s.start();
+        let e = s.start();
         s.apply(e, edge(true, 1001 * MS), 1002 * MS, 10, |_| true);
         assert!(!s.take().lost_hold);
         s.apply(e, [Raw::default(); 2], 1003 * MS, 10, |_| false);
@@ -489,7 +530,7 @@ mod tests {
     #[test]
     fn confirm_hold_breaks_even_if_the_controller_returns_between_frames() {
         let mut s = armed();
-        let (_, e) = s.start();
+        let e = s.start();
         let mut raw = [Raw::default(); 2];
         raw[0].confirm = true;
         raw[0].confirm_down = true;
@@ -517,7 +558,7 @@ mod tests {
     #[test]
     fn buttons_stick_until_taken_and_phase_counts_where_presses_were_seen() {
         let mut s = armed();
-        let (_, e) = s.start();
+        let e = s.start();
         let mut raw = edge(true, 1003 * MS);
         raw[1].menu = true;
         raw[1].stick = [0.0, 0.8];
@@ -536,7 +577,7 @@ mod tests {
     #[test]
     fn four_ms_polls_can_sample_only_two_phases() {
         let mut s = armed();
-        let (_, e) = s.start();
+        let e = s.start();
         for i in 1..=4 {
             let t = (1000 + 4 * i) * MS;
             let hand = edge(i % 2 == 1, t - MS)[0];

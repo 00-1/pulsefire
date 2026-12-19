@@ -261,16 +261,16 @@ impl InputPoller {
             let period = Duration::from_millis(period_ms);
             let mut due = Instant::now();
             while !shared.stop.load(Ordering::Acquire) {
-                let (cfg, epoch) = lock(&shared.shared).start();
-                if cfg.live {
+                let poll = lock(&shared.shared).start();
+                if poll.config.live {
                     let t0 = Instant::now();
                     let mut raw = [input_poll::Raw::default(); 2];
-                    match read(&mut raw, &cfg, epoch) {
+                    match read(&mut raw, &poll.config, poll.epoch) {
                         Ok(synced_ns) => {
                             let us = t0.elapsed().as_micros() as u32;
                             // Taken first: one lock order everywhere.
                             let queue = lock(&shared.queue);
-                            lock(&shared.shared).apply(epoch, raw, synced_ns, us, |h| {
+                            lock(&shared.shared).apply(poll, raw, synced_ns, us, |h| {
                                 let cmd = crate::game::shot_click(h, synced_ns);
                                 queue.as_ref().is_some_and(|q| q.push(cmd))
                             });
@@ -955,7 +955,6 @@ unsafe fn run_vulkan(
             offset_at = Instant::now();
             xr_to_mono = xr_mono_offset(instance).or(xr_to_mono);
         }
-        let off = xr_to_mono.unwrap_or(0);
         let now_ns = audio_out::mono_now_ns();
         let clock = match &audio {
             Some(a) => a.anchor(now_ns),
@@ -987,9 +986,8 @@ unsafe fn run_vulkan(
         let mut held = [false; 2];
         let mut confirm_held = false;
         let (mut confirm, mut back, mut menu, mut stick) = (false, false, false, [0.0f32; 2]);
-        let mut edges = [None; 2];
-        #[cfg(not(target_os = "android"))]
-        let mut seen = [None; 2];
+        let mut presses = [None; 2];
+        let mut observed_ns = now_ns;
         let mut releases = [None; 2];
         let gate_reset = lc.take_gate_reset();
         if gate_reset {
@@ -1024,18 +1022,9 @@ unsafe fn run_vulkan(
             shared.configure(cfg, gate_reset, now_ns, fs.predicted_display_period.as_nanos());
             let got = shared.take();
             drop(shared);
-            for h in 0..2 {
-                if let Some(press) = got.press[h] {
-                    edges[h] = Some(press.edge);
-                    early[h] = press.clicked;
-                    if let Some(o) = xr_to_mono {
-                        game.perf.edge_sync(press.edge + o, press.seen_ns);
-                        #[cfg(not(target_os = "android"))]
-                        { seen[h] = Some(press.seen_ns - o); }
-                    }
-                }
-                releases[h] = got.release[h].map(|r| r + off);
-            }
+            presses = got.press;
+            releases = got.release;
+            observed_ns = got.synced_ns;
             if hold_watch.interrupted(now_ns, got.synced_ns) || got.lost_hold {
                 game.fe.cancel_holds();
             }
@@ -1046,6 +1035,7 @@ unsafe fn run_vulkan(
         } else if live {
             session.sync_actions(&[(&hands.set).into()]).map_err(runtime("sync actions"))?;
             let synced_ns = audio_out::mono_now_ns();
+            observed_ns = synced_ns;
             let sync_xr = xr_to_mono.map(|o| synced_ns - o);
             for h in 0..2 {
                 let buttons = [&hands.trigger, &hands.squeeze];
@@ -1061,13 +1051,8 @@ unsafe fn run_vulkan(
                     game.perf.clamped += moved;
                     e = sane;
                 }
-                edges[h] = e.press;
-                if let (Some(edge), Some(o)) = (e.press, xr_to_mono) {
-                    game.perf.edge_sync(edge + o, synced_ns);
-                    #[cfg(not(target_os = "android"))]
-                    { seen[h] = Some(synced_ns - o); }
-                }
-                releases[h] = e.release.map(|r| r + off);
+                presses[h] = e.press.map(|edge| input_poll::Press { edge, seen_ns: synced_ns, clicked: false, xr_to_mono });
+                releases[h] = e.release.map(|r| crate::xr_clock::mono_ns(r, xr_to_mono, synced_ns));
                 let actions = [&hands.confirm, &hands.back, &hands.menu];
                 let pressed = hands.menu_gates[h].sync(actions.map(|a| button_sample(a, &session, hands.paths[h]).ok().flatten()));
                 hands.confirm_hold.sync(h, pressed[0], hands.menu_gates[h].confirm_down());
@@ -1104,21 +1089,29 @@ unsafe fn run_vulkan(
             let (pose, tracked) = locate_hand(&hands.aim_spaces[h], &stage, fs.predicted_display_time).unwrap_or_default();
             hand_poses[h] = pose.tilted(tilt);
             aim_tracked[h] = tracked;
-            if let Some(edge) = edges[h] {
-                // Aim where the hand pointed at the edge time, not at poll time.
-                let pose = locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(edge))
+            if let Some(press) = presses[h] {
+                early[h] = press.clicked;
+                let mono_ns = press.mono_ns();
+                if press.xr_to_mono.is_some() {
+                    game.perf.edge_sync(mono_ns, press.seen_ns);
+                }
+                // Only raw XR times can locate a historical aim pose. With
+                // no timestamp, keep the valid display pose instead.
+                let pose = (press.edge > 0).then(|| xr::Time::from_nanos(press.edge))
+                    .and_then(|time| locate_hand(&hands.aim_spaces[h], &stage, time))
                     .map(|(pose, _)| pose)
                     .filter(|p| p.valid)
                     .map_or(hand_poses[h], |p| p.tilted(tilt));
-                shots.push(Shot { hand: h, pose, mono_ns: edge + off });
+                shots.push(Shot { hand: h, pose, mono_ns });
             }
         }
 
         {
+            let (now_ns, display_ns) = crate::xr_clock::frame_times(now_ns, observed_ns, t_display, xr_to_mono);
             let input = Input {
                 t: t_display as f64 / 1e9,
                 now_ns,
-                display_ns: t_display + off,
+                display_ns,
                 head,
                 head_rot,
                 yaw,
@@ -1287,8 +1280,9 @@ unsafe fn run_vulkan(
         {
             let last = previous_draw.replace(t_display);
             let period = fs.predicted_display_period.as_nanos();
-            for (edge, sync) in edges.into_iter().zip(seen) {
-                if let (Some(edge), Some(sync), Some(prev)) = (edge, sync, last) {
+            for press in presses.into_iter().flatten() {
+                if let (Some(off), Some(prev)) = (press.xr_to_mono, last) {
+                    let (edge, sync) = (press.edge, press.seen_ns - off);
                     if t_display - edge >= 30_000_000 {
                         log::info!(
                             "slow press {:?} us to_sync {} sync_to_display {} frame_lead {} display_gap {} period {} cpu {}",
@@ -1299,10 +1293,10 @@ unsafe fn run_vulkan(
                 }
             }
         }
-        for edge in edges.into_iter().flatten() {
-            game.perf.edge(edge, t_display);
-            if let Some(o) = xr_to_mono {
-                game.perf.edge_frame(edge + o, now_ns, t_display + o);
+        for press in presses.into_iter().flatten() {
+            if let Some(o) = press.xr_to_mono {
+                game.perf.edge(press.edge, t_display);
+                game.perf.edge_frame(press.mono_ns(), now_ns, t_display + o);
             }
         }
         if perf_at.elapsed() >= Duration::from_secs(1) {
@@ -1535,7 +1529,7 @@ fn locate_views(
 }
 
 /// CLOCK_MONOTONIC minus XrTime, measured through XR_KHR_convert_timespec_time.
-/// None if the extension is unavailable (taps are then not timed).
+/// None until conversion succeeds. Judge at observation time in practice.
 fn xr_mono_offset(instance: &xr::Instance) -> Option<i64> {
     let ext = instance.exts().khr_convert_timespec_time.as_ref()?;
     let mono = audio_out::mono_now_ns();
