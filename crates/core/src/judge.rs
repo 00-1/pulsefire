@@ -122,7 +122,10 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 /// * 32: hold shots when a suspect stamp is revised within the same step,
 ///   and relearn the callback delay after a confirmed presentation shift.
 ///   Recorded song frames still judge as in rules 31.
-pub const RULES: u16 = 32;
+/// * 33: worked-out obstacles avoid the same kind twice running: if only
+///   the last kind fits, the planner looks up to three beats further for
+///   another (`obstacle::VARIETY_RULES`). Older runs meet the old ones.
+pub const RULES: u16 = 33;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
