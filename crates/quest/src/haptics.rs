@@ -243,7 +243,7 @@ impl PcmHaptics {
         let rate = self.rate[hand];
         if !p.sent {
             // The frame stalled meanwhile: a knock off its beat is worse than none.
-            if p.again && now_ns - p.at_ns > AHEAD_NS {
+            if p.again && now_ns - p.at_ns > ahead_ns() {
                 self.pulse[hand] = None;
                 return;
             }
@@ -613,8 +613,8 @@ mod tests {
 
     #[test]
     fn a_pulse_sent_again_is_not_played_long_after_its_beat() {
-        // Its beat is heard `AHEAD_NS` after it is due.
-        for (stall, knocks) in [(10_000_000 + AHEAD_NS, true), (200_000_000, false)] {
+        // Its beat is heard `ahead_ns` after it is due.
+        for (stall, knocks) in [(10_000_000 + ahead_ns(), true), (200_000_000, false)] {
             let mut p = PcmHaptics::default();
             p.set_rate(0, 2000.0);
             p.pulse(0, 0.5, 20, 10_000_000);
