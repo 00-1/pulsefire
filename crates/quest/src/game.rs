@@ -2464,12 +2464,8 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let base = view.arena;
     let c = tint(base);
     crate::platform::draw(scene, c, show.level, pulse);
-    // Beat sun: concentric rings on the horizon that flare on every beat.
     let sun = tint(view.sun);
-    for (k, rad) in [11.0f32, 8.5, 6.0].into_iter().enumerate() {
-        let g = (0.25 * show.level + 0.75 * pulse) * (1.0 - 0.2 * k as f32);
-        scene.push(MeshId::Ring, [0.0, 16.0, -48.0], [rad, rad, 1.0], QUAT_ID, [sun[0], sun[1], sun[2], g]);
-    }
+    show::sun(scene, sun, (0.06 * show.level + 0.12 * pulse) * view.sky);
     // The song's biome, passing below; its lights flash with the kick.
     let light = show.level * (0.5 + 0.5 * view.sky);
     let lines = if view.grid { 1.0 } else { 0.0 };
@@ -3481,7 +3477,7 @@ mod tests {
         assert!(wears(&sc, left), "left target in the left colour");
         assert!(!wears(&sc, LEFT_COLOUR));
         assert!(has(&sc, MeshId::Cube, [0.42, 0.30, 0.30]) && !has(&sc, MeshId::Cube, ARENA_COLOUR), "grid recoloured");
-        assert!(has(&sc, MeshId::Ring, [1.0, 0.5, 0.18]), "beat sun in the accent");
+        assert!(sc.lists[MeshId::Beam as usize].iter().any(|x| x.pos[2] == -48.0 && x.color[1] == 0.5 * x.color[0]), "beat sun in the accent");
         // Ambient (menu) scene: blasters in the hand colours.
         let mut sc = Scene::default();
         ambient_scene(&mut sc, 0.0, None, &hands, &p.view, false);

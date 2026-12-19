@@ -191,6 +191,21 @@ fn circle(scene: &mut Scene, at: impl Fn(f32) -> [f32; 3], half: f32, colour: [f
 const SUN: [f32; 3] = [0.0, 16.0, -48.0];
 const SUN_R: f32 = 11.0;
 
+/// The sun's bars: height of the middle over the centre and half thickness, in
+/// radii. They thin out towards the horizon.
+const SUN_BARS: [(f32, f32); 7] = [(0.82, 0.16), (0.50, 0.17), (0.18, 0.15), (-0.12, 0.13), (-0.39, 0.11), (-0.63, 0.09), (-0.84, 0.07)];
+
+/// The beat sun: a low sun cut into bars of light. It stands behind the middle
+/// lanes, so it has no outline that could pass for a timing ring.
+pub fn sun(scene: &mut Scene, colour: [f32; 3], level: f32) {
+    let r = 0.8 * SUN_R;
+    for (y, half) in SUN_BARS {
+        let w = r * (1.0 - y * y).sqrt();
+        let at = |side: f32| [SUN[0] + side * w, SUN[1] + y * r, SUN[2]];
+        far_beam(scene, at(-1.0), at(1.0), half * r, colour, level);
+    }
+}
+
 /// Draws `show`. `heat` 0..=1 is how many beam pairs the multiplier has lit,
 /// `pulse` the accent flash and `gain` the arena's sky brightness.
 pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, colour: [f32; 3], gain: f32) {
