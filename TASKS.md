@@ -13,6 +13,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 5. Free now, S each: the nits left of the [18:15 review](docs/reviews/cloud-20261219-1815.md).
 
 - [ ] After the owner has seen the results count (end of pass C; XS, any worker): set `COUNT_SECS` and `SOUND_AHEAD_SECS` (`game/src/menu/grade.rs`), the levels in `quest/src/app/rewards.rs`, and the fireworks' `DIST` and `REACH` (`quest/src/fireworks.rs`).
+- **Watching CI (all workers):** the GitHub API limit is one per account and ran out at 22:29 UTC on 19 Dec. Poll one run by its id every 2 minutes or more, not `gh run list` in a loop. With the house PC at a load over 100, `tools/try.sh` is faster than a local Quest test.
 - [ ] After the owner has played for bullseyes and looked at the sun (end of pass C; S, any worker): set `BULLSEYE` in `core/src/judge.rs` (bump `RULES`), and `SUN_REST` and `SUN_FLASH` in `quest/src/show.rs`.
 - [ ] After the owner has timed shots by the new ring (end of pass C; XS, any worker): set `ring_lead` in `quest/src/game.rs`. If rings crowd each other on Normal, lower its 0.6.
 - [ ] After the owner has ridden in SIT without Reduce Motion (S, any worker): if the turns feel uneasy, darken the edges of the view during them (M-MASTER E3).
