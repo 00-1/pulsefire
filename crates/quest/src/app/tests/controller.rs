@@ -189,3 +189,44 @@ fn autoplay_teaches_the_hand_and_lane_bias_of_start() {
         assert_eq!(rig.app.fe.profile.settings.dominant_hand(), lost);
     }
 }
+
+/// Both controllers are on and tracked; `down` lies still while the other one
+/// moves as a hand does, for `secs`.
+fn lay_down(rig: &mut Rig, down: usize, secs: f64) {
+    let start = rig.t_ns;
+    while ((rig.t_ns - start) as f64) < secs * 1e9 {
+        let t = rig.t_ns as f64 / 1e9;
+        let mut hands = [HandPose { pos: [0.3, 0.7, -0.4], rot: math::QUAT_ID, valid: true }; 2];
+        hands[1 - down].pos[0] += 0.02 * (t * 3.0).sin() as f32;
+        // Tracking noise on the desk.
+        hands[down].pos[1] += 0.001 * (t * 40.0).sin() as f32;
+        rig.t_ns += 11 * MS;
+        rig.app.resting.track(rig.t_ns as f64 / 1e9, &hands, [true; 2]);
+    }
+    rig.app.t = rig.t_ns as f64 / 1e9;
+    rig.app.aim_seen = Some([rig.app.t; 2]);
+}
+
+#[test]
+fn one_hand_is_for_the_controller_held_not_the_one_on_the_desk() {
+    for (down, held) in [(Hand::Left, Hand::Right), (Hand::Right, Hand::Left)] {
+        let mut rig = solo_easy(down);
+        lay_down(&mut rig, down as usize, 3.0);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), down, "a short rest is not putting it down");
+        lay_down(&mut rig, down as usize, 3.0);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), held);
+        assert_eq!(rig.app.run_hand(Modifier::None), down, "two hands keep the setting");
+        // START may recentre first: every pose jumps at once.
+        rig.app.recentred();
+        let moved = HandPose { pos: [2.0, 0.7, 1.0], rot: math::quat_look([1.0, 0.0, 0.0]), valid: true };
+        rig.app.resting.track(rig.app.t, &[moved; 2], [true; 2]);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), held, "still down after a recentre");
+        // Picked up again.
+        lay_down(&mut rig, held as usize, 1.0);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), down);
+        // Both put down: the setting decides.
+        rig.app.t += 60.0;
+        rig.app.aim_seen = Some([rig.app.t; 2]);
+        assert_eq!(rig.app.run_hand(Modifier::OneHand), down);
+    }
+}
