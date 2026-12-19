@@ -9,7 +9,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner's speaker A/B (pass F2; any worker, S): if it is preferred, make the stage the default on the built-in speakers (`speaker_stage`, `quest/src/audio_route.rs`); if not, remove it. Tune with `cargo run --release -p pulsefire-sim -- speaker`.
 - [ ] **Owner, first: one headset session** ([OWNER_HEADSET_PASS](docs/OWNER_HEADSET_PASS.md), blocks A and B), and send `pf-session.log`. It decides 120 Hz, the earlier trigger (PULL, `poll4`), sharpness and Bluetooth calibration.
 - [ ] After the owner's `fire point` log line (pass A4, any worker, S): pick the PULL default. Changing it moves a player's timing by a few ms, so either ask for CALIBRATE after a change or shift INPUT OFFSET by the measured lead.
-- [ ] XR runtime (S, any worker): the first launch at 90 Hz has a trigger to display p99 of 51 ms against 23 ms in the short session. Find out whether that is the runner, the save workers or a real late frame (the per-second `perf` lines are in the `xr-session-first-90hz` artifact).
 - [ ] PULL row (S): show the live trigger depth on its strip, so the player sees where each choice fires.
 - [ ] Owner on headset (mines, 286ba40): play a Hard song. Is a mine (dark spike in a purple X) plainly "do not shoot", also in Night Courier and Undertow, the purple arenas? If it is too quiet there, raise `mine_rim_glow` or `MINE_THORN_W` in `quest/src/game.rs`.
 - [ ] ENDLESS follow-up (S, after the owner has played it): a short flash or sweep over the arena change if the cut feels abrupt.
@@ -44,6 +43,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Astra 2026-12-19 00:00 — investigate 90 Hz first launch trigger to display p99.
 - [ ] Claude worker 4 (lw4) 2026-12-18 23:55 — VISUAL PASS piece 1, the base for the rest: look note, and the ride itself (streamed voxel terrain scrolling past on the beat clock, one biome per song, replacing the grid floor and skylines in `quest/src/scenery.rs`). Pieces free to claim beside it: (2) hits, misses and drifting particles as voxel debris, (3) targets and mines as voxel/crystal bodies, (4) guns, (5) menu and text look. Please leave `scenery.rs`, the floor in `game.rs` and the shaders to piece 1 until it lands.
 - [ ] Claude worker 1 (lw1) 2026-12-18 23:30 — PULL setting: our own trigger fire point from the analog value (earlier shots), with a log of how much sooner it is than the runtime's.
 - Astra 2026-12-18 23:20 review and fixes.
