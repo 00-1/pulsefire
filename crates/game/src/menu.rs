@@ -72,6 +72,7 @@ pub enum Act {
     Resume,
     Restart,
     RestartAt(u32),
+    FullSong,
     QuitSong,
     Retry,
     ToSongSelect,
@@ -1566,15 +1567,17 @@ impl FrontEnd {
                 self.go(Screen::Playing, cmds);
             }
             // A tour or an endless run gives one try.
-            Act::Restart | Act::Retry | Act::RestartAt(_) if self.one_try() => {}
-            Act::Restart | Act::Retry | Act::RestartAt(_) => {
+            Act::Restart | Act::Retry | Act::RestartAt(_) | Act::FullSong if self.one_try() => {}
+            Act::Restart | Act::Retry | Act::RestartAt(_) | Act::FullSong => {
                 if let Some((s, d, nf)) = self.current {
                     let modifier = self.current_modifier;
                     let speed = match act {
+                        Act::FullSong => 100,
                         Act::RestartAt(p) if PRACTICE_SPEEDS.contains(&p) => p,
                         _ => self.current_speed,
                     };
-                    self.start(s, d, nf, speed, self.current_section, cmds);
+                    let section = if act == Act::FullSong { None } else { self.current_section };
+                    self.start(s, d, nf, speed, section, cmds);
                     self.current_modifier = modifier;
                     self.start_retry = true;
                 }
@@ -2102,12 +2105,12 @@ impl FrontEnd {
             }
         } else if practice {
             l.w = 1.5;
-            let mut y = 0.05;
-            for speed in PRACTICE_SPEEDS {
-                if speed != self.current_speed {
-                    l.row_button(Act::RestartAt(speed), Rect::new(0.38, y, 0.62, 0.1), Icon::Retry, speed_label(speed), true, ButtonLook::Normal);
-                    y = -0.11;
-                }
+            let other = PRACTICE_SPEEDS.into_iter().filter(|&p| p != self.current_speed);
+            for (speed, y) in other.zip([0.05, -0.11]) {
+                l.row_button(Act::RestartAt(speed), Rect::new(0.38, y, 0.62, 0.1), Icon::Retry, speed_label(speed), true, ButtonLook::Normal);
+            }
+            if self.current_section.is_some() {
+                l.row_button(Act::FullSong, Rect::new(0.38, -0.24, 0.62, 0.1), Icon::Songs, "FULL X1.00", true, ButtonLook::Normal);
             }
         }
         l
@@ -3781,6 +3784,29 @@ mod tests {
             assert_eq!(d.fe.run_modifier(), modifier);
             assert!(d.fe.start_is_retry());
         }
+    }
+
+    #[test]
+    fn leave_a_slow_loop_for_the_full_chart() {
+        let mut d = Driver::new();
+        for act in [Act::Play, Act::Tempo, Act::Section, Act::Mods, Act::Start] {
+            d.click(act);
+        }
+        d.fe.pause(&mut d.cmds);
+        d.fe.set_audio_fault(AudioFault::Off);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::FullSong).is_none());
+        d.fe.set_audio_fault(AudioFault::None);
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.default_focus(), d.fe.layout().find(Act::Resume));
+        d.take();
+        d.click(Act::FullSong);
+        assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct: 100, section: None }));
+        assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+        d.fe.pause(&mut d.cmds);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::FullSong).is_none());
+        assert!(d.fe.layout().find(Act::RestartAt(75)).is_none());
     }
 
     #[test]
