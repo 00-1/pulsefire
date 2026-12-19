@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(s.d.screen(), Screen::Title, "interrupted calibration is discarded");
         assert!(!s.d.app.fe.calibration_running());
         s.frames(5);
-        assert!(!s.preview_playing(), "no click track left playing");
+        assert!(s.d.app.title_music, "the title's music, no click track left playing");
     }
 
     #[test]

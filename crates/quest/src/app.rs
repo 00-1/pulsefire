@@ -394,6 +394,9 @@ struct Running {
     count_in: CountIn,
 }
 
+/// The title's music: level against a song's own, and its low-pass.
+const TITLE_MUSIC_GAIN: f32 = 0.6;
+const TITLE_MUSIC_HZ: f32 = 3000.0;
 /// Chart preview metronome level (AUTOPLAY), under the count-in clicks.
 const PREVIEW_CLICK_VEL: f32 = 0.45;
 
@@ -751,6 +754,8 @@ pub struct App {
     pause_needs_pose: bool,
     /// Song select wants this song's preview once it is ready.
     want_preview: Option<usize>,
+    /// `preview` is the title's quiet music, not one the menu asked for.
+    pub(crate) title_music: bool,
     /// Tutorial step 1 target while it waits to be shot (or its hit burst).
     start_target: Option<StartTarget>,
     /// The host should re-face the arena (see `take_recentre`).
@@ -801,6 +806,7 @@ impl App {
             just_returned: false,
             pause_needs_pose: false,
             want_preview: None,
+            title_music: false,
             start_target: None,
             recentre: false,
             recentre_cancel: false,
@@ -1025,6 +1031,7 @@ impl App {
         self.run_commands(host, [0.0, 1.6, 0.0]);
         self.preview = None;
         self.want_preview = None;
+        self.title_music = false;
         // Also cover preview loops and the fail sweep. Resume reloads
         // gameplay from paused_frame, independent of the stopped deck.
         host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
@@ -1120,6 +1127,7 @@ impl App {
                 let beat = r.prep.tempo.beat_at_seconds(r.last_frame as f64 / f64::from(self.rate));
                 ((0.9 - r.prep.pulses.show.at(beat).level) * 1.25).clamp(0.0, 0.5)
             }
+            _ if self.title_music => 0.6,
             _ if self.preview.is_some() => 0.35,
             _ => 0.8,
         };
@@ -1825,9 +1833,40 @@ impl App {
                 }
             }
         }
+        self.play_title_music(host);
         if let Some(i) = self.want_preview {
             if self.bank.get(i).is_some() && matches!(self.fe.screen(), Screen::SongSelect | Screen::Tour) && self.run.is_none() {
                 self.command(Command::Preview(Some(i)), host, head);
+            }
+        }
+    }
+
+    /// The selected song's break, quietly, on the screens that ask for no
+    /// music of their own. Calibration and runs get silence back.
+    fn play_title_music(&mut self, host: &mut dyn Host) {
+        let idle = matches!(self.fe.screen(), Screen::Title | Screen::Settings | Screen::Records | Screen::Rewards | Screen::Players)
+            && self.run.is_none()
+            && self.pending.is_none()
+            && !self.away;
+        if idle && self.preview.is_none() {
+            let Some(p) = self.fe.preview().and_then(|i| self.bank.get(i)) else { return };
+            let gen = host.post(Request {
+                events: Some(p.events.clone()),
+                start: p.calm.0,
+                playing: true,
+                loop_end: Some(p.calm.1),
+                loop_fade: 0,
+                delay_secs: Some(p.delay_secs),
+                music_trim: Some(p.music_trim * TITLE_MUSIC_GAIN),
+            });
+            host.lowpass(TITLE_MUSIC_HZ, 200.0);
+            self.preview = Some((gen, p));
+            self.title_music = true;
+        } else if !idle && std::mem::take(&mut self.title_music) {
+            // A run or calibration that has started owns the deck already.
+            self.preview = None;
+            if self.run.is_none() && self.verify.is_none() && self.cal_gen.is_none() {
+                host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             }
         }
     }
@@ -2347,6 +2386,7 @@ impl App {
             Command::RetryAudio => host.retry_audio(),
             Command::Preview(Some(i)) => {
                 self.want_preview = None;
+                self.title_music = false;
                 if self.bank.get(i).is_none() {
                     self.bank.prioritise(i);
                     self.want_preview = Some(i);
@@ -2375,6 +2415,7 @@ impl App {
             }
             Command::Preview(None) => {
                 self.want_preview = None;
+                self.title_music = false;
                 if self.run.is_none() {
                     host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
                 }
@@ -3164,7 +3205,8 @@ mod tests {
         use pulsefire_game::Act;
         let mut rig = Rig::new();
         rig.step(&[], None, false);
-        assert_eq!(rig.host.ambience.1, 0.8, "title");
+        rig.step(&[], None, false);
+        assert_eq!(rig.host.ambience.1, 0.6, "over the title's quiet music");
         rig.press(Act::Play);
         rig.step(&[], None, false);
         assert!(rig.app.preview.is_some());
@@ -4972,6 +5014,34 @@ mod tests {
         rig.step(&[], None, false);
         assert_eq!(rig.app.screen(), Screen::Results);
         assert!(rig.host.deck.playing(), "results outro resumes with focus");
+    }
+
+    #[test]
+    fn the_title_plays_a_songs_break_and_hands_the_deck_over() {
+        let mut rig = Rig::new();
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.screen(), Screen::Title);
+        for _ in 0..4 {
+            rig.step(&[], None, false);
+        }
+        assert!(rig.host.deck.playing() && rig.app.title_music);
+        let calm = rig.app.bank.get(rig.app.fe.selected_song()).unwrap().calm;
+        let presented = rig.host.deck.mixer.stream_frame();
+        let at = presented - rig.host.transport.origin_at(presented - 1).unwrap().origin;
+        assert!((calm.0..calm.1).contains(&at), "{at} outside {calm:?}");
+        // Away: silent. Back: it plays again.
+        rig.app.suspend(&mut rig.host);
+        rig.step(&[], None, false);
+        assert!(!rig.host.deck.playing() && !rig.app.title_music);
+        rig.app.foreground(&mut rig.host);
+        rig.step(&[], None, false);
+        rig.step(&[], None, false);
+        assert!(rig.host.deck.playing() && rig.app.title_music);
+        // Song select brings its own music; a song owns the deck.
+        rig.app.command(Command::Preview(Some(2)), &mut rig.host, [0.0, 1.6, 0.0]);
+        assert!(!rig.app.title_music && rig.app.preview.is_some());
+        rig.app.command(Command::Preview(None), &mut rig.host, [0.0, 1.6, 0.0]);
+        assert!(rig.app.preview.is_none());
     }
 
     #[test]

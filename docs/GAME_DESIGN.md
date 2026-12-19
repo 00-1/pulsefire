@@ -488,6 +488,7 @@ Teach each step through demonstration, highlighting, stage icons and progress pi
 * Menus are flat panels at 2.3 m, up to 1.6 m wide and slightly below eye level, in the dimmed arena. A panel is a slab of dark stone voxels with an uneven rim and a few glowing crystals (`slab` in `game/src/ui.rs`); buttons are raised blocks that stand out when pointed at and sink when pressed; titles and grades are built from blocks, small text stays flat so it reads.
 * A **laser pointer** comes from the hand that last pulled its trigger (the dominant hand first). Trigger selects, the thumbstick scrolls lists and adjusts sliders, and B/Y goes back.
 * Hover gives a 5 ms tick haptic and a soft tick sound, and selection gives a 15 ms pulse. Everything is also reachable by thumbstick focus navigation.
+* The title, settings, records, rewards and players play the selected song's break, quiet and low-passed (`play_title_music`, `quest/src/app.rs`). Calibration is silent.
 * **Song select**:
   * a horizontal carousel of song cards showing title, BPM, length, palette swatch, lock state and star count;
   * the focused song previews its Drop 1, low-passed, looping 8 bars;

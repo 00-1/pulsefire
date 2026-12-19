@@ -36,6 +36,8 @@ pub struct Prepared {
     /// Song frame of the first drop (menu preview loop point).
     pub preview_frame: i64,
     pub preview_end: i64,
+    /// The break, the song at its calmest: what the title plays.
+    pub calm: (i64, i64),
     /// Mixer echo delay time (a dotted eighth at the song's tempo).
     pub delay_secs: f32,
     /// Music level trim (`SongSpec::music_trim`).
@@ -92,6 +94,9 @@ impl Prepared {
             }
         }
         let events: Arc<[FrameEvent]> = Arc::from(pulsefire_audio::heat::schedule(&song, rate));
+        let breaks = song.bar_sections.iter().position(|s| *s == Section::Break).unwrap_or(0);
+        let calm_bars = song.bar_sections[breaks..].iter().take_while(|s| **s == Section::Break).count().max(1);
+        let calm = [breaks, breaks + calm_bars].map(|b| song.tempo.tick_to_frame(b as u64 * 4 * u64::from(PPQ), rate));
         let stats = [
             Difficulty::ALL.map(|d| ChartStats::of(&charts[d as usize])),
             Difficulty::ALL.map(|d| ChartStats::of(&charts[d as usize].one_handed(Hand::Right))),
@@ -103,6 +108,7 @@ impl Prepared {
             bpm: f64::from(spec.bpm_milli) / 1000.0 * f64::from(speed_pct) / 100.0,
             preview_frame: song.tempo.tick_to_frame(bar * 4 * u64::from(PPQ), rate),
             preview_end: song.tempo.tick_to_frame((bar + 8) * 4 * u64::from(PPQ), rate),
+            calm: calm.into(),
             end_frame: song.tempo.tick_to_frame(song.end_tick(), rate),
             delay_secs: full_delay * 100.0 / speed_pct as f32,
             music_trim: spec.music_trim(),
@@ -371,6 +377,8 @@ mod tests {
             let expected = 32.0 * 60.0 * 48_000.0 / p.bpm;
             assert!(((p.preview_end - p.preview_frame) as f64 - expected).abs() <= 1.0);
             assert!(p.preview_end <= p.end_frame, "{}", p.spec.id);
+            let calm_secs = (p.calm.1 - p.calm.0) as f64 / 48_000.0;
+            assert!(p.calm.0 > 0 && p.calm.1 < p.end_frame && calm_secs > 8.0, "{}: {calm_secs} s", p.spec.id);
             assert!(p.events.last().unwrap().frame <= p.end_frame + 48_000);
             assert!(!p.chart(Difficulty::Normal).notes.is_empty());
         }
