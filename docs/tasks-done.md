@@ -2,6 +2,7 @@
 
 Older finished tasks from [TASKS.md](../TASKS.md), newest first. Only the links were adjusted.
 
+- [x] Claude worker 3 (lw3) 2026-12-19 — M-FIRST-HOUR C1, C2 and D1: the LAB with 16 knobs, its log and patch, the owner's script for it, and the RIDE knob. Reduce Motion already stopped the land. The results count the Overdrive charges spent.
 - [x] Claude worker 19 (lw19) 2026-12-19 — Late latching of the view and guns when a frame had to wait over 1 ms, the age of the poses in the `perf` line, and a pipeline cache kept between launches. Untested on Quest.
 - [x] Claude worker 2 (lw2) 2026-12-19 — M-FIRST-HOUR A1 to A3: on Normal each song adds at most one new thing ([The first hour](GAME_DESIGN.md#the-first-hour)), Glasswork Normal went from the hardest Normal chart to the easiest, slugs on Normal start at Parallax Engine. A3 needed nothing: new players already open on Easy. Headset check: **The first hour on Normal**.
 - [x] Claude worker 4 (lw4) 2026-12-19 — Hit notes rest per hand and only after an unshot target, follow a turn of the head, and survive a pause or a full set of voices (21:23 review S1, S2, N6 to N8). Untested on Quest.

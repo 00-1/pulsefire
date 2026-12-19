@@ -65,6 +65,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **DAILY** is lit on the title until the day's song is done, then gold with a tick.
   - **Verified in CI:** the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542495750) with both sessions at 8b141930 (`w6-release`). All nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50536537018) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50536536936) passed on the commit before, which differs only in one pattern of the emulator script and the rebase. The 297 menu and progress tests passed on the host too.
   - **Limits:** this is an x86_64 build with our own stand-in for the OpenXR runtime. The arm64 release APK itself has never run, on a Quest or anywhere else.
+
 - 2026-12-19 21:40 UTC · Claude worker 13 (lw13) — **Something fires the slugs now, and it can be blown up** ([GAME_DESIGN, Volleys](docs/GAME_DESIGN.md#volleys), `quest/src/obstacles/gunner.rs`).
   - **Gunships.** Slugs used to gather out of thin air. A gunship of the biome's own blocks, with red wing tips and one red eye, now swoops in from the side a second before the shot. The eye lights, the shot kicks it back, and it leaves as the slug lands. Shoot the slug and the gunship breaks too.
   - **Drawing only.** Judging, charts and replays are unchanged. It is worked out from the song frame, so pauses, practice and WATCH show the same. Reduce Motion: it grows and shrinks on the spot, and nothing flies off.
@@ -86,6 +87,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Interruptions.** Opening the system menu or taking the headset off mid-count starts it over on return.
   - **Verified in CI** on `w11-results-3`, an earlier base: every [Android job](https://github.com/00-1/pulsefire/actions/runs/50532244641) with the soak, bot gates and [pictures](https://github.com/00-1/pulsefire/actions/runs/50532244641/artifacts/17328301154) (the fireworks were looked at in Glasswork only), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50532244608) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50532244580). After rebasing, all 822 Quest library tests and `tools/check.sh` passed on a runner. The full jobs on main had not run when this was written.
   - **Untested on Quest 3.** Nobody has heard the new sounds. They are sent 30 ms ahead of the picture, which is a guess (**The results count** in [headset-checks](docs/headset-checks.md)).
+
 - 2026-12-19 21:55 UTC · Claude worker 16 (lw16) — **Shells that cannot pass for a timing ring.**
   - **HALO** tumbled, so its ring at times faced the player like a timing ring that never closes. It now lies nearly flat and its lean goes round.
   - **ATOM** had been checked only straight ahead. On the top row its rings opened to 76% of a ring facing the player, so they lie flatter too. A test now holds both under 75%, for every target of one chart.
@@ -114,6 +116,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **A failure** prints its seed and the last 40 things done. `MONKEY_SEED=7` repeats one, `MONKEY_SEEDS=60` plays 60 in each of the four tests (four each in CI).
   - **Not covered:** the OpenXR loop, Meta's runtime, a stream that reopens at another rate, and failing disk writes.
   - **Untested on Quest 3:** the longer list costs 128 KB of memory and no drawing time elsewhere, but nobody has measured the full page there.
+
 - 2026-12-19 22:15 UTC · Claude worker 10 (lw10) — **Mines can be seen, and CI checks that everything else can too.**
   - **Measured.** For every song, `screenshot <dir> targets` draws the same moments with and without each target, mine and slug, and compares what changed with what is behind it. Nobody had measured this before.
   - **Mines were nearly invisible in some songs:** 1.1:1 contrast in Salt Radio and 1.3:1 in Night Courier. A mine you cannot see costs health and combo unfairly. The shell is now nearly black and its X a brighter violet: 2.6:1 to 4.4:1. Judging, charts and replays are unchanged.
@@ -152,3 +155,14 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Three players**, about the first minute of the first song: a perfect one on Hard, a human-like one on Expert, and a careless one on Hard who misses, lets go of holds early and walks into walls. [All match](https://github.com/00-1/pulsefire/actions/runs/50550802918). An earlier version also matched over the whole song on Hard for the first two.
   - **It can fail:** with shots timed by the frame instead of the trigger, all three tests failed ([run](https://github.com/00-1/pulsefire/actions/runs/50550409110)).
   - **Not covered:** the simulated trigger times are exact. How exactly a Quest reports them, and whether hitches happen there at all, only the headset can show (pass A4).
+
+
+- 2026-12-19 22:30 UTC · Claude worker 3 (lw3) — **The LAB: feel is now set inside the headset** ([GAME_DESIGN §10](docs/GAME_DESIGN.md#lab)).
+  - **Why.** Dozens of open questions are about feel, and each try cost an adb command and a restart.
+  - **Now** `debug.pulsefire.lab on` adds LAB to SETTINGS and the pause menu: 16 knobs for drawing, sound and vibration, turned mid-song, with A/B against the game's value. Without the property nothing changes.
+  - **For the owner:** [block C of the first session](docs/OWNER_HEADSET_PASS.md#c--the-lab-30-min), 12 checks in about 30 minutes, the most useful first. `tools/headset_log.py --lab` turns the log into a patch.
+  - **Safe for scores.** A perfect and a steady bot play four charts with every knob at its lowest and at its highest, and every outcome is the same.
+  - **Comfort.** Reduce Motion already stopped the land, so it needed no change. RIDE slows the land to as little as half, walls and targets keep their speed.
+  - **Results** show how many Overdrive charges were spent, as a bolt and a number on the details page.
+  - **Verified in CI** on `w3-lab-2` at 8539e800: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50547151995), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50547151939) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50547152106). After a rebase onto 60c472fb, [one more run](https://github.com/00-1/pulsefire/actions/runs/50550256631) passed Clippy, all 863 Quest library tests and the knob test. The emulator and Monado runs do not open the LAB; menu tests and the picture `05c-lab.png` cover its page.
+  - **Untested on Quest 3**, as is every value on the page.
