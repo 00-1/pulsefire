@@ -23,10 +23,6 @@
 //!   [`TWIN_GAP_MS`] apart or the window closes first.
 //! * Burst: the head and each pip are separate targets ([`Part::Pip`]), pips
 //!   with [`pip_radius_scale`] hit volumes.
-//! * Armor: the head and each plate are separate targets at the same lock
-//!   point, plates as [`Part::Pip`] with full hit volumes. Plates fly in with
-//!   the head and wait on the strike shell for their own beat
-//!   ([`Target::arrive`]), so the body is shot `hits` times in one place.
 //! * Hold: the head is a normal target. Once hit, the hand's trigger must
 //!   stay down and its ray within the tube around the moving cursor. Each
 //!   eighth-note tick emits [`Part::Tick`] (Perfect = held, Miss = dropped).
@@ -260,12 +256,6 @@ pub struct Target {
     pub role: Role,
     /// Hit radius relative to the judge's radius.
     pub radius_scale: f32,
-    /// Frame it reaches its lock point: `frame`, except for armour plates,
-    /// which arrive with their head and wait there.
-    pub arrive: i64,
-    /// Hits of the armoured note it belongs to (head and plates); 0 for
-    /// every other shape.
-    pub armour: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,8 +369,6 @@ pub struct Judge {
     /// Furthest frame a per-input replayer reaches from the inputs judged so
     /// far (each input's frame; a Sync's `frame - late_grace`).
     replayed: i64,
-    /// Longest [`lead_frames`](Self::lead_frames) of any target.
-    max_lead: i64,
 }
 
 impl Judge {
@@ -394,8 +382,7 @@ impl Judge {
         };
         let mk = |id, sub, tick, kind, (col, row): (f32, f32), role, radius_scale| {
             let (az, el) = angles(col, row);
-            let f = frame(tick);
-            Target { id, sub, frame: f, kind, bearing: spherical(az, el, 1.0, 0.0).norm(), az, el, role, radius_scale, arrive: f, armour: 0 }
+            Target { id, sub, frame: frame(tick), kind, bearing: spherical(az, el, 1.0, 0.0).norm(), az, el, role, radius_scale }
         };
         let mut targets: Vec<Target> = Vec::with_capacity(chart.notes.len());
         let mut holds = Vec::new();
@@ -412,13 +399,6 @@ impl Judge {
                     targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0));
                     for k in 1..=pips {
                         targets.push(mk(n.id, k, n.tick + u64::from(k) * step, n.kind, n.pip_cell(k), Role::Pip(k), pip_radius_scale(d, arena.rules)));
-                    }
-                }
-                Shape::Armor { hits, step } => {
-                    let arrive = frame(n.tick);
-                    for k in 0..hits {
-                        let role = if k == 0 { Role::Note } else { Role::Pip(k) };
-                        targets.push(Target { arrive, armour: hits, ..mk(n.id, k, n.tick + u64::from(k) * step, n.kind, cell, role, 1.0) });
                     }
                 }
                 Shape::Hold { dur, path, len } => {
@@ -459,11 +439,6 @@ impl Judge {
             }
         }
         let n = targets.len();
-        let approach = {
-            let speed = f64::from(arena.speed_pct.clamp(SPEED_PCT_MIN, SPEED_PCT_MAX)) / 100.0;
-            (f64::from(chart.lead.unwrap_or(d.approach_secs())) / speed * f64::from(rate)) as i64
-        };
-        let max_lead = targets.iter().map(|t| approach + (t.frame - t.arrive)).fold((approach as f32 / MINE_SPEED) as i64, i64::max);
         Judge {
             targets,
             state: vec![TargetState::Pending; n],
@@ -474,7 +449,10 @@ impl Judge {
             windows: chart.windows_ms.map_or(Windows::for_difficulty(d, rate), |(p, g, o)| Windows::from_ms(p, g, o, LATE_GRACE_MS, rate)),
             radius: chart.radius.unwrap_or(d.target_radius()),
             arena,
-            approach,
+            approach: {
+                let speed = f64::from(arena.speed_pct.clamp(SPEED_PCT_MIN, SPEED_PCT_MAX)) / 100.0;
+                (f64::from(chart.lead.unwrap_or(d.approach_secs())) / speed * f64::from(rate)) as i64
+            },
             rate,
             twin_gap: ms_to_frames(TWIN_GAP_MS, rate),
             tube_grace: ms_to_frames(TUBE_GRACE_MS, rate),
@@ -482,7 +460,6 @@ impl Judge {
             inputs: Vec::with_capacity(32),
             settled: i64::MIN,
             replayed: i64::MIN,
-            max_lead,
         }
     }
 
@@ -533,50 +510,19 @@ impl Judge {
         let t = self.targets.last().map_or(0, |t| t.frame);
         self.holds.iter().map(|h| h.end).fold(t, i64::max)
     }
-    /// Frames before its note time at which a target spawns (an armour
-    /// plate with its head, so earlier than its own beat's approach).
+    /// Frames before its note time at which a target spawns.
     pub fn lead_frames(&self, t: &Target) -> i64 {
         if t.kind == NoteKind::Mine {
             (self.approach as f32 / MINE_SPEED) as i64
         } else {
-            self.approach + (t.frame - t.arrive)
+            self.approach
         }
-    }
-
-    /// Shots still owed to the armoured note of target `i` after it (its
-    /// pending plates); 0 for other shapes. Drawn as plates on the body.
-    pub fn plates_left(&self, i: usize) -> u8 {
-        let t = &self.targets[i];
-        if t.armour == 0 {
-            return 0;
-        }
-        let rest = self.targets[i + 1..].iter().zip(&self.state[i + 1..]).take_while(|(u, _)| u.frame - t.frame <= self.max_lead);
-        rest.filter(|(u, s)| u.id == t.id && u.sub > t.sub && **s == TargetState::Pending).count() as u8
-    }
-
-    /// True if target `i` is drawn: an armour plate is drawn as the body
-    /// only once every earlier part of its note is resolved.
-    pub fn is_front(&self, i: usize) -> bool {
-        let t = &self.targets[i];
-        if t.armour == 0 || t.sub == 0 {
-            return true;
-        }
-        !self.targets[..i].iter().zip(&self.state[..i]).rev().take_while(|(u, _)| t.frame - u.frame <= self.max_lead).any(|(u, s)| u.id == t.id && *s == TargetState::Pending)
-    }
-
-    /// Whether `t` is within drawing range at `frame`: no further out than a
-    /// mine's spawn lead before it reaches its lock point. [`visible_range`]
-    /// (Self::visible_range) also reaches armour plates that wait behind
-    /// their beat; this keeps every other target's range as it was.
-    pub fn in_range(&self, t: &Target, frame: i64) -> bool {
-        t.arrive - frame <= (self.approach as f32 / MINE_SPEED) as i64
     }
 
     /// Index range of targets that may be visible at `frame` (unresolved
-    /// prefix trimmed; callers check `state` and `lead_frames`, or
-    /// [`in_range`](Self::in_range)).
+    /// prefix trimmed; callers check `state` and `lead_frames`).
     pub fn visible_range(&self, frame: i64) -> core::ops::Range<usize> {
-        let lead = self.max_lead;
+        let lead = (self.approach as f32 / MINE_SPEED) as i64;
         let end = self.head + self.targets[self.head..].partition_point(|t| t.frame - lead <= frame);
         self.head..end
     }
@@ -586,8 +532,7 @@ impl Judge {
     /// exactly at note time, then holds there.
     pub fn position(&self, t: &Target, frame: i64) -> Vec3 {
         let a = &self.arena;
-        let lead = self.lead_frames(t) - (t.frame - t.arrive);
-        let ahead = ((t.arrive - frame) as f32 / lead.max(1) as f32).max(0.0); // 1 at spawn, 0 at arrival (note time)
+        let ahead = ((t.frame - frame) as f32 / self.lead_frames(t).max(1) as f32).max(0.0); // 1 at spawn, 0 at note time
         let dist = a.strike + (a.spawn - a.strike) * ahead;
         a.head + t.bearing * dist
     }
@@ -1337,52 +1282,6 @@ mod tests {
             (Judgement::Stray, Part::Note),
             (Judgement::Miss, Part::Pip(2)),
             (Judgement::Perfect, Part::Pip(3)),
-        ]);
-    }
-
-    fn armour() -> Chart {
-        // c2, three hits a beat (24000 frames) apart, then a tap.
-        shaped(vec![Note { shape: Shape::Armor { hits: 3, step: 480 }, ..Note::tap(3, 480, NoteKind::Any, 2, 2.0) }, Note::tap(4, 2400, NoteKind::Any, 4, 2.0)])
-    }
-
-    #[test]
-    fn armour_plates_wait_at_the_lock_point_for_their_beats() {
-        let c = armour();
-        let mut j = Judge::new(&c, RATE, Arena::default());
-        assert_eq!(j.targets().iter().map(|t| (t.frame, t.arrive, t.armour, t.role)).collect::<Vec<_>>()[..3], [
-            (24_000, 24_000, 3, Role::Note),
-            (48_000, 24_000, 3, Role::Pip(1)),
-            (72_000, 24_000, 3, Role::Pip(2)),
-        ]);
-        // All three spawn with the head and fly in together.
-        let spawn = 24_000 - j.approach_frames();
-        assert_eq!(j.visible_range(spawn), 0..3);
-        assert_eq!(j.lead_frames(&j.targets()[2]), j.approach_frames() + 48_000);
-        // The tap after it stays out of range until its own approach.
-        let tap = &j.targets()[3];
-        assert!(j.visible_range(10_000).contains(&3) && !j.in_range(tap, 10_000) && j.in_range(&j.targets()[2], spawn));
-        for f in [spawn, 0, 24_000, 60_000] {
-            assert_eq!(j.position(&j.targets()[2], f), j.position(&j.targets()[0], f.min(24_000)), "frame {f}");
-        }
-        assert_eq!((j.plates_left(0), j.is_front(0), j.is_front(1)), (2, true, false));
-        // Between beats a shot claims nothing: each plate has its own beat.
-        let mut out = Vec::new();
-        j.update(&[aim(&j, 0, 24_000, Hand::Right), aim(&j, 1, 36_000, Hand::Left)], 36_000, &mut out);
-        assert_eq!(out.iter().map(|o| (o.judgement, o.part)).collect::<Vec<_>>(), [(Judgement::Perfect, Part::Note), (Judgement::Stray, Part::Note)]);
-        assert_eq!((j.plates_left(1), j.is_front(1), j.is_front(2)), (1, true, false));
-        // Perfect outcomes count a plate like a pip.
-        let parts: Vec<_> = j.perfect_outcomes().iter().filter(|o| o.note_id == Some(3)).map(|o| o.part).collect();
-        assert_eq!(parts, [Part::Note, Part::Pip(1), Part::Pip(2)]);
-
-        // A missed head leaves the plates to shoot; a missed plate is a Miss.
-        let ins = [input(&j, 1, 48_000 + 480, Hand::Left, InputKind::Press), input(&j, 3, 120_000, Hand::Right, InputKind::Press)];
-        let seq = drive(&c, &ins, polls(400), 0);
-        let parts: Vec<_> = seq.iter().map(|x| (x.0, x.1, x.2)).collect();
-        assert_eq!(parts, vec![
-            (Some(3), Judgement::Miss, Part::Note),
-            (Some(3), Judgement::Perfect, Part::Pip(1)),
-            (Some(3), Judgement::Miss, Part::Pip(2)),
-            (Some(4), Judgement::Perfect, Part::Note),
         ]);
     }
 

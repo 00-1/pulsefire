@@ -114,8 +114,8 @@ fn beat_strength(tick: u64) -> u32 {
 
 impl Chart {
     /// The same chart for one hand alone. Every note is that hand's, a twin
-    /// is its shell on that side, a burst or armoured target too quick for
-    /// one trigger is its head, lanes move in ([`ONE_HAND_WIDTH`]), and notes the hand cannot reach in time are left out, the ones
+    /// is its shell on that side, a burst too quick for one trigger is its
+    /// head, lanes move in ([`ONE_HAND_WIDTH`]), and notes the hand cannot reach in time are left out, the ones
     /// off the beat first. Mines stay. Ids and ticks are unchanged.
     pub fn one_handed(&self, hand: Hand) -> Chart {
         let kind = if hand == Hand::Left { NoteKind::Left } else { NoteKind::Right };
@@ -124,7 +124,7 @@ impl Chart {
             let mut n = *n;
             n.col = one_hand_col(f32::from(n.col)) as u8;
             match &mut n.shape {
-                Shape::Tap | Shape::Armor { .. } => {}
+                Shape::Tap => {}
                 Shape::Twin { col2, .. } => *col2 = one_hand_col(f32::from(*col2)) as u8,
                 Shape::Hold { path, len, .. } => {
                     for p in &mut path[..usize::from(*len)] {
@@ -145,7 +145,7 @@ impl Chart {
                     }
                     n.shape = Shape::Tap;
                 }
-                Shape::Burst { step, .. } | Shape::Armor { step, .. } => {
+                Shape::Burst { step, .. } => {
                     let secs = self.tempo.tick_to_seconds(n.tick + step) - self.tempo.tick_to_seconds(n.tick);
                     if secs + 0.001 < quickest {
                         n.shape = Shape::Tap;
@@ -182,7 +182,7 @@ impl Chart {
             let (col, row) = (n.col, n.row);
             n.col = flip(col);
             match &mut n.shape {
-                Shape::Tap | Shape::Armor { .. } => {}
+                Shape::Tap => {}
                 Shape::Twin { col2, row2 } => {
                     // The note's own cell is always the left-hand shell.
                     n.col = flip(*col2);
@@ -253,18 +253,16 @@ mod tests {
                 note(7, 3840, NoteKind::Any, 4, Shape::Burst { n: 2, step: 120, dir: (0.0, 0.5) }),
                 note(8, 4320, NoteKind::Mine, 0, Shape::Tap),
                 note(9, 4800, NoteKind::Any, 4, Shape::Burst { n: 2, step: 240, dir: (0.0, 0.5) }),
-                note(10, 5760, NoteKind::Any, 1, Shape::Armor { hits: 3, step: 240 }),
             ],
         };
         for (hand, kind, twin) in [(Hand::Left, NoteKind::Left, (2, 2.0)), (Hand::Right, NoteKind::Right, (4, 3.0))] {
             let o = c.one_handed(hand);
             o.validate().unwrap();
-            assert_eq!(o.notes.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 5, 7, 8, 9, 10]);
+            assert_eq!(o.notes.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 5, 7, 8, 9]);
             assert!(o.notes.iter().all(|n| n.kind == if n.id == 8 { NoteKind::Mine } else { kind }));
             assert_eq!((o.notes[0].shape, o.notes[0].col, o.notes[0].row), (Shape::Tap, twin.0, twin.1));
             assert_eq!((o.notes[3].shape, o.notes[5].shape), (Shape::Tap, c.notes[8].shape), "only the slow burst stays");
             assert_eq!(o.notes[4].col, 1, "lanes move in");
-            assert_eq!((o.notes[6].shape, o.notes[6].col), (c.notes[9].shape, 2), "armour keeps its hits on its own cell");
             assert_eq!(Chart::parse(&o.to_text()).unwrap().notes, o.notes);
         }
         assert_ne!(c.one_handed(Hand::Left).hash(), c.one_handed(Hand::Right).hash());
@@ -291,7 +289,6 @@ mod tests {
                 note(3, 1440, NoteKind::Right, 1, Shape::Hold { dur: 480, path, len: 2 }),
                 note(4, 2400, NoteKind::Any, 2, Shape::Burst { n: 3, step: 120, dir: (1.0, 0.5) }),
                 note(5, 3840, NoteKind::Mine, 3, Shape::Tap),
-                note(6, 4800, NoteKind::Right, 1, Shape::Armor { hits: 2, step: 480 }),
             ],
         };
         c.validate().unwrap();
@@ -305,7 +302,6 @@ mod tests {
         assert_eq!((m.notes[2].kind, m.notes[2].col, path[0], path[1]), (NoteKind::Left, 5, (5.0, 2.0), (2.0, 3.0)));
         assert_eq!((m.notes[3].col, m.notes[3].shape), (4, Shape::Burst { n: 3, step: 120, dir: (-1.0, 0.5) }));
         assert_eq!((m.notes[4].col, m.notes[4].kind), (3, NoteKind::Mine));
-        assert_eq!((m.notes[5].col, m.notes[5].kind, m.notes[5].shape), (5, NoteKind::Left, Shape::Armor { hits: 2, step: 480 }));
         // What is written is what is played, and twice is the original.
         assert_eq!(Chart::parse(&m.to_text()).unwrap().notes, m.notes);
         assert_eq!(m.mirrored().notes, c.notes);
