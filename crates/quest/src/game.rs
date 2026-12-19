@@ -5425,7 +5425,8 @@ mod tests {
         }
         let ghost = p.fx.iter().find(|x| matches!(x.kind, FxKind::Ghost { .. })).copied().unwrap();
         assert!(p.fx.iter().any(|x| x.kind == FxKind::Mark(Judgement::Miss)));
-        assert!(!cues.iter().any(|c| matches!(c, Cue::Haptic { .. })), "misses are silent in the hands");
+        let felt = |c: &Cue| if let Cue::Haptic { amplitude, .. } = c { Some(*amplitude) } else { None };
+        assert!(cues.iter().filter_map(felt).all(|a| a == 0.3) && cues.iter().any(|c| felt(c).is_some()), "a miss is a dull thud");
         scene.clear();
         p.build_scene(f, 1.1, 0.0, &hands, &mut scene);
         // Its blocks, by their distance from where it was: half way down at half life.
