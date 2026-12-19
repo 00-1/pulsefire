@@ -257,7 +257,6 @@ def main(apk, out):
         shell(f"am force-stop {PKG}")
 
         print("\n-- launch")
-        shell("setprop debug.pulsefire.input poll4", check=True)
         install_runtime()
         write_profile()
         log.mark()
@@ -267,7 +266,6 @@ def main(apk, out):
         log.wait(r"session READY -> SYNCHRONIZED", "session begun", 30, must=True)
         log.wait(r"-> FOCUSED", "session in focus after its first frame", 30, must=True)
         log.wait(r"timespec ext false", "runtime has no time conversion")
-        log.wait(r"input: polling every 4 ms", "poll4 active")
         log.wait(r"blend mode OPAQUE of", "opaque chosen over passthrough")
         log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "profile read from the app's own files")
         log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
@@ -289,6 +287,7 @@ def main(apk, out):
         shoot(headset, 8)
         headset.picture(out, "3-song")
         s = headset.stats()
+        need(0 < s["counts"]["syncs"] <= s["counts"]["frames"] + 1, "frame sync only")
         need(s["counts"].get("pulls", 0) == 0, f"no digital trigger pulls ({s['counts'].get('pulls')})")
         need(s["counts"].get("pcm", 0) + s["counts"].get("buzzes", 0) > 0, "shots felt")
         playing = mixer(out, "audio_flinger.txt")
