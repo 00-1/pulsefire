@@ -93,6 +93,11 @@ impl ShowTrack {
         ShowTrack { spans }
     }
 
+    /// Whether `beat` is in a drop.
+    pub fn in_drop(&self, beat: f64) -> bool {
+        self.spans.iter().any(|s| s.section == Section::Drop && (s.start..s.end).contains(&beat))
+    }
+
     /// Lighting at `beat`. The count-in shows the first section, the tail
     /// after the song its last.
     pub fn at(&self, beat: f64) -> Show {
@@ -255,6 +260,7 @@ mod tests {
         assert!(t.at(80.0).beams > drop.beams, "the last drop is brighter");
         assert_eq!(t.at(500.0).level, rest(Outro), "after the song");
         assert_eq!(ShowTrack::default().at(3.0), Show::default());
+        assert_eq!([31.9, 32.0, 63.9, 64.0, 100.0, 500.0].map(|b| t.in_drop(b)), [false, true, true, false, true, false]);
     }
 
     #[test]

@@ -136,6 +136,10 @@ Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSE
    - Do far blocks shimmer or crawl when you move your head?
    - Can you feel the tempo from the lit rows on the ground? (SETTINGS > BEAT LINES turns them off.)
    - Does the platform's edge feel safe, and does it line up with your real floor?
+17. **Drops and weather.** Play Ember Relay, then Moth Parade on Normal, then look at Salt Radio in SONG SELECT.
+   - You can see a drop's lit land coming for about 70 m. Does riding into it on the downbeat feel good, or does seeing it early spoil the surprise?
+   - Do its lights ever hide a target, above all the lit tree tops at the sides?
+   - Do the clouds and northern lights look right overhead, or do they show bands, shimmer or distract? Is their drift comfortable?
 
 Closes: voxel look, light show, run modifiers, chart patterns, judge overlay, Expert pips, Hard holds/HOLD_ONSET, fast hold tracking, offset +80/refresh 120, assist (both lines), HUD depth, HUD height, worker 3 §8 pass, juice pass, target glow and mines, arena pulse, count-in, fail fade, Easy lane bias.
 

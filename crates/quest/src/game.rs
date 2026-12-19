@@ -1300,8 +1300,8 @@ impl Play {
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
         // Restore saturation over the mine shockwave's lifetime.
         let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
-        let show = pulses.filter(|_| !calm).map_or_else(Show::default, |p| p.show.at(beat));
-        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade, &show, self.heat.at(t));
+        let track = pulses.filter(|_| !calm).map(|p| &p.show);
+        arena(scene, &self.view, if calm { 0.0 } else { beat }, pulse, fade, track, self.heat.at(t));
 
         // Targets, back to front is unnecessary (opaque + depth test).
         let rate = self.rate as f32;
@@ -1705,11 +1705,11 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
         Some((b, None)) => ArenaPulse::every_beat(b),
         None => ArenaPulse::every_beat(b).scaled(0.35),
     };
-    let show = match beat {
-        Some((b, Some(track))) if !reduce_motion => track.show.at(b),
-        _ => Show::default(),
+    let track = match beat {
+        Some((_, Some(track))) if !reduce_motion => Some(&track.show),
+        _ => None,
     };
-    arena(scene, view, b, pulse, 0.0, &show, MENU_HEAT);
+    arena(scene, view, b, pulse, 0.0, track, MENU_HEAT);
     // Menus: no free sights. The menu's pointer laser (one hand at a time) is
     // the only ray, so the idle hand shows no second laser and the pointing
     // hand no 6 m sight through the panel.
@@ -1895,8 +1895,10 @@ fn platform(scene: &mut Scene, c: [f32; 3], level: f32, pulse: f32) {
     }
 }
 
-/// `heat` 0..=1 lights the show's beams (the multiplier in play).
-fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32, show: &Show, heat: f32) {
+/// `heat` 0..=1 lights the show's beams (the multiplier in play). Without a
+/// `track` the light is steady and the land the plain one.
+fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32, track: Option<&ShowTrack>, heat: f32) {
+    let show = &track.map_or_else(Show::default, |t| t.at(beat));
     let kick = pulse.kick;
     let pulse = pulse.backdrop;
     let tint = |rgb: [f32; 3]| {
@@ -1923,7 +1925,8 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
             // A glint passes every voxel of water in eight beats.
             color: [(beat / 8.0).rem_euclid(1.0) as f32, view.sky * show.level, lines, 0.0],
         };
-        scene.ground.push(Ground { piece: l.piece, behind: l.behind, inst });
+        let piece = if track.is_some_and(|t| t.in_drop(l.beat)) { l.for_drop() } else { l.piece };
+        scene.ground.push(Ground { piece, behind: l.behind, inst });
     }
     terrain::movers(view.theme, beat, |m| {
         let inst = Instance {
@@ -1934,7 +1937,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, pulse: ArenaPulse, fade: f32
         };
         scene.ground.push(Ground { piece: m.piece, behind: true, inst });
     });
-    scenery::sky(scene, c, sun, pulse, view.sky * show.level);
+    scenery::sky(scene, c, sun, pulse, view.sky * show.level, scenery::weather(view.theme, beat));
     show::draw(scene, show, beat, heat, pulse, sun, view.sky);
     debris::air(scene, view.theme, beat, &debris::Air { base: c, accent: sun, pulse, level: show.level * (0.5 + 0.5 * view.sky), amount: view.sky });
     debris::fountains(scene, show, sun, view.sky);

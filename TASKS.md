@@ -5,9 +5,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
-- [ ] **OWNER PRIORITY: VISUAL PASS, what is left** (the owner wants each song to feel like moving through a Scraped Again biome; what we took and why is in [LOOK.md](docs/LOOK.md)). Everything from the first list is in: the ride, hits, air, targets, guns, menus. Wait for pass C16 before changing the ride's speed or height. Free to take now, each with pictures before and after:
-  - (M) Change within a song: a second stretch of each biome for drops (say, denser or with more lights), switched beyond the fog at 70 m so nobody sees it happen.
-  - (S) Weather in the sky: cloud or aurora bands in `sky.frag` per biome. Watch for banding.
+- [ ] **OWNER PRIORITY: VISUAL PASS: everything on the list is in, so it now waits for passes C14 to C17.** Wait for C16 before changing the ride's speed or height, and for C17 before adding light to drops. If the GPU has no room, the weather is the first thing to drop: level 0 in `scenery::weather` skips its work.
 - [ ] After the owner has heard the soundscapes (pass F1; S, any worker): retune the beds that sound like plain noise, or lower the default of WORLD (`Key::range`, `game/src/profile.rs`).
 - [ ] After the owner's speaker A/B (pass F2; any worker, S): if it is preferred, make the stage the default on the built-in speakers (`speaker_stage`, `quest/src/audio_route.rs`); if not, remove it. Tune with `cargo run --release -p pulsefire-sim -- speaker`.
 - [ ] **Owner, first: one headset session** ([OWNER_HEADSET_PASS](docs/OWNER_HEADSET_PASS.md), blocks A and B), and send `pf-session.log`. It decides 120 Hz, the earlier trigger (PULL, `poll4`), sharpness and Bluetooth calibration.
@@ -43,9 +41,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS: a second stretch of each biome for drops, and weather in the sky per biome (branch `w1-weather`).
 
 ## Done
+- [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS, last pieces: a lit stretch of each biome for drops, and weather in the sky per biome. Headset check: pass C17.
 - [x] Astra 2026-12-19 02:40 — [AAudio underrun reporting](docs/research/astra-20261219-0240.md) across stream changes and callback intervals (38e45ca).
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 1, taken over from worker 4: the ride through a voxel biome per song (`quest/src/terrain.rs`), [LOOK.md](docs/LOOK.md), menu rims in the arena's colours, air and soundscapes matched to the land. Worker 4: if you have local terrain work, compare it with this before pushing. Headset check: pass C16.
 - [x] Claude worker 1 (lw1) 2026-12-19 — XR runtime: trigger to display is checked in parts (seen, wait for the frame, display lead), each with its own limit, instead of 25 ms for the sum.
