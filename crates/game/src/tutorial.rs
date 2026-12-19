@@ -174,10 +174,17 @@ impl Draft {
 
 /// Notes of one attempt of `stage`, starting on the downbeat of `start_bar`.
 pub fn stage_notes(stage: Stage, start_bar: u64) -> Vec<Note> {
-    attempt_notes(stage, start_bar, false)
+    attempt_notes(stage, start_bar, HoldDrill::Intro)
 }
 
-fn attempt_notes(stage: Stage, start_bar: u64, retry: bool) -> Vec<Note> {
+#[derive(Clone, Copy, Debug)]
+enum HoldDrill {
+    Intro,
+    Sustain,
+    Turn,
+}
+
+fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill) -> Vec<Note> {
     use NoteKind::{Any, Left as L, Mine as M, Right as R};
     let mut d = Draft { notes: Vec::with_capacity(32), t0: start_bar * BAR };
     match stage {
@@ -200,15 +207,17 @@ fn attempt_notes(stage: Stage, start_bar: u64, retry: bool) -> Vec<Note> {
         }
         Stage::Holds => {
             let turn = [(4.0, 3.0), (3.0, 2.0), (2.0, 3.0)];
-            if retry {
-                // Rehearse each leg at its actual speed. Release at the
-                // bend, then pick up there after a beat to reset the trigger.
-                d.hold(0.0, Any, 3.0, &turn[..2]);
-                d.hold(4.0, Any, 3.0, &turn[1..]);
-            } else {
-                d.hold(0.0, Any, 3.0, &[(3.0, 2.0)]);
-                d.hold(4.0, Any, 3.0, &[(2.0, 2.0), (4.0, 2.0)]);
-            }
+            let (first, second): (&[_], &[_]) = match drill {
+                HoldDrill::Intro => (&[(3.0, 2.0)], &[(2.0, 2.0), (4.0, 2.0)]),
+                // No ticks yet. Repeat the same head for all three pulls,
+                // adding one leg at a time.
+                HoldDrill::Sustain => (&turn[..1], &turn[..2]),
+                // Rehearse each leg at its actual speed, with a beat to
+                // release and pick up again at the bend.
+                HoldDrill::Turn => (&turn[..2], &turn[1..]),
+            };
+            d.hold(0.0, Any, 3.0, first);
+            d.hold(4.0, Any, 3.0, second);
             d.hold(8.0, Any, 6.0, &turn);
         }
         Stage::Twins => {
@@ -291,10 +300,10 @@ fn attempt_notes(stage: Stage, start_bar: u64, retry: bool) -> Vec<Note> {
 
 /// A playable chart for one attempt (Easy windows, radius and approach).
 pub fn stage_chart(stage: Stage, start_bar: u64) -> Chart {
-    attempt_chart(stage, start_bar, false)
+    attempt_chart(stage, start_bar, HoldDrill::Intro)
 }
 
-fn attempt_chart(stage: Stage, start_bar: u64, retry: bool) -> Chart {
+fn attempt_chart(stage: Stage, start_bar: u64, drill: HoldDrill) -> Chart {
     let spec = practice_spec();
     Chart {
         song: spec.id.to_string(),
@@ -305,7 +314,7 @@ fn attempt_chart(stage: Stage, start_bar: u64, retry: bool) -> Chart {
         lead: None,
         windows_ms: None,
         radius: None,
-        notes: attempt_notes(stage, start_bar, retry),
+        notes: attempt_notes(stage, start_bar, drill),
     }
 }
 
@@ -349,6 +358,7 @@ pub struct Tutorial {
     hand: Option<Hand>,
     stage: usize,
     tries: u8,
+    hold_drill: HoldDrill,
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
     flash: Option<(Verdict, f64)>,
@@ -366,6 +376,7 @@ impl Tutorial {
             hand: None,
             stage: 0,
             tries: 0,
+            hold_drill: HoldDrill::Intro,
             results: Vec::new(),
             flash: None,
         }
@@ -396,7 +407,7 @@ impl Tutorial {
 
     /// Chart for the current stage's next attempt starting at `start_bar`.
     pub fn chart(&self, start_bar: u64) -> Chart {
-        let mut chart = attempt_chart(self.stage(), start_bar, self.tries > 0);
+        let mut chart = attempt_chart(self.stage(), start_bar, self.hold_drill);
         if self.stage() == Stage::Pulse && self.tries > 0 {
             // Keep the familiar downbeats, but give a struggling player
             // a full bar to read the timing meter and line up the next shot.
@@ -467,6 +478,9 @@ impl Tutorial {
             Verdict::Retry
         };
         if v == Verdict::Retry {
+            if stage == Stage::Holds {
+                self.hold_drill = if score.ticks_held == 0 { HoldDrill::Sustain } else { HoldDrill::Turn };
+            }
             self.tries += 1;
         } else {
             self.results.push(v != Verdict::MovedOn);
@@ -702,7 +716,10 @@ mod tests {
                     chart.validate().unwrap();
                     let mut j = Judge::new(&chart, 48_000, arena);
                     let [a, b, turn] = j.holds() else { panic!("expected three holds") };
-                    if bar != 10 {
+                    if bar == 15 {
+                        assert_eq!(a.path, turn.path[..1]);
+                        assert_eq!(b.path, turn.path[..2]);
+                    } else if bar == 20 {
                         assert_eq!(a.path, turn.path[..2]);
                         assert_eq!(b.path, turn.path[1..]);
                         for leg in [a, b] {
