@@ -112,6 +112,8 @@ The ray starts at the controller's aim pose at the edge time ([ARCHITECTURE](ARC
 
 ## 3. Timing and judgement
 
+The frame rate changes the picture, never the score: the same pulls, aim and dodges are judged alike at 72, 90 and 120 Hz and through hitches (`quest/src/harness/frame_rate.rs`).
+
 Judgement windows are symmetric half-widths in milliseconds, measured on the audio clock after the input offset is applied:
 
 | Grade | Easy | Normal | Hard | Expert | Accuracy weight | Base score |
