@@ -3717,6 +3717,40 @@ mod tests {
     }
 
     #[test]
+    fn quitting_practice_keeps_the_last_explicit_choice_for_play() {
+        for from in PRACTICE_SPEEDS {
+            for action in PRACTICE_SPEEDS.into_iter().map(Act::RestartAt).chain([Act::FullSong]) {
+                if action == Act::RestartAt(from) {
+                    continue;
+                }
+                let mut d = Driver::new();
+                d.click(Act::Play);
+                for _ in PRACTICE_SPEEDS.iter().take_while(|&&p| p != from) {
+                    d.click(Act::Tempo);
+                }
+                for act in [Act::Mods, Act::Section, Act::Section, Act::Start] {
+                    d.click(act);
+                }
+                d.fe.pause(&mut d.cmds);
+                d.take();
+                d.click(action);
+                let (speed_pct, section) = match action {
+                    Act::RestartAt(p) => (p, Some(1)),
+                    _ => (100, None),
+                };
+                let expected = Command::StartSong { song: 1, difficulty: Difficulty::Normal, no_fail: false, speed_pct, section };
+                assert!(d.take().contains(&expected));
+                d.fe.pause(&mut d.cmds);
+                d.click(Act::QuitSong);
+                d.take();
+                d.click(Act::Start);
+                assert!(d.take().contains(&expected), "{from} -> {action:?}");
+                assert_eq!(d.fe.run_modifier(), Modifier::Mirror);
+            }
+        }
+    }
+
+    #[test]
     fn practice_restarts_at_the_tempo_pointed_at() {
         let mut d = Driver::new();
         d.click(Act::Play);
