@@ -483,7 +483,7 @@ Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with th
 #### Lesson order
 
 1. **PULSE** — eight shots two beats apart. Retries give a full bar between shots.
-2. **L R** — a ghost shows what happens with the wrong hand.
+2. **L R** — a ghost shows what happens with the wrong hand. Repeat pulls on each side before switching every beat. Retries keep one aim point per hand and drop the fast finish.
 3. **HOLD** — follow the bead. With no ticks held, retry from one spot, adding one leg of the turn per pull. Otherwise rehearse each half separately before the full turn.
 4. **TWIN** — start on the L and R spots. Move one hand at a time, then both. With no complete pairs, retry at fixed spots once per bar. With some pairs, retry moving one hand at a time.
 5. **BURST** — follow the sweep.

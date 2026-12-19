@@ -433,6 +433,18 @@ impl Tutorial {
             // a full bar to read the timing meter and line up the next shot.
             chart.notes.retain(|n| n.tick % BAR == 0);
         }
+        if self.stage() == Stage::Colours && self.tries > 0 {
+            // Replay the same hand sequence without the fast ending or
+            // the reaches. Three beats between pulls on the same gun
+            // clears Easy's 1.8 s approach before that spot is reused.
+            let beats = [0, 2, 5, 6, 9, 10, 13, 15];
+            chart.notes.truncate(beats.len());
+            for (note, beat) in chart.notes.iter_mut().zip(beats) {
+                note.tick = start_bar * BAR + beat * BEAT;
+                note.col = if note.kind == NoteKind::Left { 2 } else { 4 };
+                note.row = 2.0;
+            }
+        }
         if self.stage() == Stage::Twins && self.tries > 0 {
             // No complete pair yet: isolate the trigger gap. Otherwise
             // repeat the single-hand reaches instead of moving both guns.
@@ -695,6 +707,41 @@ mod tests {
                 Some(if n.col < 3 { Hand::Left } else { Hand::Right })
             });
             assert_eq!(score.perfect, 10);
+        }
+    }
+
+    #[test]
+    fn colours_retry_keeps_the_hand_changes_at_two_fixed_spots() {
+        for seated in [false, true] {
+            for hand in [Hand::Left, Hand::Right] {
+                let mut t = Tutorial::new(true);
+                let pulse = play_taps(&t.chart(1), seated, |_, _| Some(hand));
+                let mut solo = t.clone().one_handed(hand);
+                assert_eq!(solo.finish(&pulse, 0.0), Verdict::Passed);
+                assert_eq!(solo.stage(), Stage::Holds);
+
+                assert_eq!(t.finish(&pulse, 0.0), Verdict::Passed);
+                let first = t.chart(6);
+                let stuck = play_taps(&first, seated, |_, _| Some(hand));
+                assert_eq!(t.finish(&stuck, 1.0), Verdict::Retry);
+                for (bar, misses, verdict) in [(11, 3, Verdict::Retry), (16, 2, Verdict::Passed)] {
+                    let retry = t.chart(bar);
+                    assert_eq!(retry.notes.len(), 8);
+                    for (i, n) in retry.notes.iter().enumerate() {
+                        assert_eq!(n.kind, first.notes[i].kind);
+                        assert_eq!((n.col, n.row), (if n.kind == NoteKind::Left { 2 } else { 4 }, 2.0));
+                        assert!((bar * BAR..(bar + 4) * BAR).contains(&n.tick));
+                        for prev in &retry.notes[..i] {
+                            assert!(prev.col != n.col || n.tick >= prev.tick + 3 * BEAT);
+                        }
+                    }
+                    let score = play_taps(&retry, seated, |i, n| {
+                        (i >= misses).then_some(if n.col == 2 { Hand::Left } else { Hand::Right })
+                    });
+                    assert_eq!(t.finish(&score, bar as f64), verdict);
+                }
+                assert_eq!(t.stage(), Stage::Holds);
+            }
         }
     }
 
