@@ -328,8 +328,8 @@ fn slab(pose: &PanelPose, w: f32, h: f32, out: &mut Vec<Quad>) {
     for y in 0..ny {
         for x in 0..nx {
             let k = match grain(x, y, 1) {
-                g if g < 0.22 => 0.6,
-                g if g > 0.80 => 1.5,
+                g if g < 0.22 => 0.75,
+                g if g > 0.80 => 1.28,
                 _ => continue,
             };
             let r = Rect::new((x as f32 + 0.5) * cw - w * 0.5, (y as f32 + 0.5) * ch - h * 0.5, cw, ch);

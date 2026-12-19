@@ -2683,7 +2683,9 @@ mod tests {
             assert!(!sc.is_empty());
             for (m, list) in sc.lists.iter().enumerate().filter(|(m, _)| !crate::mesh::is_glow(*m)) {
                 for i in list {
-                    let size = i.scale[..3].iter().fold(0.0f32, |a, &b| a.max(b));
+                    // A tile is flat: its depth says nothing.
+                    let sides = if m == MeshId::Tile as usize { 2 } else { 3 };
+                    let size = i.scale[..sides].iter().fold(0.0f32, |a, &b| a.max(b));
                     assert!(size < 0.07, "{kind:?}: mesh {m} still {size} m");
                 }
             }
