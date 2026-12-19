@@ -54,7 +54,7 @@ impl FrontEnd {
             return None;
         }
         if s.tutorial {
-            return self.profile.records.is_empty().then(|| self.unplayed(r.song).map(NextStep::First)).flatten();
+            return self.profile.records.is_empty().then(|| self.unplayed(r.song).next().map(NextStep::First)).flatten();
         }
         let at = level(r.difficulty);
         let speed = PRACTICE_SPEEDS.iter().position(|&p| p == r.speed_pct)?;
@@ -90,7 +90,7 @@ impl FrontEnd {
         // Keep discovery ahead of stars for both hand modes. Other
         // modifiers only travel to familiar charts with a medal in reach.
         if matches!(r.modifier, Modifier::None | Modifier::OneHand) {
-            if let Some(i) = self.unplayed(r.song) {
+            if let Some(i) = self.discovery(r) {
                 return Some(NextStep::Song(i));
             }
             if r.difficulty == Difficulty::Easy {
@@ -263,12 +263,28 @@ impl FrontEnd {
         self.start_retry = true;
     }
 
-    /// The next open song after `from` without a record on any difficulty.
-    fn unplayed(&self, from: usize) -> Option<usize> {
+    /// Stay near the last clear. If every new song is a stretch,
+    /// take the smallest jump. Setlist order breaks ties.
+    fn discovery(&self, r: &RunResult) -> Option<usize> {
+        let mut songs = self.unplayed(r.song);
+        let Some(here) = self.rating(r.song, r.difficulty, r.modifier).filter(|_| !self.estimated_run) else {
+            return songs.next();
+        };
+        let ceiling = here.saturating_add(u8::from(progress::stars_for(r.grade, r.flagged()) >= 2));
+        // Unplayed songs can't have Expert unlocked. Rate the actual preview.
+        let target = r.difficulty.min(Difficulty::Hard);
+        songs.min_by_key(|&i| match self.rating(i, target, r.modifier) {
+            Some(lv) => (lv > ceiling, lv.abs_diff(here)),
+            None => (true, u8::MAX),
+        })
+    }
+
+    fn unplayed(&self, from: usize) -> impl Iterator<Item = usize> + '_ {
         let n = self.songs.len();
-        (1..n).map(|k| (from + k) % n).find(|&i| {
+        let stars = self.profile.total_stars();
+        (1..n).map(move |k| (from + k) % n).filter(move |&i| {
             let s = &self.songs[i];
-            !s.tutorial && progress::song_unlocked(&self.profile, s) && Difficulty::ALL.into_iter().all(|d| self.profile.record(s.id, d).is_none())
+            !s.tutorial && stars >= s.unlock_stars && Difficulty::ALL.into_iter().all(|d| self.profile.record(s.id, d).is_none())
         })
     }
 
@@ -485,6 +501,27 @@ mod tests {
     fn rate_song(d: &mut Driver, song: usize, full: u8, single: u8) {
         let stats = |level| [ChartStats { level, notes: 100, mines: 0, nps: 2.0 }; 4];
         d.fe.set_chart_stats(song, stats(full), stats(single));
+    }
+
+    #[test]
+    fn discovery_tracks_hand_mode_and_avoids_a_jump_until_ready() {
+        let mut d = Driver::new();
+        d.fe = FrontEnd::new(Profile::default(), crate::catalogue::songs());
+        rate_song(&mut d, 1, 5, 5);
+        rate_song(&mut d, 2, 6, 3);
+        rate_song(&mut d, 3, 3, 6);
+        let mut r = run(1, Difficulty::Easy, Grade::B, 100, false);
+        assert_eq!(finish(&mut d, r.clone()), Some(NextStep::Song(3)));
+        r.modifier = Modifier::OneHand;
+        assert_eq!(d.fe.discovery(&r), Some(2));
+        r.grade = Grade::A;
+        assert_eq!(d.fe.discovery(&r), Some(3));
+        r.no_fail = true;
+        assert_eq!(d.fe.discovery(&r), Some(2));
+        rate_song(&mut d, 2, 6, 9);
+        assert_eq!(finish(&mut d, r), Some(NextStep::Song(3)));
+        d.click(Act::NextStep);
+        assert_eq!((d.fe.song, d.fe.no_fail, d.fe.chosen_modifier()), (3, true, Modifier::OneHand));
     }
 
     #[test]
