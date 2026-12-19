@@ -212,6 +212,23 @@ mod tests {
     }
 
     #[test]
+    fn a_horizontal_hold_across_the_beam_keeps_a_down_arrow_above_it() {
+        let mut sc = Scene::default();
+        let arena = Arena::default();
+        let o = Obstacle::at(Kind::Beam, 1440, &TempoMap::constant(120_000), RATE, false);
+        sc.sightlines.begin([0., 1.6, 0.], true);
+        for k in -6..=6 {
+            // Three beats out, a nearer slide spans all three starting positions.
+            sc.sightlines.trail([k as f32 * 0.15, 1.85, -7.0], 0.12);
+        }
+        scene_from(&mut sc, &View::default(), &[o], 0, 0, RATE, &arena, 1.0, 0.0);
+        let tiles = &sc.lists[MeshId::Tile as usize];
+        assert_eq!(tiles.len(), 10);
+        assert_eq!((tiles[7].color, tiles[7].scale[0]), (ARROW, 0.12));
+        assert!(tiles[7].pos[1] > 2.12 && tiles[7].pos[1] < tiles[5].pos[1]);
+    }
+
+    #[test]
     fn catalogue_warnings_keep_an_arrow_and_a_clear_aim_in_both_eyes() {
         use crate::game::{HandPose, Play, PulseTrack};
         use pulsefire_audio::song::{Song, CATALOGUE};
@@ -219,6 +236,7 @@ mod tests {
 
         let mut sc = Scene::default();
         let mut lattice = Scene::default();
+        let reserved = sc.sightlines.aims.capacity();
         let mut outcomes = Vec::new();
         let pulses = PulseTrack::default();
         let mut checked = 0;
@@ -249,7 +267,7 @@ mod tests {
                             play.build_tracked_scene(f, t, chart.tempo.beat_at_seconds(t), &pulses, true, &[HandPose::default(); 2], viewer, &mut sc);
                             assert_eq!(sc.sightlines.viewer, viewer);
                             assert!(sc.sightlines.active);
-                            assert_eq!(sc.sightlines.aims.capacity(), 64);
+                            assert_eq!(sc.sightlines.aims.capacity(), reserved);
                             let largest = sc.lists[MeshId::Tile as usize].iter().filter(|i| i.color == ARROW)
                                 .map(|i| i.scale[0] / 0.12).fold(0.0, f32::max);
                             if largest < 0.75 {

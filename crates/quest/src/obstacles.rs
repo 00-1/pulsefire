@@ -48,30 +48,50 @@ fn arrow(scene: &mut Scene, slots: [[f32; 3]; 3], [dx, dy]: [f32; 2], distance: 
     let along = pitch + 0.5 * ink;
     let across = along + pitch;
     let half = if dx == 0.0 { [across, along] } else { [along, across] };
-    // Hand off between fixed positions. As the first chevron shrinks,
-    // the next reaches full size by the time the first is 3/4 size.
-    // Never drag an arrow across a target or cut off individual steps.
-    let mut need = grow;
-    for centre in slots {
-        let fit = scene.sightlines.arrow_scale(centre, half);
-        let scale = need.min(fit);
-        if scale > 0.0 {
-            for (colour, size, z) in [(INK, ink, 0.16), (ARROW, face, 0.165)] {
-                for (x, y) in CHEVRON {
-                    let pos = [
-                        centre[0] + (dx * x - dy * y) * pitch * scale,
-                        centre[1] + (dy * x + dx * y) * pitch * scale,
-                        centre[2] + z,
-                    ];
-                    scene.push(MeshId::Tile, pos, [size * scale, size * scale, 1.0], QUAT_ID, colour);
-                }
+    let draw = |scene: &mut Scene, centre: [f32; 3], scale: f32| {
+        if scale < 0.25 * grow || scale <= 0.0 {
+            return; // avoid a white speck at the start or end of a handoff
+        }
+        for (colour, size, z) in [(INK, ink, 0.16), (ARROW, face, 0.165)] {
+            for (x, y) in CHEVRON {
+                let pos = [
+                    centre[0] + (dx * x - dy * y) * pitch * scale,
+                    centre[1] + (dy * x + dx * y) * pitch * scale,
+                    centre[2] + z,
+                ];
+                scene.push(MeshId::Tile, pos, [size * scale, size * scale, 1.0], QUAT_ID, colour);
             }
         }
-        if fit >= grow {
-            break;
-        }
-        need = need.min(4.0 * (grow - fit));
+    };
+    // Keep one chevron unless it has to shrink. As it yields, grow a
+    // second one in a clear spot. The two meet at 76% of normal size.
+    let primary = grow.min(scene.sightlines.arrow_scale(slots[0], half));
+    draw(scene, slots[0], primary);
+    let need = grow.min(4.0 * (0.95 * grow - primary));
+    if need <= 0.0 {
+        return;
     }
+    // A horizontal hold can span the entire beam. Try the other two
+    // positions first, then just beyond the obstacle on its blocked side.
+    // Keep the cue on a fixed grid so it never follows a moving enemy.
+    let mut best = (slots[1], 0.0);
+    for offset in [0.0, 2.5 * BLOCK, 5.0 * BLOCK] {
+        for [x, y, z] in slots {
+            let centre = [x - dx * offset, y - dy * offset, z];
+            if (centre[0] - slots[0][0]).abs() < 2.0 * half[0] && (centre[1] - slots[0][1]).abs() < 2.0 * half[1] {
+                continue;
+            }
+            let fit = scene.sightlines.arrow_scale(centre, half);
+            if fit >= grow {
+                draw(scene, centre, need);
+                return;
+            }
+            if fit > best.1 {
+                best = (centre, fit);
+            }
+        }
+    }
+    draw(scene, best.0, need.min(best.1));
 }
 
 /// Every obstacle in view at `frame`, relative to the start of the run.
