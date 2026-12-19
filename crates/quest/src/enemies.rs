@@ -18,6 +18,7 @@ mod courier;
 mod forge;
 mod glass_rays;
 mod paddy;
+mod parallax;
 mod tin;
 mod undertow;
 
@@ -91,9 +92,13 @@ pub enum Species {
     Squid,
     SeaTurtle,
     Pufferfish,
+    Semaphore,
+    Boiler,
+    Flywheel,
+    Locomotive,
 }
 
-pub const SPECIES: usize = 45;
+pub const SPECIES: usize = 49;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -106,6 +111,7 @@ pub const ALL: [Species; SPECIES] = {
         Tadpole, Dragonfly, Boatman, Bullfrog,
         Coil, Dynamo, Relay, Breaker,
         Anglerfish, Squid, SeaTurtle, Pufferfish,
+        Semaphore, Boiler, Flywheel, Locomotive,
     ]
 };
 
@@ -156,6 +162,10 @@ const BODIES: [&[&str]; SPECIES] = [
     undertow::SQUID,
     undertow::SEA_TURTLE,
     undertow::PUFFERFISH,
+    parallax::SEMAPHORE,
+    parallax::BOILER,
+    parallax::FLYWHEEL,
+    parallax::LOCOMOTIVE,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -192,7 +202,10 @@ const ARM: usize = 23;
 const BLADE: usize = 24;
 const TENTACLE: usize = 25;
 const FLIPPER: usize = 26;
-const PARTS: [Part; 27] = [
+const FLAG: usize = 27;
+const SPOKES: usize = 28;
+const ROD: usize = 29;
+const PARTS: [Part; 30] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -220,6 +233,9 @@ const PARTS: [Part; 27] = [
     Part { rows: circuit::BLADE, whole: false },
     Part { rows: undertow::TENTACLE, whole: false },
     Part { rows: undertow::FLIPPER, whole: false },
+    Part { rows: parallax::FLAG, whole: false },
+    Part { rows: parallax::SPOKES, whole: true },
+    Part { rows: parallax::ROD, whole: false },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -258,6 +274,10 @@ enum Move {
     Switch,
     /// Draw the squid's tentacles together on the beat.
     Jet,
+    /// Raise a railway signal as its ring closes.
+    SignalClear,
+    /// Follow the locomotive's crankpins.
+    Couple,
 }
 
 struct Limb {
@@ -307,6 +327,10 @@ fn limb(s: Species) -> Option<Limb> {
         Species::Anglerfish | Species::Pufferfish => None,
         Species::Squid => pair(TENTACLE, 1.45, -2.05, -1.25, Move::Jet),
         Species::SeaTurtle => pair(FLIPPER, 1.8, -0.6, -1.25, Move::Glide(0.5)),
+        Species::Semaphore => Some(Limb { part: FLAG, at: [1.4, 1.5, -1.25], pair: false, how: Move::SignalClear }),
+        Species::Boiler => None,
+        Species::Flywheel => one(SPOKES, 0.0, -1.25, Move::Wheel(0.125)),
+        Species::Locomotive => pair(ROD, 2.6, -0.5, -1.25, Move::Couple),
     }
 }
 
@@ -321,7 +345,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Tadpole, Dragonfly, Boatman, Bullfrog],
         [Coil, Dynamo, Relay, Breaker],
         [Anglerfish, Squid, SeaTurtle, Pufferfish],
-        [Drone, Watcher, Gearbot, Beetle],
+        [Semaphore, Boiler, Flywheel, Locomotive],
         [Moth, Hopper, Sprout, Beetle],
         [Crab, Owl, Watcher, Drone],
         [Owl, Sprout, Fish, Hopper],
@@ -425,6 +449,10 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
     // Leans from side to side and crouches on the beat. The body stays on the
     // judged point.
     let (lean, width, height) = st.beat.map_or((0.0, 1.0, 1.0), |b| {
+        // Keep the cab level with its armour. Only the rods move.
+        if s == Species::Locomotive {
+            return (0.0, 1.0, 1.0);
+        }
         let lean = 0.14 * turn(b / 4.0 + phase).sin();
         if s == Species::Pufferfish {
             let size = undertow::inflate(b);
@@ -434,6 +462,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             Species::Bullfrog => paddy::breath(b),
             // Rigid housings keep their stops aligned with the moving parts.
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => 0.0,
+            Species::Semaphore | Species::Boiler | Species::Flywheel => 0.0,
             _ => 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp(),
         };
         (lean, 1.0 + squash, 1.0 - squash)
@@ -495,6 +524,13 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             }
             Move::Switch => hinge(0.76 * circuit::gap(st.beat, to_hit)),
             Move::Jet => hinge(undertow::jet(st.beat)),
+            Move::SignalClear => about_z(parallax::signal(st.beat, to_hit)),
+            Move::Couple => {
+                let [x, y] = parallax::crank(st.beat, side);
+                joint[0] += x;
+                joint[1] += y;
+                if side > 0.0 { math::QUAT_ID } else { [0.0, 1.0, 0.0, 0.0] }
+            }
         };
         let j = joint.map(|v| v * EDGE * st.size);
         let o = math::quat_rotate(rot, [side * j[0], j[1], j[2]]);
