@@ -98,16 +98,11 @@ impl FrontEnd {
         self.tour = i;
         self.section = 0;
         // The page after the last tour is ENDLESS.
-        let Some(list) = all.get(i) else {
-            if self.difficulty == Difficulty::Expert && !self.endless_open_at(Difficulty::Expert) {
-                self.difficulty = Difficulty::Hard;
-            }
-            self.dirty = true;
-            return;
-        };
-        self.song = list[0];
-        if self.difficulty == Difficulty::Expert && !self.tour_open(list, Difficulty::Expert) {
-            self.difficulty = Difficulty::Hard;
+        if let Some(list) = all.get(i) {
+            self.song = list[0];
+            self.browse_expert(|fe| fe.tour_open(list, Difficulty::Expert));
+        } else {
+            self.browse_expert(|fe| fe.endless_open_at(Difficulty::Expert));
         }
         self.dirty = true;
     }

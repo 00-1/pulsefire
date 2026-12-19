@@ -4452,6 +4452,23 @@ mod tests {
     }
 
     #[test]
+    fn endless_expert_survives_a_tour_that_requires_hard() {
+        let mut d = tour_driver();
+        d.click(Act::NextTour);
+        d.click(Act::Diff(Difficulty::Expert));
+        d.click(Act::PrevTour);
+        assert_eq!(d.fe.difficulty, Difficulty::Hard);
+        d.click(Act::NextTour);
+        assert_eq!(d.fe.difficulty, Difficulty::Expert);
+        d.click(Act::PrevTour);
+        d.click(Act::Back);
+        d.click(Act::Play);
+        d.click(Act::NextSong);
+        d.click(Act::PrevSong);
+        assert_eq!(d.fe.difficulty, Difficulty::Hard);
+    }
+
+    #[test]
     fn tours_group_songs_in_unlock_order_without_a_lone_last_song() {
         let base = songs()[1];
         let of = |n: usize| -> Vec<usize> {
