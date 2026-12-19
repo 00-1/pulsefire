@@ -37,7 +37,7 @@ fn the_last_tap_counts_without_pressing_the_new_buttons() {
             head_rot: math::QUAT_ID,
             hands: [HandPose::default(), pose],
             shots: &[shot],
-            confirm,
+            confirm: confirm.then_some(ns),
             ..Default::default()
         };
         rig.app.frame(&input, &mut rig.host, &mut rig.scene);

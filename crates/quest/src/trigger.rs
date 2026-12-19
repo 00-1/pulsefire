@@ -108,6 +108,12 @@ pub fn sane_time(t: i64, prev_sync: Option<i64>, sync: i64) -> (i64, bool) {
     (c, c != t)
 }
 
+/// A face button's press on the monotonic clock: its own time when it fits
+/// this sync's interval, otherwise the sync that saw it.
+pub fn press_ns(edge: i64, xr_to_mono: Option<i64>, prev_sync: Option<i64>, synced_ns: i64) -> i64 {
+    xr_to_mono.map_or(synced_ns, |o| sane_time(edge, prev_sync, synced_ns - o).0 + o)
+}
+
 impl Edges {
     /// [`sane_time`] on both edges; also returns how many were moved.
     pub fn sane(self, prev_sync: Option<i64>, sync: i64) -> (Edges, u32) {

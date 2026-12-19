@@ -355,7 +355,7 @@ impl Driver {
             aim_tracked: tracked,
             shots,
             held: self.held,
-            confirm: std::mem::take(&mut self.confirm),
+            confirm: std::mem::take(&mut self.confirm).then_some(self.t_ns),
             clock: if self.missing_anchors > 0 {
                 self.missing_anchors -= 1;
                 None
