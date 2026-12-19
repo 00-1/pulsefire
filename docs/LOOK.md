@@ -50,6 +50,10 @@ The manta sweeps its fins down on each beat. The crowned ray takes two beats per
 
 ## Ember Relay
 
+Two [blast furnaces](../crates/quest/src/terrain/structures/forge.rs) rise over stepped basalt on the right bank. Look for the barred fireboxes below the pale bands. Four bars later a return pipe loops from a third furnace on the left. Follow its slag channel to the bridge, where molten rock spills over a ledge into a pool. The grates pulse with the kick and the slag glints like the lava river.
+
+Compare `forge-right.png`, `forge-left.png` and `forge-bridge.png` in the stereo gallery on beats 32, 48 and 56. Reduce Motion holds the view of the paired stacks.
+
 Over the lava river fly [four forge machines](../crates/quest/src/enemies/forge.rs). Sparks peek over the crucible’s lip. The stamper strikes with alternate hammers on successive beats. The bellows squeeze shut on each beat and open halfway to the next.
 
 Two stacks mark the armoured furnace. Watch the plates come off to reveal its firebox. Both ends of its press strike together every two beats, slowing to once a bar on the giant in the last drop. Reduce Motion holds the hammers level and the bellows open. The crucible and furnace use crimson trim where it stands clear of both hand colours.
