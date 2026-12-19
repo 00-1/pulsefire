@@ -122,19 +122,20 @@ impl TapSession {
         if errs.len() < need {
             return Err(TapError::TooFewTaps { got: errs.len(), need });
         }
-        let k = 1000.0 / self.rate as f32;
+        // Scaling first keeps exact limits like 11025 frames at 44.1 kHz inclusive.
+        let ms = |frames: i64| (frames as f64 * 1000.0 / f64::from(self.rate)) as f32;
         let med = median(&mut errs);
         let mut dev: Vec<i64> = errs.iter().map(|e| (e - med).abs()).collect();
         let mad = median(&mut dev);
-        let median_ms = med as f32 * k;
+        let median_ms = ms(med);
         let centre_ms = if median_ms.abs() > 35.0 { (median_ms / 10.0).round() as i32 * 10 } else { 0 };
         let mut histogram = [0u16; HIST_BINS];
         for &e in &errs {
-            let ms = e as f32 * k;
+            let ms = ms(e);
             let bin = ((ms - centre_ms as f32 + 65.0) / 10.0).floor().clamp(0.0, (HIST_BINS - 1) as f32) as usize;
             histogram[bin] += 1;
         }
-        let r = TapResult { median_ms, mad_ms: mad as f32 * k, taps: errs.len(), histogram, centre_ms };
+        let r = TapResult { median_ms, mad_ms: ms(mad), taps: errs.len(), histogram, centre_ms };
         if r.median_ms.abs() > MAX_OFFSET_MS {
             return Err(TapError::OutOfRange { median_ms: r.median_ms });
         }
@@ -288,6 +289,35 @@ mod tests {
     use super::*;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn a_quarter_second_is_in_range_even_with_jitter() {
+        let mut seed = 17u32;
+        for rate in [44_100, 48_000, 88_200, 96_000] {
+            for sign in [-1, 1] {
+                for extra in [0, 1] {
+                    for mut session in [TapSession::audio(rate, 0), TapSession::visual(rate, 0)] {
+                        let offset = sign * (i64::from(rate) / 4 + extra);
+                        // Symmetric pairs keep the median exact, including after warmup.
+                        for i in (0..session.count).step_by(2) {
+                            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                            let jitter = i64::from(seed % 400);
+                            for (k, delta) in [(i, jitter), (i + 1, -jitter)] {
+                                let f = k as i64 * session.period + offset + delta;
+                                assert_eq!(session.tap(f), Some(k));
+                                assert_eq!(session.tap(f + 1), None);
+                            }
+                        }
+                        if extra == 0 {
+                            assert_eq!(session.result().unwrap().median_ms, sign as f32 * 250.0);
+                        } else {
+                            assert!(matches!(session.result(), Err(TapError::OutOfRange { .. })));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn steady_player_gets_median_offset_and_discards_warmup() {
