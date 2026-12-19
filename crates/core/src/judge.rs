@@ -105,7 +105,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded song frames still judge as in rules 22.
 /// * 24: recover missing shot poses at the observing sync before display.
 ///   Recorded rays still judge as in rules 23.
-pub const RULES: u16 = 24;
+/// * 25: recalibrate callback timing on timestamp recovery.
+///   Recorded song frames still judge as in rules 24.
+pub const RULES: u16 = 25;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.

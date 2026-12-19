@@ -31,6 +31,8 @@ pub const SWITCH_NS: i64 = 150_000_000;
 pub const RETURN_GOOD: u32 = 3;
 /// Floor of the sample age cutoff.
 pub const MIN_AGE_NS: i64 = 100_000_000;
+/// Maximum disagreement for a missed poll or rapid recalibration.
+const AGREEMENT_NS: i64 = 2_000_000;
 /// Learned latency smoothing per good sample.
 const LAT_GAIN: f64 = 0.05;
 /// Learned latency is clamped to this range (ns).
@@ -118,6 +120,8 @@ pub struct AnchorSource {
     using_cb: bool,
     bad_since: Option<i64>,
     good_run: u32,
+    // One paired delay per fresh timestamp in the return streak.
+    recovery: [Option<i64>; RETURN_GOOD as usize],
     /// Statistics since the stream opened.
     pub switches: u32,
     /// Oldest timestamp sample age seen while timestamps were in use, ns.
@@ -158,6 +162,7 @@ impl AnchorSource {
             using_cb: false,
             bad_since: None,
             good_run: 0,
+            recovery: [None; RETURN_GOOD as usize],
             switches: 0,
             max_ts_age_ns: 0,
             last: None,
@@ -249,9 +254,31 @@ impl AnchorSource {
         }
 
         if self.using_cb {
-            self.good_run = if ts_ok && fresh_sample { self.good_run + 1 } else if ts_ok { self.good_run } else { 0 };
+            if !ts_ok {
+                self.good_run = 0;
+            } else if fresh_sample {
+                self.recovery[self.good_run as usize] = if cb_ok && advanced {
+                    ts.zip(cb).and_then(|(t, c)| self.recovery_delay(t, c))
+                } else {
+                    None
+                };
+                self.good_run += 1;
+            }
             if self.good_run >= RETURN_GOOD {
                 self.using_cb = false;
+                // A second outage can start on the very next poll. Commit
+                // only after leaving callbacks so the old anchor still
+                // measures the full switch jump. Never delay the return.
+                if let [Some(a), Some(b), Some(c)] = self.recovery {
+                    let mut delays = [a, b, c];
+                    delays.sort_unstable();
+                    // Keep a trained estimate through ordinary jitter.
+                    let changed = (delays[1] as f64 - self.lat_ns).abs() > AGREEMENT_NS as f64;
+                    if (!self.learned || changed) && delays[2] - delays[0] <= AGREEMENT_NS {
+                        self.lat_ns = delays[1] as f64;
+                        self.learned = true;
+                    }
+                }
                 self.bad_since = None;
                 self.good_run = 0;
                 self.switches += 1;
@@ -287,7 +314,7 @@ impl AnchorSource {
                 && cb_ok
                 && advanced
                 && ts_age.is_some_and(|age| (0..=crate::app::COAST_NS).contains(&age))
-                && self.split_ns(now_ns).is_some_and(|d| d.unsigned_abs() <= 2_000_000);
+                && self.split_ns(now_ns).is_some_and(|d| d.unsigned_abs() <= AGREEMENT_NS as u64);
             if !corroborated {
                 return None;
             }
@@ -305,18 +332,31 @@ impl AnchorSource {
     /// timestamps are good.
     pub fn buffer_grew(&mut self, frames: i32) {
         if frames > 0 {
+            self.recovery.fill(None);
             self.lat_ns = (self.lat_ns + f64::from(frames) * 1e9 / f64::from(self.rate)).min(LAT_MAX_NS);
         }
     }
 
+    // The filters slew slowly. Their agreement alone could hide a
+    // scheduling spike or a step still in flight. Require raw support.
+    fn recovery_delay(&self, t: Stamp, c: Stamp) -> Option<i64> {
+        let delay = self.delay_ns()?;
+        let raw = t.ns.checked_sub(c.ns)?.checked_add(self.frames_ns(c.frame.checked_sub(t.frame)?))?;
+        (delay.abs_diff(raw) <= AGREEMENT_NS as u64).then_some(delay)
+    }
+
     /// Track presentation time minus render time for the same frame.
-    fn learn(&mut self) {
-        let (Some(t), Some(c)) = (self.ts.anchor(0), self.cb.anchor(0)) else { return };
+    fn delay_ns(&self) -> Option<i64> {
+        let t = self.ts.anchor(0)?;
+        let c = self.cb.anchor(0)?;
         let f = t.frame.max(c.frame);
-        let lat = (t.ns_for_song_frame(f) - c.ns_for_song_frame(f)) as f64;
-        if !(0.0..=LAT_MAX_NS).contains(&lat) {
-            return;
-        }
+        let lat = t.ns_for_song_frame(f).checked_sub(c.ns_for_song_frame(f))?;
+        (0..=LAT_MAX_NS as i64).contains(&lat).then_some(lat)
+    }
+
+    fn learn(&mut self) {
+        let Some(lat) = self.delay_ns() else { return };
+        let lat = lat as f64;
         if self.learned {
             self.lat_ns += (lat - self.lat_ns) * LAT_GAIN;
         } else {
@@ -667,6 +707,61 @@ mod tests {
             assert_eq!(p.source, Source::Callback);
             assert!((frames - 1) as f64 * 1000.0 / 90.0 <= SWITCH_NS as f64 / 1e6 + 12.0, "{frames} frames");
             assert_eq!(sim.src.latency_ns().round() as i64, Sim::ns_per(2 * BURST));
+        }
+    }
+
+    #[test]
+    fn brief_recovery_calibrates_the_next_dropout() {
+        let mut sim = Sim::new(BURST as i32);
+        for _ in 0..30 {
+            let cb = sim.run();
+            sim.src.update(sim.t, None, Some(cb));
+        }
+        // Exactly enough good stamps to return, no steady learning.
+        for _ in 0..RETURN_GOOD {
+            let cb = sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+        }
+        assert_eq!(sim.src.source(), Source::Timestamp);
+        let shot = sim.t + 5_000_000;
+        let cb = sim.run();
+        let first = sim.src.update(sim.t, None, Some(cb));
+        for _ in 0..20 {
+            let cb = sim.run();
+            if let Some(p) = sim.src.update(sim.t, None, Some(cb)) {
+                if p.source == Source::Callback {
+                    let error = song_frame(&p, shot) - sim.truth_at(shot);
+                    assert!(error.abs() <= 1, "held shot off by {error} frames");
+                    assert_eq!(first.unwrap().source, Source::Timestamp);
+                    return;
+                }
+            }
+        }
+        panic!("no fallback");
+    }
+
+    #[test]
+    fn unreliable_pairs_do_not_recalibrate_or_delay_return() {
+        for fault in ["repeat", "growth", "jitter"] {
+            let mut sim = Sim::new(BURST as i32);
+            for _ in 0..30 {
+                let cb = sim.run();
+                sim.src.update(sim.t, None, Some(cb));
+            }
+            let first = sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(first));
+            let mut cb = sim.run();
+            match fault {
+                "repeat" => cb = first,
+                "growth" => sim.src.buffer_grew(BURST as i32),
+                _ => cb.ns -= 5_000_000,
+            }
+            let old = sim.src.latency_ns();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+            let cb = sim.run();
+            sim.src.update(sim.t, Some(sim.true_ts()), Some(cb));
+            assert_eq!(sim.src.source(), Source::Timestamp);
+            assert_eq!(sim.src.latency_ns(), old, "{fault}");
         }
     }
 
