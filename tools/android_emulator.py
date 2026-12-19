@@ -472,7 +472,7 @@ def play_release(apk, out, log):
     # As root: run-as is closed for this build.
     saved = shell(f"cat /data/data/{PKG}/files/profile.txt")
     (out / "profile.txt").write_text(saved)
-    need(re.search(r"^best ember-relay normal 0 900 8000 ", saved, re.M), "the save is still there")
+    need(re.search(r"^best ember-relay normal 0+ 900 8000 B", saved, re.M), "the save is still there")
 
 
 def main(apk, out, play):
