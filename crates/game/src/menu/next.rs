@@ -91,11 +91,25 @@ impl FrontEnd {
             if let Some(i) = self.unplayed(r.song) {
                 return Some(NextStep::Song(i));
             }
-            if r.difficulty == Difficulty::Easy && !r.no_fail && self.profile.record(s.id, Difficulty::Normal).is_none() {
+            if r.difficulty == Difficulty::Easy && self.offer_normal(r) {
                 return Some(NextStep::Level(Difficulty::Normal));
             }
         }
         self.reward_chase(r).map(NextStep::Song)
+    }
+
+    fn offer_normal(&self, r: &RunResult) -> bool {
+        let normal = self.profile.record(self.songs[r.song].id, Difficulty::Normal);
+        if !r.no_fail {
+            return normal.is_none();
+        }
+        // No-Fail caps each chart at one star. Keep it on for Normal
+        // once every open Easy chart has paid out, even after an old F.
+        if self.estimated_run || normal.is_some_and(|b| b.stars > 0) {
+            return false;
+        }
+        let stars = self.profile.total_stars();
+        self.songs.iter().all(|s| s.tutorial || s.unlock_stars > stars || self.profile.record(s.id, Difficulty::Easy).is_some_and(|b| b.stars > 0))
     }
 
     /// Another chart on this difficulty where repeating the clear earns stars or a medal.
@@ -204,7 +218,7 @@ impl FrontEnd {
                 self.no_fail = false;
                 (r.difficulty, false, 100, m)
             }
-            NextStep::Level(d) => (d, false, r.speed_pct, r.modifier),
+            NextStep::Level(d) => (d, r.no_fail, r.speed_pct, r.modifier),
             NextStep::Tempo(p) => (r.difficulty, r.no_fail, p, r.modifier),
             NextStep::NoFail => (r.difficulty, true, r.speed_pct, r.modifier),
         };
@@ -434,6 +448,31 @@ mod tests {
     fn rate_song(d: &mut Driver, song: usize, full: u8, single: u8) {
         let stats = |level| [ChartStats { level, notes: 100, mines: 0, nps: 2.0 }; 4];
         d.fe.set_chart_stats(song, stats(full), stats(single));
+    }
+
+    #[test]
+    fn no_fail_leads_past_lantern_drift_with_the_same_hand() {
+        let mut d = Driver::new();
+        d.fe = FrontEnd::new(Profile::default(), crate::catalogue::songs());
+        let pass = |i, level| RunResult { modifier: Modifier::OneHand, ..run(i, level, Grade::C, 100, true) };
+        let (easy, normal) = (Difficulty::Easy, Difficulty::Normal);
+        for (song, step) in [(1, NextStep::Song(2)), (2, NextStep::Song(3)), (3, NextStep::NewSong(4))] {
+            assert_eq!(finish(&mut d, pass(song, easy)), Some(step));
+            d.click(Act::NextStep);
+            d.click(Act::Start);
+        }
+        assert_eq!(finish(&mut d, pass(4, easy)), Some(NextStep::Level(normal)));
+        d.click(Act::NextStep);
+        assert!(d.take().contains(&Command::StartSong { song: 4, difficulty: normal, no_fail: true, speed_pct: 100, section: None }));
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
+        rate_song(&mut d, 1, 5, 3);
+        rate_song(&mut d, 4, 4, 4);
+        assert_eq!(finish(&mut d, pass(4, normal)), Some(NextStep::Song(1)));
+        d.click(Act::NextStep);
+        d.click(Act::Start);
+        assert_eq!(finish(&mut d, pass(1, normal)), Some(NextStep::NewSong(5)));
+        d.click(Act::NextStep);
+        assert_eq!((d.fe.song, d.fe.no_fail, d.fe.chosen_modifier()), (5, true, Modifier::OneHand));
     }
 
     #[test]
