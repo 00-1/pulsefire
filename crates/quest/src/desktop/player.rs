@@ -610,7 +610,9 @@ impl Player {
                 self.press(Screen::Players, Act::Player(slot as u8))?;
             }
             if slot == 1 {
-                // Nobody has played there: the guide, left at once.
+                // Nobody has played there: the guide, left at once, by a
+                // player with a straight wrist.
+                self.tilt = 0.0;
                 self.press(Screen::Welcome, Act::Back)?;
             }
             let seen = self.reach(Screen::Title)?.profile;
