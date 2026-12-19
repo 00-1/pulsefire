@@ -2,6 +2,7 @@
 //! viaducts beside it, ruins, bridges and loose stones in the valley,
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
 //! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
+//! Copper Circuit's coil towers, power station and cable bridge (`substation`),
 //! Second Wind's lighthouse and jetty (`harbour`),
 //! and Night Courier's railway (`city`).
 //!
@@ -21,6 +22,7 @@ mod harbour;
 mod paddies;
 #[cfg(test)]
 mod sightlines;
+mod substation;
 
 pub(super) use paddies::lantern_x;
 
@@ -54,6 +56,7 @@ enum Side {
     Forge,
     Garden,
     Paddies,
+    Substation,
     Lighthouse,
     Tower,
     Stack,
@@ -83,7 +86,7 @@ fn sides(theme: usize) -> [Side; 3] {
         2 => [Forge; 3],
         3 => [Garden; 3],
         4 => [Paddies; 3],
-        5 => [Stack, Viaduct, Tower],
+        5 => [Substation; 3],
         6 => [Temple, Stack, Tower],
         7 => [Viaduct, Tower, Temple],
         8 => [Stack, Tower, Temple],
@@ -118,6 +121,8 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
     }
     side_of(theme, piece).is_some_and(|(kind, side)| match kind {
         Side::Abbey | Side::Crystal | Side::Forge | Side::Garden | Side::Paddies => x * side >= FIELD_X,
+        // Leave room at the foot of the mesas for scrub and cable drums.
+        Side::Substation => x * side >= substation::BANK,
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -263,6 +268,7 @@ impl Faces {
             Side::Forge => self.forge(piece, side),
             Side::Garden => self.garden(piece, side),
             Side::Paddies => self.paddies(piece),
+            Side::Substation => self.substation(piece),
             Side::Lighthouse => self.lighthouse(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
