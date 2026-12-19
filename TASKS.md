@@ -103,6 +103,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Ownership check at launch (S, once the owner has a Meta app id): Platform SDK entitlement within 10 s; a clear message if it fails, and sideloaded builds must go on working.
 
 ## From cloud agents
+- [ ] Review owner: S6, N1 and N2 of the 21:23 review can be closed once this lands. ([report](docs/cloud/obstacles-20261219-2132.md))
+- [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `"night-courier" => &[(56, "flats-drop"), (152, "flats-rest")]` to the bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-2122.md))
 - [ ] Owner on headset (Glasswork): do the upright panes near the field read as walls to dodge? If they do, lower the `Pane` weight in `kit` or keep panes out of `FIELD_X` (`terrain/detail.rs`). ([report](docs/cloud/biomes-20261219-2112.md))
 - [ ] C1 (must-fix, carried from 20:23 M1): move `press_overdrive` after `polls.judge` in `quest/src/app.rs:1447-1449`, or press inside the last poll timed by `pressed_ns`. Add a test: 150 ms anchor gap, 3 on-time shots, press on the return frame, 0 misses. ([report](docs/reviews/cloud-20261219-2123.md))
 - [ ] C2: `soft_clip` returns 0.0 for non-finite input (`audio/src/mixer.rs:1209`), plus the `soft_clip_silences_nan` test. ([report](docs/reviews/cloud-20261219-2123.md))
