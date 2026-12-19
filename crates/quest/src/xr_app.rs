@@ -137,6 +137,16 @@ impl Drop for DrainQueue<'_> {
 /// Stall reopens (no anchor in between) before giving up on audio.
 const MAX_STALL_REOPENS: u32 = 2;
 
+/// The audio stream across a stopped session.
+#[derive(Clone, Copy, PartialEq)]
+enum Rest {
+    Awake,
+    /// The session just stopped: close the stream.
+    Due,
+    /// Closed; open a new one when the session is back.
+    Asleep,
+}
+
 /// Set by `Host::retry_audio` (RETRY while audio is off); the frame loop
 /// reopens the stream on the reopen worker.
 static RETRY_AUDIO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -638,6 +648,10 @@ unsafe fn run_vulkan(
     // `MAX_STALL_REOPENS` the game falls back to the silent display clock
     // rather than pausing on every resume.
     let mut stall_reopens = 0u32;
+    // While the session is stopped (Home, headset asleep) the stream is
+    // closed: it would hold the exclusive output and wake the CPU for silence.
+    let mut rest = Rest::Awake;
+    let mut closing: Option<std::thread::JoinHandle<()>> = None;
     let mut fake = FakeClock::default();
     // Boxed once: two 4 KB buffers, filled and sent on this thread each frame.
     let mut pcm: Box<PcmHaptics> = Box::default();
@@ -719,6 +733,7 @@ unsafe fn run_vulkan(
                             }
                         }
                         SessionAction::End => {
+                            rest = Rest::Due;
                             // Join any in-flight action read before ending the session.
                             drop(poller.take());
                             session.end().map_err(xe("session end"))?;
@@ -776,11 +791,18 @@ unsafe fn run_vulkan(
         if retry {
             stall_reopens = 0;
         }
-        if lc.running() && reopening.0.is_none() && (retry || audio.as_ref().is_some_and(|a| a.disconnected())) {
+        if lc.running() && rest == Rest::Due {
+            rest = Rest::Awake; // Back before the stream was closed: it plays on.
+        }
+        let back = rest == Rest::Asleep;
+        if lc.running() && reopening.0.is_none() && (retry || back || audio.as_ref().is_some_and(|a| a.disconnected())) {
             let stalled = audio.as_ref().is_some_and(|a| a.stalled());
             stall_reopens += u32::from(stalled);
             let give_up = stall_reopens > MAX_STALL_REOPENS;
-            if retry {
+            if back {
+                rest = Rest::Awake;
+                log::info!("audio back with the session: reopening on a worker");
+            } else if retry {
                 log::info!("audio retry: reopening on a worker");
             } else if give_up {
                 log::error!("audio never anchors after {MAX_STALL_REOPENS} reopens: continuing on the display clock, silent");
@@ -791,9 +813,14 @@ unsafe fn run_vulkan(
             }
             lc.audio_lost();
             let old = audio.take();
+            let closing = closing.take();
             let spawned = std::thread::Builder::new().name("audio-reopen".into()).spawn(move || {
                 let t0 = std::time::Instant::now();
                 drop(old);
+                // An exclusive stream still open would leave only a shared one.
+                if let Some(c) = closing {
+                    let _ = c.join();
+                }
                 let fresh = if give_up { None } else { AudioOut::open().map_err(|e| log::error!("audio reopen failed: {e}")).ok() };
                 log::info!("audio reopen took {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
                 fresh
@@ -832,6 +859,19 @@ unsafe fn run_vulkan(
             game.suspend(&mut host);
         }
         if !lc.running() {
+            // Not while a stream is being opened: that one is closed next.
+            if rest == Rest::Due && reopening.0.is_none() {
+                rest = Rest::Awake;
+                if let Some(old) = audio.take() {
+                    rest = Rest::Asleep;
+                    log::info!("audio closed while the session is stopped");
+                    closing = std::thread::Builder::new().name("audio-close".into()).spawn(move || {
+                        // The fade-out just asked for is heard first.
+                        std::thread::sleep(Duration::from_millis(100));
+                        drop(old);
+                    }).ok();
+                }
+            }
             continue;
         }
 
@@ -1352,16 +1392,16 @@ impl Host for XrHost<'_> {
         self.slots.writable(player)
     }
     fn player_changed(&mut self, player: usize) {
-        self.slots.save_player(player);
+        self.slots.keep(Some(self.slots.save_player(player)));
     }
     fn save_profile(&mut self, player: usize, p: &Profile) {
-        self.slots.save(player, p);
+        self.slots.keep(self.slots.save(player, p));
     }
     fn save_replay(&mut self, name: &str, encode: crate::app::ReplayWriter) {
-        self.slots.save_replay(name, encode);
+        self.slots.keep(Some(self.slots.save_replay(name, encode)));
     }
     fn clear_player(&mut self, player: usize) {
-        self.slots.clear(player);
+        self.slots.keep(self.slots.clear(player));
     }
     fn replay_reader(&mut self, name: &str) -> crate::app::ReplayReader {
         let (name, path) = (name.to_string(), self.slots.path(name));

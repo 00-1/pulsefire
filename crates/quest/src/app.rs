@@ -903,6 +903,8 @@ impl App {
         self.fe.cancel_holds();
         self.pause(host);
         self.fe.interrupt_calibration(&mut self.cmds);
+        // The player may quit from the system menu.
+        self.fe.flush_settings(&mut self.cmds);
         self.run_commands(host, [0.0, 1.6, 0.0]);
         self.preview = None;
         self.want_preview = None;
@@ -2765,6 +2767,23 @@ mod tests {
             let ns = self.t_ns + 533 * NS_PER_FRAME - (song_now - f) * NS_PER_FRAME;
             Shot { hand: 1, pose: HandPose { pos: [0.2, 1.3, -0.3], rot: math::quat_look(aim), valid: true }, mono_ns: ns }
         }
+    }
+
+    #[test]
+    fn settings_are_saved_when_the_app_goes_away() {
+        use pulsefire_game::{Act, Key};
+        let mut rig = Rig::new();
+        rig.press(Act::Settings);
+        let was = rig.app.fe.profile.settings.get(Key::FireButton);
+        rig.press(Act::Inc(Key::FireButton));
+        let saves = rig.host.saves;
+        // Meta button, then Quit: nobody backs out of SETTINGS.
+        rig.app.suspend(&mut rig.host);
+        assert_eq!(rig.host.saves, saves + 1);
+        let saved = rig.host.saved.as_ref().expect("saved").1.settings.get(Key::FireButton);
+        assert!(saved != was && saved == rig.app.fe.profile.settings.get(Key::FireButton));
+        rig.app.suspend(&mut rig.host);
+        assert_eq!(rig.host.saves, saves + 1, "nothing new to save");
     }
 
     #[test]

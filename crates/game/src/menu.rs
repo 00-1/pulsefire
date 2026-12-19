@@ -1374,6 +1374,14 @@ impl FrontEnd {
         self.activate_quiet(act, cmds);
     }
 
+    /// Saves edits not saved yet: leaving their screen does, and so does
+    /// the app going away, which may be for good.
+    pub fn flush_settings(&mut self, cmds: &mut Vec<Command>) {
+        if std::mem::take(&mut self.settings_dirty) {
+            cmds.push(Command::SaveProfile);
+        }
+    }
+
     /// The offsets now belong to the current audio route.
     fn calibration_done(&mut self) {
         self.profile.store_route_offsets();
@@ -1536,14 +1544,10 @@ impl FrontEnd {
                         self.calibration_done();
                     }
                     self.cal = None;
-                    if self.settings_dirty {
-                        self.settings_dirty = false;
-                        cmds.push(Command::SaveProfile);
-                    }
+                    self.flush_settings(cmds);
                 }
-                if matches!(self.screen, Screen::Settings | Screen::Rewards) && self.settings_dirty {
-                    self.settings_dirty = false;
-                    cmds.push(Command::SaveProfile);
+                if matches!(self.screen, Screen::Settings | Screen::Rewards) {
+                    self.flush_settings(cmds);
                 }
                 let to = if self.screen == Screen::Calibrate { self.cal_return } else { Screen::Title };
                 self.go(to, cmds);
@@ -1608,9 +1612,7 @@ impl FrontEnd {
                     // From SETTINGS > AUDIO: keep the edits made so far, come
                     // back to the same tab.
                     Screen::Settings => {
-                        if self.settings_dirty {
-                            cmds.push(Command::SaveProfile);
-                        }
+                        self.flush_settings(cmds);
                         Screen::Settings
                     }
                     _ => Screen::Title,

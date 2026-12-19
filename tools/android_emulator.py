@@ -144,6 +144,11 @@ def write_profile():
     shell(f"run-as {PKG} sh -c 'mkdir -p files && printf \"pulsefire-profile 1\\nset recentre_on_start 1\\ntutorial 1\\ncalibrated 1\\n\" > files/profile.txt'")
 
 
+def tracks():
+    """Processes with a track in Android's audio mixer, playing or not."""
+    return re.findall(r"^\s+\S\s+\d+\s+(?:yes|no)\s+(\d+)", shell("dumpsys media.audio_flinger"), re.M)
+
+
 def shoot(headset, secs):
     """Both triggers in turn, at nothing in particular."""
     end = time.time() + secs
@@ -214,6 +219,7 @@ def main(apk, out):
         s = headset.stats()
         need(s["counts"].get("pulls", 0) >= 10, f"trigger pulls read ({s['counts'].get('pulls')})")
         need(s["counts"].get("pcm", 0) + s["counts"].get("buzzes", 0) > 0, "shots felt")
+        need(shell(f"pidof {PKG}") in tracks(), "the game's track is in the audio mixer")
         (out / "audio_flinger.txt").write_text(shell("dumpsys media.audio_flinger"))
 
         print("\n-- interruptions")
@@ -261,10 +267,13 @@ def main(apk, out):
         log.wait(r"run pause", "Home: run paused")
         time.sleep(2)
         need(shell(f"pidof {PKG}") == pid, "Home: still in memory")
+        log.wait(r"audio closed while the session is stopped", "Home: audio stream closed")
+        need(pid not in tracks(), "Home: no audio track of the game's left")
         log.mark()
         launch()
         headset.say("ready")
         log.wait(r"-> FOCUSED", "back from Home: in focus")
+        log.wait(r"audio reopen took", "back from Home: audio stream open")
         resume(log, headset, "Home")
 
         log.mark()

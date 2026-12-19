@@ -23,6 +23,18 @@ pub struct Slots {
     clears: [AtomicU64; PLAYERS],
     last: Arc<SaveOrder>,
     replays: Arc<Replays>,
+    /// Writes that may still be running.
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+/// Leaving the game ends the process soon after: the last writes must land
+/// first.
+impl Drop for Slots {
+    fn drop(&mut self) {
+        for w in std::mem::take(&mut *lock(&self.workers)) {
+            let _ = w.join();
+        }
+    }
 }
 
 /// Newest write (or removal) per replay file wins, whatever order the workers
@@ -109,7 +121,7 @@ impl Slots {
                 }
             }
         }
-        let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::default() };
+        let slots = Slots { dir, writable, clears: [const { AtomicU64::new(0) }; PLAYERS], profiles: Arc::new([const { SaveOrder::new() }; PLAYERS]), last: Arc::new(SaveOrder::new()), replays: Arc::default(), workers: Mutex::default() };
         (slots, Loaded { player, profiles, replays })
     }
 
@@ -190,6 +202,13 @@ impl Slots {
         }))
     }
 
+    /// Holds on to a worker from here until it is done: see `drop`.
+    pub fn keep(&self, worker: Option<JoinHandle<()>>) {
+        let mut w = lock(&self.workers);
+        w.retain(|h| !h.is_finished());
+        w.extend(worker);
+    }
+
     /// Start with `player` next time.
     pub fn save_player(&self, player: usize) -> JoinHandle<()> {
         let ticket = self.last.ticket();
@@ -207,6 +226,22 @@ impl Slots {
 mod tests {
     use super::*;
     use pulsefire_game::Key;
+
+    #[test]
+    fn leaving_waits_for_the_last_write() {
+        let dir = std::env::temp_dir().join(format!("pulsefire-slots-leave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("replays")).unwrap();
+        let (slots, _) = Slots::open(dir.clone());
+        slots.keep(Some(slots.save_replay("replays/a-easy.pfr", Box::new(|| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            b"late".to_vec()
+        }))));
+        slots.keep(None);
+        drop(slots);
+        assert_eq!(std::fs::read(dir.join("replays/a-easy.pfr")).unwrap(), b"late");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn route_save_before_clear_worker_preserves_the_backup() {
