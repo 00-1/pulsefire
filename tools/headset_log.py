@@ -10,6 +10,7 @@ docs/OWNER_HEADSET_PASS.md as PASS, FAIL, LOOK or NOT SEEN.
 NOT SEEN means the log has no evidence either way, not that something broke.
 """
 from collections import Counter
+import math
 import pathlib
 import re
 import statistics
@@ -99,6 +100,10 @@ TAG = re.compile(r"\b[VDIWEF][/ ]pulsefire\s*(?:\(\s*\d+\))?\s*: (.*)")
 # perf.rs WINDOW plus up to two frames of GPU readback lag.
 WARM_INTERVALS = 600 + 2
 WARM_UP = 8
+# One missed interval in fewer than this is already over the 0.1% goal.
+MIN_INTERVALS = 1000
+# Refusals the game answers with a fallback: worth a look, not a fault.
+TOLERATED = re.compile(r"touch_controller_plus bindings: |foveation level |foveated swapchain failed |fragment density map failed |request \S+ Hz failed: |performance metrics enable: |perf level \S+ sustained-high: ")
 GPU_BUDGET_MS = {72: 10.5, 90: 8.5, 120: 6.5}
 
 
@@ -117,7 +122,7 @@ def grown(old, new):
 class Log:
     def __init__(self, lines):
         self.hits = {k: [] for k in FORMATS}
-        self.runs, self.launches, self.errors = [], [], []
+        self.runs, self.launches, self.errors, self.refused = [], [], [], []
         self.lines = 0
         self.run, self.live, self.warm = None, False, 0
         self.missed = self.frames = self.xruns = None
@@ -142,8 +147,8 @@ class Log:
         got = {k: m.groups() for k, r in RE.items() if (m := r.search(s))}
         for k, g in got.items():
             self.hits[k].append(g)
-        if "VK_ERROR" in s or "ERROR_" in s and not s.startswith("perf"):
-            self.errors.append(s)
+        if "ERROR_" in s and not s.startswith("perf "):
+            (self.refused if TOLERATED.search(s) else self.errors).append(s)
         # Keep recognising pre-bc67794 APKs without requiring the retired
         # format strings to occur in the current Rust source.
         if (got.keys() & {"initial_failed", "reopen_failed", "worker_failed", "worker_panic", "worker_timeout", "exhausted"}
@@ -244,6 +249,9 @@ class Log:
 
     def perf(self, got):
         f = [num(x) for x in got["frame"]]
+        # A line cut short has no usable counters. The next one covers it.
+        if not all(map(math.isfinite, f)):
+            return
         missed, frames = grown(self.missed, f[4]), grown(self.frames, f[5])
         self.missed, self.frames = f[4], f[5]
         # Frame counters advance even when the callback report is absent.
@@ -347,6 +355,8 @@ def checks(log):
     add("E4", "FAIL" if fatal else "PASS", f"fatal errors: {fatal[0][0] if fatal else 'none in the log'}")
     if log.errors:
         add("E4", "FAIL", f"{len(log.errors)} Vulkan or OpenXR error lines, first: {log.errors[0]}")
+    if log.refused:
+        add("E4", "LOOK", f"{len(log.refused)} refusals the game worked around, first: {log.refused[0]}")
     seen("meshes", "A1", "meshes built (vertices, corners, KB, ms)")
     seen("swap", "A1", "swapchain ready (ms)")
     seen("renderer", "A1", "renderer formats, fdm true = foveation available", lambda g: g[2] == "true", "LOOK")
@@ -385,11 +395,14 @@ def checks(log):
         if hz not in GPU_BUDGET_MS:
             add("A4/A5", "LOOK", f"run {i}: no budget for {hz:g} Hz")
             continue
-        seen_rates.add(hz)
         label = f"{hz:g} Hz: run {i} ({r['song']})"
         # Frame deltas are usable during warm-up. Rolling GPU windows are not.
         missed, frames = r["missed"], r["frames"]
+        if 0 < frames < MIN_INTERVALS:
+            add("A4/A5", "LOOK", f"{label} too short to judge: missed {missed:.0f} of {frames:.0f} intervals, needs {MIN_INTERVALS}")
+            continue
         if frames:
+            seen_rates.add(hz)
             share = 100 * missed / frames
             add("A4", "PASS" if share <= 0.1 else "FAIL", f"{label} missed {missed:.0f} of {frames:.0f} intervals ({share:.3f}%, goal 0.1%)")
         else:
@@ -598,7 +611,7 @@ def self_test():
             trial.line(start)
         if phase == "paused":
             trial.line("run resume")
-        for i in range(WARM_UP + 2):
+        for i in range(WARM_UP + 5):
             trial.line(tick.replace("3/900", f"3/{990 + i * 90}"))
         assert trial.run["rates"] == {90}
         results = checks(trial)
@@ -610,13 +623,26 @@ def self_test():
         else:
             assert not changes and budgets == ["A4", "A5"]
     trials = Log([])
-    for count, misses in [(2, 1), (11, 2), (31, 0)]:
+    for count, misses in [(2, 1), (13, 2), (31, 0)]:
         trials.line("run start kind=song song=glasswork diff=normal")
         for i in range(count):
             trials.line(tick.replace("20.00ms", "6.00ms").replace("3/900", f"{3 + min(i, misses)}/{900 + i * 90}"))
         trials.line("run quit")
-    for block, expected in [("A4", ["FAIL", "FAIL", "PASS"]), ("A5", ["NOT SEEN", "PASS", "PASS"])]:
+    for block, expected in [("A4/A5", ["LOOK"]), ("A4", ["FAIL", "PASS"]), ("A5", ["PASS", "PASS"])]:
         assert [v for key, v, t in checks(trials) if key == block and t.startswith("90 Hz:")] == expected
+    # A song quit at once is no 120 Hz trial, and a line cut short costs nothing.
+    short = Log([])
+    short.line(start)
+    for i in range(3):
+        short.line(tick.replace("90Hz", "120Hz").replace("3/900", f"3/{900 + i * 120}"))
+    short.line(tick.split("/900")[0] + "/")
+    short.line(tick.replace("90Hz", "120Hz").replace("3/900", "3/1260"))
+    assert (short.run["missed"], short.run["frames"]) == (0, 360), short.run
+    assert ("A4", "NOT SEEN", "a song at 120 Hz") in checks(short)
+    assert not any(v == "PASS" and t.startswith("120 Hz") for _, v, t in checks(short))
+    for line, verdict in [("touch_controller_plus bindings: ERROR_PATH_UNSUPPORTED", "LOOK"), ("request 120 Hz failed: ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB", "LOOK"),
+                          ("queue submit: ERROR_DEVICE_LOST", "FAIL")]:
+        assert [v for b, v, t in checks(Log([f"W pulsefire: {line}"])) if b == "E4" and line in t] == [verdict], line
     stalled = Log([])
     stalled.line("run start kind=song song=glasswork diff=normal")
     for _ in range(WARM_UP + 1):
