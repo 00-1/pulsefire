@@ -131,3 +131,42 @@ fn missing_the_regrip_costs_one_life_at_the_original_cut() {
     assert_eq!(watched, Some((points, 1)));
     assert_eq!(d.screen(), Screen::Results);
 }
+
+#[test]
+fn a_regrip_survives_a_clock_gap_across_the_original_cut() {
+    let (mut d, cut, id) = interrupted();
+    // Reacquire the beam during the second countdown, then lose audio
+    // timestamps across re-entry while poses and music keep advancing.
+    d.bot_until(540, |d| d.app.running().unwrap().2 >= cut - 4 * STEP);
+    let (p, _, before) = d.app.running().unwrap();
+    assert!((cut - 4 * STEP..cut).contains(&before));
+    let h = p.judge.holds().iter().find(|h| h.id == id).unwrap();
+    let end = h.end;
+    let expected = h.ticks[h.next_tick..].to_vec();
+    assert!(!expected.is_empty());
+    d.missing_anchors = 10;
+    for _ in 0..10 {
+        d.bot_step();
+        assert_eq!(d.app.running().unwrap().2, before);
+    }
+    let mut ticks = Vec::new();
+    for poll in 0..900 {
+        d.bot_step();
+        let (p, _, at) = d.app.running().unwrap();
+        if poll == 0 {
+            assert!(at > cut);
+        }
+        for o in p.outcomes() {
+            if o.note_id == Some(id) && matches!(o.part, Part::Tick(_)) {
+                assert_eq!(o.judgement, pulsefire_core::judge::Judgement::Perfect);
+                ticks.push(o.frame);
+            }
+        }
+        if at > end + 6 * STEP {
+            assert!(p.score.perfect_run());
+            assert_eq!(ticks, expected);
+            return;
+        }
+    }
+    panic!("hold never finished");
+}
