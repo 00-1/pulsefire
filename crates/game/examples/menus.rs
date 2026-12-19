@@ -111,6 +111,8 @@ fn main() {
     s.shot("01-title", Some(Act::Play));
     s.click(Act::Records);
     let glass = s.fe.songs.iter().position(|x| x.id == "glasswork").unwrap();
+    let ember = s.fe.songs.iter().position(|x| x.id == "ember-relay").unwrap();
+    s.shot("24-records-lock", Some(Act::Record(ember, Difficulty::Expert)));
     s.shot("24-records-chart", Some(Act::Record(glass, Difficulty::Expert)));
     s.click(Act::Back);
     // DAILY: its song select, then the title a day later with a streak.

@@ -167,31 +167,32 @@ impl FrontEnd {
         let look = if bit == 0 { ButtonLook::Normal } else { ButtonLook::Selected };
         l.chip(Act::RecordFilter, Rect::new(-0.22, 0.44, 0.35, 0.085), icon, name, true, look);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
-        let race = self.comparison(&l, self.record_focus);
-        let preview = self.record_preview(&l);
-        footer(&mut l, p, self.record_focus, &self.songs, race, preview);
+        let detail = self.record_detail(&l);
+        footer(&mut l, p, self.record_focus, detail);
         l
     }
 
-    fn record_preview(&self, l: &Layout<Act>) -> Option<(u32, ChartStats)> {
+    fn record_detail(&self, l: &Layout<Act>) -> Option<Detail> {
         let cell = l.buttons.get(self.record_focus?)?;
         let Act::Record(song, d) = cell.act else { return None };
-        if !cell.enabled || self.show_crowns {
-            return None;
+        let s = &self.songs[song];
+        if !cell.enabled {
+            let need = s.unlock_stars.saturating_sub(self.profile.total_stars());
+            return Some(if need > 0 { Detail::Stars(need) } else { Detail::HardClear });
+        }
+        if self.show_crowns {
+            return Some(Detail::Race(Comparison {
+                leader: self.crown(s.id, d),
+                player: self.player,
+                score: self.crown_score(self.player, s.id, d),
+            }));
+        }
+        if let Some(r) = self.profile.record(s.id, d).filter(|r| r.plays > 0) {
+            return Some(Detail::Best(*r));
         }
         // Grades retain the card's modifier. A medal overrides it on press.
         let modifier = if self.record_filter == Modifier::None { self.modifier } else { self.record_filter };
-        Some((self.songs[song].secs, self.stats_for(song, modifier)?[d as usize]))
-    }
-
-    fn comparison(&self, l: &Layout<Act>, focus: Option<usize>) -> Option<Comparison> {
-        let cell = l.buttons.get(focus?)?;
-        let Act::Record(song, d) = cell.act else { return None };
-        if !self.show_crowns || !cell.enabled {
-            return None;
-        }
-        let id = self.songs[song].id;
-        Some(Comparison { leader: self.crown(id, d), player: self.player, score: self.crown_score(self.player, id, d) })
+        Some(Detail::Chart(s.secs, self.stats_for(song, modifier)?[d as usize]))
     }
 
     pub(super) fn laser_button(&self) -> Option<usize> {
@@ -213,11 +214,18 @@ impl FrontEnd {
             // Keep the grid and all hit targets stable.
             self.layout.labels.retain(|m| m.y > TOP - HEIGHT);
             self.layout.icons.retain(|m| m.y > TOP - HEIGHT);
-            let race = self.comparison(&self.layout, next);
-            let preview = self.record_preview(&self.layout);
-            footer(&mut self.layout, &self.profile, next, &self.songs, race, preview);
+            let detail = self.record_detail(&self.layout);
+            footer(&mut self.layout, &self.profile, next, detail);
         }
     }
+}
+
+enum Detail {
+    Stars(u32),
+    HardClear,
+    Race(Comparison),
+    Best(crate::profile::Record),
+    Chart(u32, ChartStats),
 }
 
 struct Comparison {
@@ -230,18 +238,15 @@ fn points(score: u64) -> String {
     if score < 1_000_000_000 { score.to_string() } else { short(score) }
 }
 
-fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongInfo], race: Option<Comparison>, preview: Option<(u32, ChartStats)>) {
-    let cell = focus.and_then(|i| l.buttons.get(i));
-    let best = cell.filter(|b| b.enabled).and_then(|b| match b.act {
-        Act::Record(song, d) => p.record(songs[song].id, d).filter(|r| r.plays > 0),
-        _ => None,
-    });
+fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, detail: Option<Detail>) {
     // Two hands and stick focus can light different cells. Trace the
     // footer back to just one row and column, even for a gold FC cell.
-    let target = cell.filter(|_| best.is_some() || race.is_some() || preview.is_some()).map(|b| b.rect);
+    let target = focus.filter(|_| detail.is_some()).map(|i| l.buttons[i].rect);
     for title in l.labels.iter_mut().filter(|m| m.x == TITLE_X) {
         if target.is_some_and(|r| (title.y - 3.5 * ui::SMALL_PX - r.y).abs() < r.hh) {
-            title.colour = ui::ACCENT;
+            title.colour = if matches!(detail, Some(Detail::Stars(_))) { ui::WARN } else { ui::ACCENT };
+        } else if title.colour == ui::WARN {
+            title.colour = ui::DIM;
         } else if title.colour == ui::ACCENT {
             title.colour = ui::TEXT;
         }
@@ -250,7 +255,17 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
         let active = target.is_some_and(|r| (bars.x - r.x).abs() < r.hw);
         bars.colour = if active { ui::ACCENT } else { ui::DIM };
     }
-    if let Some(race) = race {
+    if let Some(Detail::Stars(need)) = detail {
+        l.label(format!("@  +{need} *"), 0.14, -0.445 + 3.5 * ui::BODY_PX, ui::BODY_PX, Align::Centre, ui::GOLD);
+    } else if let Some(Detail::HardClear) = detail {
+        let px = ui::SMALL_PX;
+        let y = -0.445 + 3.5 * px;
+        l.label("@ HARD  C", -0.44, y, px, Align::Left, ui::GOLD);
+        for (x, icon) in [(0.06, Icon::Heart), (0.42, Icon::Magnet)] {
+            l.icon(icon, x, y + px, px, ui::WARN);
+            l.label("OFF", x + 0.075, y, px, Align::Left, ui::TEXT);
+        }
+    } else if let Some(Detail::Race(race)) = detail {
         let px = ui::SMALL_PX;
         let y = -0.445 + 3.5 * px;
         let mut entry = |x, icon, slot: Option<usize>, score: Option<u64>| {
@@ -262,7 +277,7 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
         };
         entry(-0.44, Icon::Crown, race.leader.map(|v| v.0), race.leader.map(|v| v.1));
         entry(0.17, Icon::Person, Some(race.player), race.score);
-    } else if let Some(r) = best {
+    } else if let Some(Detail::Best(r)) = detail {
         let px = ui::SMALL_PX;
         let y = -0.445 + 3.5 * px;
         let top = y + px;
@@ -278,7 +293,7 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
             l.icon(Icon::Magnet, 0.70, top, px, ui::WARN);
         }
     } else {
-        let totals = if let Some((secs, st)) = preview {
+        let totals = if let Some(Detail::Chart(secs, st)) = detail {
             [
                 (Icon::Clock, mmss(secs)),
                 (Icon::Target, short(st.notes.into())),
@@ -302,6 +317,25 @@ fn footer(l: &mut Layout<Act>, p: &Profile, focus: Option<usize>, songs: &[SongI
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_grid_cells_explain_the_first_gate_without_opening() {
+        use super::super::tests::Driver;
+        let mut d = Driver::new();
+        d.click(Act::Records);
+        let totals = d.fe.layout().clone();
+        for (song, hint) in [(3, "@  +4 *"), (1, "@ HARD  C")] {
+            let act = Act::Record(song, Difficulty::Expert);
+            d.click(act);
+            let l = d.fe.layout();
+            assert_eq!(d.fe.screen(), Screen::Records);
+            assert!(!l.buttons[l.find(act).unwrap()].enabled);
+            assert!(l.labels.iter().any(|m| m.text == hint));
+            assert_eq!(l.labels.iter().filter(|m| m.text == "OFF").count(), if song == 1 { 2 } else { 0 });
+            d.frame(MenuInput::default());
+            assert_eq!(d.fe.layout(), &totals);
+        }
+    }
 
     #[test]
     fn browse_saved_medals_and_start_a_missing_one() {
