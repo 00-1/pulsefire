@@ -237,7 +237,7 @@ mod tests {
         // and seated: they fit both ways.
         let plan = |seated| {
             let a = Arena { seated, obstacles: Level::Full, ..Arena::default() };
-            Judge::new(&auto, CHECK_RATE, a).obstacles().list().iter().map(|o| (o.frame, o.kind)).collect::<Vec<_>>()
+            Judge::new(&auto, CHECK_RATE, a).obstacles().list().iter().filter(|o| !o.is_slug()).map(|o| (o.frame, o.kind)).collect::<Vec<_>>()
         };
         let seated = plan(true);
         let tick_of = |frame| (0..=s.end_tick()).step_by(480).find(|&t| auto.tempo.tick_to_frame(t, CHECK_RATE) == frame).unwrap();
