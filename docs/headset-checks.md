@@ -2,6 +2,7 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] **C · New sounds** (`audio/src/synth/cues.rs`). In a Hard song: shoot a slug down, fire into a shield, break a splitter, let a target go by, fill and spend Overdrive, press A or X with nothing to spend. Can you tell each one without looking, and does any of them annoy? Is the thud of a miss in your hand useful or nagging (0.30 for 25 ms, `plain_miss` in `quest/src/game.rs`)? Do hits sound brighter at x8 than at x1 (`TIER_GLOW`, `audio/src/synth.rs`)?
 - [ ] **C · Swoops** (`quest/src/game/swoop.rs`). In drops, targets now curve in from one side, changing sides every bar. Does that make drops more exciting, or does it make you aim at the wrong place first? Is it still comfortable on Expert? `ARC_DEG` sets how wide, `SHARE` how long.
 - [ ] **F1 · The master** (`CLIP_KNEE` in `audio/src/mixer.rs`). Play the last drop of Parallax Engine and Tin Carousel at full volume. Are the kicks clean and punchy, or do the loudest ones crackle? Do your hits sound the same on a kick as between kicks? If peaks crackle, lower the knee to 0.7.
 - [ ] **C19 · Heartbeat under fire** (`mix_pulse` in `quest/src/haptics.rs`). Let the life fall under 20% and keep shooting on the beat. Can you still feel the heartbeat next to your shots, or do the two blur into one? If they blur, raise `BEAT_AMPLITUDE` in `danger.rs` or leave the pulse out under a shot. Does a shot feel any later than it sounds?

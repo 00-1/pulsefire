@@ -225,18 +225,18 @@ const FEEDBACK: [(&str, Sfx, f32); 18] = [
     ("hold tick", Sfx::HoldTick, 0.5),
     ("whoosh", Sfx::Whoosh, 0.6),
     ("boss rise", Sfx::BossRise, 0.6),
-    ("boss sink", Sfx::BossSink, 0.6),
-    ("slug pop", Sfx::SlugPop, 0.45),
+    ("boss sink", Sfx::BossSink, 0.9),
+    ("slug pop", Sfx::SlugPop, 0.7),
     ("split", Sfx::Split, 0.5),
     ("clang", Sfx::Clang, 0.5),
-    ("charge full", Sfx::Charge(Charge::Full), 0.45),
+    ("charge full", Sfx::Charge(Charge::Full), 0.7),
     ("charge spent", Sfx::Charge(Charge::Spent), 0.6),
-    ("charge over", Sfx::Charge(Charge::Over), 0.4),
+    ("charge over", Sfx::Charge(Charge::Over), 0.6),
     ("charge refused", Sfx::Charge(Charge::Refused), 0.4),
 ];
 
 /// Over the §8 limit until the owner has listened (pass F1).
-const LOUD_FOR_NOW: [&str; 4] = ["perfect", "great", "shot", "slug"];
+const LOUD_FOR_NOW: [&str; 2] = ["perfect", "slug"];
 
 /// Band levels of the loudest 20 ms and the sample peak (dBFS) of one sound.
 fn feedback_bands(mut mixer: Mixer) -> ([f64; 4], f64) {

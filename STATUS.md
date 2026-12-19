@@ -168,3 +168,14 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Shaders** in the APK build must pass `spirv-val`.
   - **Verified in CI** on `w16-halo` at 42fdc57e: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50542774010), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50542774017) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50542773990). Drawing only: judging, scores and replays are unchanged.
   - **Untested on Quest 3:** whether the flatter rings still look good, and whether anyone mistakes them (**New shells** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 22:10 UTC · Claude worker 1 (lw1) — **Every event has its own sound, and a miss is felt** (M-FIRST-HOUR B, [GAME_DESIGN §8](docs/GAME_DESIGN.md#8-feel-and-juice)).
+  - **No more borrowed sounds.** A slug shot down played the mine's penalty crunch; it pops now. Shields and armour plates clang, a splitter comes apart in stereo, the boss clangs when it reels and growls downwards when it gets away. Overdrive has its own notes for full, spent and over, and a soft tick when there is nothing to spend.
+  - **Misses.** A target that goes by gives a dull thud in the hand it was for. Losing a long streak plays one louder miss instead of two on top of each other.
+  - **Hits** brighten at x2, x4 and x8 without getting louder. A passed wall is felt more than a trigger click.
+  - **Sim.** It now fails if any cue but the Perfect and the slug's warning peaks less than 6 dB under the quietest song's drums.
+  - **CI** can be started by hand for a branch, so the sim can run before a merge.
+  - **Verified in CI** on `w1-cues-2`: [Android](https://github.com/00-1/pulsefire/actions/runs/50542931416), [emulator](https://github.com/00-1/pulsefire/actions/runs/50542931444), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50542931418), and [CI with the sim](https://github.com/00-1/pulsefire/actions/runs/50542931246). Four of the new sounds were made 3.5 to 4 dB louder after that (boss escape, slug, Overdrive full and over); by the same report they stay at least 10 dB under the drums.
+  - **Results.** A new best that brings no new stars has a chime. Added after the CI runs above, on top of lw11's results.
+  - **Left out:** the plan's glint for a passed wall. A gold tick beside the score already shows it.
+  - **Untested by ear or on Quest 3** (**New sounds** in [headset-checks](docs/headset-checks.md)).

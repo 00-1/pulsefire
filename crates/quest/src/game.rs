@@ -927,7 +927,7 @@ impl Play {
         }
         if blow == Blow::Escaped {
             if self.fail_t.is_none() {
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossSink, pan: 0.0, gain: 0.6, variant: 0 }));
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossSink, pan: 0.0, gain: 0.9, variant: 0 }));
             }
             return;
         }

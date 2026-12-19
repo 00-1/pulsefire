@@ -44,7 +44,7 @@ impl Play {
 
     /// The charge has just filled up (`full`) or been spent.
     pub(super) fn overdrive_feels(&mut self, full: bool, cues: &mut Vec<Cue>) {
-        cues.push(if full { self.charge_cue(Charge::Full, 0.45) } else { self.charge_cue(Charge::Spent, 0.6) });
+        cues.push(if full { self.charge_cue(Charge::Full, 0.7) } else { self.charge_cue(Charge::Spent, 0.6) });
         for hand in 0..2 {
             cues.push(if full { Cue::Accent { hand, amplitude: 0.5 } } else { Cue::Haptic { hand, amplitude: 0.9, ms: 60 } });
         }
@@ -63,7 +63,7 @@ impl Play {
         }
         self.overdrive_told = end;
         if !self.score.failed && !self.judge.finished() {
-            cues.push(self.charge_cue(Charge::Over, 0.4));
+            cues.push(self.charge_cue(Charge::Over, 0.6));
             cues.extend((0..2).map(|hand| Cue::Haptic { hand, amplitude: 0.35, ms: 20 }));
         }
     }

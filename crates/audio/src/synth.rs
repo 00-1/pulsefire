@@ -148,6 +148,8 @@ pub enum Reward {
     Grade,
     /// First, second or third star (0..3): root, fifth, octave.
     Star(u8),
+    /// A better score, and nothing else new.
+    Best,
     Medal,
     Unlock,
 }
@@ -186,6 +188,7 @@ impl Reward {
                 (t / 0.002).min(1.0) * (thud + chord * decay(t, 0.11) * 0.13)
             }
             Self::Star(i) => bell(0.0, [1.0, fifth, 2.0][usize::from(i.min(2))]),
+            Self::Best => bell(0.0, fifth) + bell(0.12, 2.0),
             Self::Medal => bell(0.0, fifth) + bell(0.08, third) + bell(0.16, fifth) + bell(0.24, 2.0),
             Self::Unlock => bell(0.0, 1.0) + bell(0.06, third) + bell(0.12, fifth) + bell(0.18, 2.0) + bell(0.24, 2.0 * third),
         }
@@ -1290,6 +1293,7 @@ mod tests {
         Patch::Sfx(Sfx::Reward(Reward::Grade)),
         Patch::Sfx(Sfx::Reward(Reward::Star(0))),
         Patch::Sfx(Sfx::Reward(Reward::Star(2))),
+        Patch::Sfx(Sfx::Reward(Reward::Best)),
         Patch::Sfx(Sfx::Reward(Reward::Medal)),
         Patch::Sfx(Sfx::Reward(Reward::Unlock)),
     ];

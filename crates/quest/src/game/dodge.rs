@@ -81,7 +81,7 @@ impl Play {
             tr.hit = Some(t);
         }
         // Unpitched: it is on no beat, so it must not sound like a note.
-        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::SlugPop, pan: self.listener.pan(o.pos), gain: 0.45, variant: o.frame as u32 }));
+        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::SlugPop, pan: self.listener.pan(o.pos), gain: 0.7, variant: o.frame as u32 }));
         cues.push(Cue::Haptic { hand: hand as usize, amplitude: 0.5, ms: 18 });
         let pos = a(o.pos);
         self.push_fx(Fx { kind: FxKind::Shock { radius: 0.7, secs: 0.18 }, pos, t0: t, colour: [0.4, 0.2, 0.16] });
