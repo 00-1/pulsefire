@@ -88,6 +88,12 @@ impl Play {
         if !self.view.reduce_motion {
             obstacles::slug::burst(pos, self.judge.arena.head, o.frame as u32, &mut self.particles, MAX_PARTICLES, t);
         }
+        // The shot goes on into the gunship that fired it.
+        let fired = self.judge.obstacles().list().iter().find(|w| w.is_slug() && w.frame == o.target_frame).copied();
+        let gunner = fired.and_then(|w| obstacles::gunner::burst(&w, &self.view, o.frame, self.rate, self.judge.arena.head, &mut self.particles, MAX_PARTICLES, t));
+        if let Some(pos) = gunner {
+            self.push_fx(Fx { kind: FxKind::Shock { radius: 2.2, secs: 0.28 }, pos, t0: t, colour: [0.4, 0.2, 0.16] });
+        }
     }
 
     fn dodge_feedback(&mut self, o: Obstacle, hit: bool, t: f64, cues: &mut Vec<Cue>) {
