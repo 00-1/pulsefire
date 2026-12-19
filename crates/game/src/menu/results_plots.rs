@@ -27,7 +27,7 @@ impl FrontEnd {
         let (centred, hits) = r.bullseyes;
         if hits > 0 && !r.assist {
             l.icon(Icon::Target, -0.785, 0.079, BULLSEYE_PX, ui::GOLD);
-            l.label(format!("{}%", (centred * 100 + hits / 2) / hits), -0.73, 0.074, BULLSEYE_PX, Align::Left, ui::TEXT);
+            l.label(format!("{}%", (centred * 100 + hits / 2) / hits), -0.724, 0.074, BULLSEYE_PX, Align::Left, ui::TEXT);
         }
         results_histogram(l, &r.hist, Rect::new(-0.49, -0.11, 0.42, 0.09));
         if let Some((mean, sd)) = r.timing_ms {
