@@ -137,9 +137,10 @@ impl Drop for DrainQueue<'_> {
 /// Stall reopens (no anchor in between) before giving up on audio.
 const MAX_STALL_REOPENS: u32 = 2;
 
-/// Android waits in `onDestroy` until we are gone, and calls it a hang after
-/// some seconds: how long the runtime gets to end the session before that.
-const QUIT_WAIT: Duration = Duration::from_secs(2);
+/// How long the runtime gets to end the session. Android waits in `onDestroy`
+/// until we are gone, and kills an app swiped away after one second (seen on
+/// API 34).
+const QUIT_WAIT: Duration = Duration::from_millis(600);
 
 /// The audio stream across a stopped session.
 #[derive(Clone, Copy, PartialEq)]
@@ -703,7 +704,7 @@ unsafe fn run_vulkan(
             }
         }
         if quit_by.is_some_and(|t| Instant::now() > t) {
-            log::warn!("no end of the session {} s after asking for it: leaving", QUIT_WAIT.as_secs());
+            log::warn!("no end of the session {} ms after asking for it: leaving", QUIT_WAIT.as_millis());
             break 'main;
         }
 

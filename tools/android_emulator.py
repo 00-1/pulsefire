@@ -167,7 +167,7 @@ def write_profile():
 
 def tracks():
     """Processes with a track in Android's audio mixer, playing or not."""
-    return re.findall(r"^\s+\S\s+\d+\s+(?:yes|no)\s+(\d+)", shell("dumpsys media.audio_flinger"), re.M)
+    return re.findall(r"^\s+(?:\S\s+)?\d+\s+(?:yes|no)\s+(\d+)\s", shell("dumpsys media.audio_flinger"), re.M)
 
 
 def shoot(headset, secs):
@@ -313,7 +313,7 @@ def main(apk, out):
         headset.picture(out, "5-results")
         saved = shell(f"run-as {PKG} cat files/profile.txt")
         (out / "profile.txt").write_text(saved)
-        need("career " in saved, "the run is in the profile")
+        need(re.search(r"^best \S+ normal ", saved, re.M), "the run is in the profile")
 
         s = headset.stats()
         (out / "stats.json").write_text(json.dumps(s, indent=2))
