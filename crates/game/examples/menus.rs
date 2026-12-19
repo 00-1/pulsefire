@@ -171,6 +171,7 @@ fn main() {
         perfect_run: false,
         max_combo: 212,
         counts: [180, 28, 4, 0, 0, 2],
+        obstacles: (12, 12),
         timing_ms: Some((14.6, 21.3)),
         // A slightly late player: ~N(+14.6 ms, 21 ms) over 212 hits.
         hist: histogram(&late_errors(212, 14.6, 21.3), 48_000),

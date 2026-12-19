@@ -212,6 +212,8 @@ pub struct Driver {
     /// Targets (note id, sub) whose shot this bot aimed outside the hit
     /// volume: a miss there is the player's own aim, not the chart's.
     pub wide: Vec<(u32, u8)>,
+    /// The bot gets out of the way of walls and beams.
+    pub dodges: bool,
     /// How the bot plays (perfect by default).
     pub style: BotStyle,
     /// Targets the bot already shot at in the current play (gen, last frame).
@@ -247,6 +249,7 @@ impl Driver {
             strays: Vec::new(),
             breaks: Vec::new(),
             wide: Vec::new(),
+            dodges: true,
             style: BotStyle::default(),
             fired: Vec::new(),
             fired_run: (u32::MAX, i64::MIN),
@@ -288,7 +291,7 @@ impl Driver {
             t: self.t_ns as f64 / 1e9,
             now_ns: self.t_ns,
             display_ns: self.t_ns,
-            head: HEAD,
+            head: self.head(),
             head_rot: math::QUAT_ID,
             yaw: 0.0,
             hands,
@@ -309,6 +312,16 @@ impl Driver {
             h(false);
         }
         self.frame_allocs = self.alloc_probe.map_or(0, |p| p() - a0);
+    }
+
+    /// Where the player's head is: leaning or ducking as an obstacle comes
+    /// near, else at rest.
+    fn head(&self) -> [f32; 3] {
+        let Some((play, gen, _)) = self.app.running().filter(|_| self.dodges) else { return HEAD };
+        let Some(o) = self.host.transport.origin_at(self.host.deck.mixer.stream_frame() - 1).filter(|o| o.gen == gen) else { return HEAD };
+        let now = self.host.deck.mixer.stream_frame() - o.origin;
+        let w = play.judge.obstacles().dodge(now, RATE);
+        [HEAD[0] + w.x, HEAD[1] + w.y, HEAD[2] + w.z]
     }
 
     /// One display frame of audio and time with no app frame (the game is

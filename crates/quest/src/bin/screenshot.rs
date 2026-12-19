@@ -458,6 +458,7 @@ unsafe fn run(out: &Path) {
     arena_gallery(&mut cam, out);
     mine_gallery(&mut cam, out);
     armour_gallery(&mut cam, out);
+    obstacle_gallery(&mut cam, out);
     show_gallery(&mut cam, out);
     debris_gallery(&mut cam, out);
     if std::env::args().nth(2).as_deref() != Some("arenas") {
@@ -851,6 +852,40 @@ fn armour_gallery(cam: &mut Camera, out: &Path) {
 
 fn play_targets(chart: &pulsefire_core::Chart) -> Vec<pulsefire_core::judge::Target> {
     Play::new(chart, RATE, HEAD).judge.targets().to_vec()
+}
+
+/// Walls and beams coming up in four worlds, as `obstacle-<song>-<kind>-<cm>.png`:
+/// the first of each kind, far off and close by.
+fn obstacle_gallery(cam: &mut Camera, out: &Path) {
+    use pulsefire_core::obstacle::Level;
+    for id in ["glasswork", "ember-relay", "undertow", "static-bloom"] {
+        let song = Song::generate(find(id).expect("song"));
+        let chart = song.chart(Difficulty::Hard);
+        let arena = pulsefire_core::judge::Arena { obstacles: Level::Full, ..Default::default() };
+        let list = Play::with_arena(&chart, RATE, arena).judge.obstacles().list().to_vec();
+        let mut seen = Vec::new();
+        for o in list {
+            if seen.contains(&o.kind) {
+                continue;
+            }
+            seen.push(o.kind);
+            for metres in [12.0f32, 3.5] {
+                let mut play = Play::with_arena(&chart, RATE, arena);
+                play.view = pulsefire::app::view_of(&Profile::default(), id);
+                let frame = o.frame - (metres / o.speed * RATE as f32) as i64;
+                let hit = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine && t.frame < frame).count();
+                if hit > 0 {
+                    render_frame(&mut play, hit);
+                }
+                let t = frame as f64 / f64::from(RATE);
+                play.update(frame, t, &mut Vec::new());
+                let hands = hands_for(&play, frame);
+                let mut scene = Scene::default();
+                play.build_scene_with(frame, t, chart.tempo.beat_at_seconds(t), None, true, &hands, &mut scene);
+                cam.capture(&scene, &out.join(format!("obstacle-{id}-{:?}-{:.0}.png", o.kind, metres * 100.0)));
+            }
+        }
+    }
 }
 
 /// A hit breaking up and a miss crumbling, as `debris-<what>.png`.

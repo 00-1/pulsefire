@@ -27,7 +27,7 @@ impl Default for AimQueue {
 }
 
 impl AimQueue {
-    fn push(&mut self, frame: i64, ray: Ray) {
+    pub(super) fn push(&mut self, frame: i64, ray: Ray) {
         // Song time ran backwards (pause rewind): older samples are stale.
         if self.len > 0 && frame < self.buf[self.len - 1].0 {
             self.len = 0;
@@ -42,10 +42,10 @@ impl AimQueue {
     }
 
     /// Remove and return (via `out`) every sample at or before `upto`.
-    fn drain_to(&mut self, upto: i64, hand: Hand, out: &mut Vec<Input>) {
+    pub(super) fn drain_to(&mut self, upto: i64, hand: Hand, kind: InputKind, out: &mut Vec<Input>) {
         let n = self.buf[..self.len].iter().take_while(|s| s.0 <= upto).count();
         for &(frame, ray) in &self.buf[..n] {
-            out.push(Input { frame, hand, kind: InputKind::Aim, ray });
+            out.push(Input { frame, hand, kind, ray });
         }
         self.buf.copy_within(n..self.len, 0);
         self.len -= n;
@@ -77,7 +77,7 @@ impl Play {
             match release {
                 Some(frame) => {
                     // Samples from before the release still count; none after it.
-                    self.aims[h].drain_to(frame, hand, &mut self.pending);
+                    self.aims[h].drain_to(frame, hand, InputKind::Aim, &mut self.pending);
                     self.aims[h].len = 0;
                     self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
                 }
@@ -85,7 +85,7 @@ impl Play {
                     if held[h] && active && hp.valid {
                         self.aims[h].push(aim_frame, ray);
                     }
-                    self.aims[h].drain_to(due, hand, &mut self.pending);
+                    self.aims[h].drain_to(due, hand, InputKind::Aim, &mut self.pending);
                 }
             }
             self.was_held[h] = held[h];
@@ -106,7 +106,7 @@ mod tests {
         let mut out = Vec::new();
         for k in 0..300i64 {
             q.push(k * step, ray(k as f32));
-            q.drain_to(k * step - lag, Hand::Left, &mut out);
+            q.drain_to(k * step - lag, Hand::Left, InputKind::Aim, &mut out);
         }
         assert!(q.len <= AIM_QUEUE);
         let frames: Vec<i64> = out.iter().map(|i| i.frame).collect();
@@ -119,7 +119,7 @@ mod tests {
         out.clear();
         for k in 0..1000i64 {
             q.push(k * step, ray(k as f32));
-            q.drain_to(k * step - 4 * AIM_QUEUE as i64 * step, Hand::Left, &mut out);
+            q.drain_to(k * step - 4 * AIM_QUEUE as i64 * step, Hand::Left, InputKind::Aim, &mut out);
         }
         // 64 slots over a 256-poll span: about one sample in four, never none.
         assert!(out.len() > 100, "{}", out.len());

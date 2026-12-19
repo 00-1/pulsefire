@@ -482,7 +482,7 @@ impl Judge {
             (f64::from(chart.lead.unwrap_or(d.approach_secs())) / speed * f64::from(rate)) as i64
         };
         let max_lead = targets.iter().map(|t| approach + (t.frame - t.arrive)).fold((approach as f32 / MINE_SPEED) as i64, i64::max);
-        let obstacles = obstacle::Tracker::new(obstacle::plan(chart, &targets, &holds, rate, arena.seated, arena.obstacles), rate);
+        let obstacles = obstacle::Tracker::new(obstacle::plan(chart, &targets, &holds, rate, &arena), rate);
         Judge {
             targets,
             state: vec![TargetState::Pending; n],

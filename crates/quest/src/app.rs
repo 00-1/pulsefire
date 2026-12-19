@@ -34,6 +34,7 @@ use crate::songbank::{self, Prepared, SongBank};
 use crate::perf::{Perf, ERR_TICKS};
 use crate::transport::Request;
 use pulsefire_core::judge::{Arena, Judgement, Part};
+use pulsefire_core::obstacle::Level;
 use pulsefire_game::menu::players::PLAYER_COLOURS;
 use pulsefire_game::ui::{self as gui, Align, Label, PanelPose};
 
@@ -98,7 +99,7 @@ enum StartFacing {
 /// Settings rows the Quest host applies, in row order within each tab
 /// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
 /// `menu::SETTINGS_ROWS` each).
-pub const VISIBLE_SETTINGS: [Key; 26] = [
+pub const VISIBLE_SETTINGS: [Key; 27] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
@@ -114,6 +115,7 @@ pub const VISIBLE_SETTINGS: [Key; 26] = [
     Key::Arena,
     Key::Shell,
     Key::Seated,
+    Key::Obstacles,
     Key::RecentreOnStart,
     Key::ReduceMotion,
     Key::FloorGrid,
@@ -176,6 +178,7 @@ pub fn arena_of(p: &Profile, head: [f32; 3]) -> Arena {
     Arena {
         head: Vec3 { x: head[0], y: head[1], z: head[2] },
         seated: p.settings.flag(Key::Seated),
+        obstacles: p.settings.obstacles(),
         assist: p.settings.flag(Key::Assist),
         // The judge applies it on Easy charts only.
         lean: Some(p.settings.dominant_hand()),
@@ -1252,7 +1255,7 @@ impl App {
                     let mut first = true;
                     // Hands are located at the predicted display time, where the
                     // hold cursor is drawn: aim samples are judged at that frame.
-                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot]| {
+                    let mut poll = |ns, display_ns, held, hands: &[HandPose; 2], releases: [Option<i64>; 2], edges: &[Shot], head: Option<[f32; 3]>| {
                         if !in_pass(&ns) {
                             return;
                         }
@@ -1263,6 +1266,7 @@ impl App {
                         let frame = corrected(ns);
                         let aim_frame = drawn_frame(anc.song_frame(display_ns), visual_off);
                         r.play.hold_input(frame, aim_frame, held, hands, releases.map(|edge| edge.filter(in_pass).map(corrected)));
+                        r.play.head_input(frame, aim_frame, head, input.t, &mut self.cues);
                         if first {
                             r.play.update(frame, input.t, &mut self.cues);
                             first = false;
@@ -1271,11 +1275,11 @@ impl App {
                         }
                     };
                     for p in r.gap.polls.drain(..) {
-                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots]);
+                        poll(p.ns, p.display_ns, p.held, &p.hands, p.releases, &r.gap.shots[p.shots], None);
                     }
                     r.gap.shots.clear();
-                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots);
                     let head = HandPose { pos: input.head, rot: input.head_rot, valid: input.head_rot.iter().any(|c| *c != 0.0) };
+                    poll(input.now_ns, input.display_ns, input.held, &input.hands, input.releases, input.shots, head.valid.then_some(head.pos));
                     r.play.record_pose(display, &input.hands, &head);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
@@ -1921,7 +1925,7 @@ impl App {
                     let prep = ready.clone();
                     let t = Tutorial::new();
                     // The lessons' demos are placed by hand: no Easy lane bias.
-                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
+                    let play = Play::with_arena(&t.chart(TUTORIAL_FIRST_BAR), self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
                     (prep, play, Some(t))
                 } else {
                     let prep = ready.clone();
@@ -2284,7 +2288,7 @@ impl App {
                 self.cal_shots.clear();
                 let chart = pulsefire_core::calibration::verify_chart();
                 // Straight-ahead targets: no Easy lane bias in the timing check.
-                let mut play = Play::with_arena(&chart, self.rate, Arena { lean: None, ..arena_of(&self.fe.profile, head) });
+                let mut play = Play::with_arena(&chart, self.rate, Arena { lean: None, obstacles: Level::Off, ..arena_of(&self.fe.profile, head) });
                 play.set_no_fail(true);
                 // Neutral arena palette: not any song's.
                 play.view = view_of(&self.fe.profile, "calibration");
@@ -2588,7 +2592,7 @@ mod tests {
                 t: self.t_ns as f64 / 1e9,
                 now_ns: self.t_ns,
                 display_ns: self.t_ns,
-                head: [0.0, 1.6, 0.0],
+                head: self.dodge(),
                 head_rot: self.head_rot,
                 yaw: 0.0,
                 hands: [0, 1].map(|h| HandPose { valid: self.tracked[h] || self.inferred[h], ..hand }),
@@ -2655,6 +2659,12 @@ mod tests {
 
         /// Like `shots_for_due_notes`, and also keeps the trigger down and
         /// the aim on the cursor while a hold is active.
+        /// The head, out of the way of walls and beams.
+        fn dodge(&self) -> [f32; 3] {
+            let w = self.app.run.as_ref().map_or(Vec3::ZERO, |r| r.play.judge.obstacles().dodge(r.last_frame, RATE));
+            [w.x, 1.6 + w.y, w.z]
+        }
+
         fn bot(&mut self) -> (Vec<Shot>, Option<[f32; 3]>) {
             let (shots, mut aim) = self.shots_for_due_notes();
             // A trigger is down on its press frame.
