@@ -12,7 +12,7 @@ use crate::mesh::MeshId;
 use crate::show::Show;
 
 mod shatter;
-pub use shatter::{fall_apart, shatter, Burst, Giant, Made, Voxel, MAX_SECS};
+pub use shatter::{embers, fall_apart, shatter, Burst, Giant, Made, Voxel, MAX_SECS};
 
 /// Colours fade in this many steps instead of smoothly (brickmap's palette look).
 const STEPS: f32 = 4.0;

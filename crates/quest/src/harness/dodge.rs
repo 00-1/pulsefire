@@ -52,6 +52,8 @@ fn moving_hold_samples_survive_a_clock_gap() {
         calibrated: true,
         ..Profile::default()
     });
+    // Enough walls for one to meet a hold.
+    d.app.fe.profile.settings.set(pulsefire_game::Key::Obstacles, 2);
     d.idle(5);
     d.press(Act::Play);
     // Find a hold during a dodge without pinning a note or bar to

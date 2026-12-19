@@ -85,7 +85,7 @@ pub enum Sfx {
     /// Dry click on every trigger edge (variant bit 0: 0 = left hand,
     /// pitched 10% lower, 1 = right; see [`Sfx::shot_variant`]).
     Shot,
-    /// Bright inharmonic ring for Perfect.
+    /// Bright ring for Perfect.
     HitPerfect,
     /// One resonance plus a falling sine for Great (GAME_DESIGN §8).
     HitGreat,
@@ -795,7 +795,11 @@ impl Voice {
                 // The target's note, the twelfth above it and a bright tick.
                 let f0 = if self.freq > 0.0 { self.freq } else { 660.0 };
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.16);
-                let b = sine(adv(&mut self.ph[1], f0 * 3.0, dt)) * decay(t, 0.07) * 0.6;
+                // In tune with the song, except on pips: there `strike` rings
+                // the octave and the twelfth by turns, and this must not
+                // fill in the one left out.
+                let ratio = if matches!(self.impact, Impact::PipOdd | Impact::PipEven) { 2.76 } else { 3.0 };
+                let b = sine(adv(&mut self.ph[1], f0 * ratio, dt)) * decay(t, 0.07) * 0.6;
                 let n = self.noise.next() * decay(t, 0.004) * 0.5;
                 self.strike((a + b + n) * v * 0.45, t, dt)
             }
