@@ -140,4 +140,45 @@ mod tests {
             assert_eq!(r.begin(false), stable);
         }
     }
+
+    #[test]
+    fn rapid_preview_changes_still_restore_the_retry_budget() {
+        use crate::anchor_source::{AnchorSource, Stamp};
+        use crate::transport::{Deck, Request};
+        use pulsefire_audio::{Mixer, SfxQueue};
+        use std::sync::Arc;
+
+        let mut r = Recovery::default();
+        assert!(r.begin(false) && r.begin(false));
+        let mut source = AnchorSource::new(3, 48_000, 96, 192);
+        let transport = Arc::new(Transport::default());
+        let mut deck = Deck::new(Mixer::new(48_000, Arc::new(SfxQueue::new())), transport.clone());
+        let t = Instant::now();
+        let mut previews = Vec::new();
+        let mut last_heard = None;
+        // A selection every 80 ms for 1.2 s with 200 ms queued. The
+        // audible preview can fall out of the origin log until we stop.
+        for tick in 0..140 {
+            if tick < 120 && tick % 8 == 0 {
+                let gen = transport.post(Request { playing: true, loop_end: Some(48_000), ..Default::default() });
+                previews.push((deck.mixer.stream_frame(), gen));
+            }
+            deck.render(&mut [0.0; 960]);
+            if tick < 20 {
+                continue;
+            }
+            let stamp = Stamp { frame: deck.mixer.stream_frame() - 9_600, ns: (tick + 1) * 10_000_000 };
+            let pick = source.update(stamp.ns, Some(stamp), None).unwrap();
+            let clock = r.song_clock(t + Duration::from_nanos(stamp.ns as u64), Some(pick), &transport);
+            last_heard = clock.map(|(_, gen)| gen);
+            if let Some(heard) = last_heard {
+                let (_, expected) = previews.iter().rev().find(|(start, _)| *start <= pick.presented).unwrap();
+                assert_eq!(heard, *expected);
+            }
+            if tick == 120 {
+                assert_eq!(r.attempts, 0);
+            }
+        }
+        assert_eq!(last_heard, Some(previews.last().unwrap().1));
+    }
 }
