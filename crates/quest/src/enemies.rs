@@ -162,7 +162,7 @@ const BIOMES: [[Species; 4]; 13] = {
     use Species::*;
     [
         [Owl, Jelly, Moth, Beetle],
-        [Skate, Stingray, Manta, CrownRay],
+        [Stingray, Skate, Manta, CrownRay],
         [Lantern, Beetle, Owl, Gearbot],
         [Sprout, Moth, Hopper, Beetle],
         [Lantern, Moth, Fish, Hopper],

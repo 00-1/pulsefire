@@ -48,6 +48,24 @@ mod tests {
     use crate::mesh::BASE_MESHES;
 
     #[test]
+    fn each_glasswork_slot_fits_its_previous_mesh_budget() {
+        // Same slot means the same note IDs. Count both fins, even when
+        // they are instances of the same mesh.
+        let meshes = enemies::meshes();
+        let theme = pulsefire_game::catalogue::theme("glasswork");
+        let limits = [(1, 81), (1, 98), (3, 137), (3, 149)]; // Watcher, Jelly, Fish, Crab
+        for (s, (instances, quads)) in enemies::BIOMES[theme as usize].into_iter().zip(limits) {
+            let mut corners = meshes[s as usize].len();
+            if let Some(limb) = enemies::limb(s) {
+                let n = if limb.pair { 2 } else { 1 };
+                assert!(1 + n <= instances);
+                corners += n * meshes[enemies::SPECIES + limb.part].len();
+            }
+            assert!(corners <= 6 * quads, "{s:?}: {} quads", corners / 6);
+        }
+    }
+
+    #[test]
     fn fins_clear_the_timing_ring_and_side_marks_through_the_stroke() {
         let meshes = enemies::meshes();
         let fin = enemies::SPECIES + enemies::SAIL;
@@ -98,5 +116,57 @@ mod tests {
                 assert!((x + other[0]).abs() + (y - other[1]).abs() + (z - other[2]).abs() < 1e-5);
             }
         }
+    }
+
+    #[test]
+    fn glasswork_hard_drop_shows_all_three_rays_at_the_same_judged_points() {
+        use crate::game::{HandPose, Play};
+        use crate::mesh::MeshId;
+        use pulsefire_audio::song::{find, Section, Song};
+        use pulsefire_core::chart::{Difficulty, Hand, NoteKind, Shape};
+        use pulsefire_core::tempo::PPQ;
+
+        // Keep the first drop's single taps with their actual note IDs,
+        // positions and timing. Shoot them with and without the new art.
+        let song = Song::generate(find("glasswork").unwrap());
+        let first = song.bar_sections.iter().position(|s| *s == Section::Drop).unwrap();
+        let bars = song.bar_sections[first..].iter().take_while(|s| **s == Section::Drop).count();
+        let mut chart = song.chart(Difficulty::Hard);
+        chart.notes.retain(|n| {
+            let bar = (n.tick / (4 * u64::from(PPQ))) as usize;
+            (first..first + bars).contains(&bar) && n.shape == Shape::Tap && n.kind != NoteKind::Mine
+        });
+        let head = [0.0, 1.6, 0.0];
+        let mut other = Play::new(&chart, 48_000, head);
+        let mut rays = Play::new(&chart, 48_000, head);
+        rays.view = crate::app::view_of(&pulsefire_game::Profile::default(), "glasswork");
+        let mut scene = Scene::default();
+        let mut seen = [false; 3];
+        for i in 0..rays.judge.targets().len() {
+            let tg = rays.judge.targets()[i];
+            let p = rays.judge.position(&tg, tg.frame);
+            let t = tg.frame as f64 / 48_000.0;
+            scene.clear();
+            rays.build_scene(tg.frame, t, chart.tempo.beat_at_seconds(t), &[HandPose::default(); 2], &mut scene);
+            let at = |item: &crate::game::Instance| item.pos[..3] == [p.x, p.y, p.z];
+            assert!(scene.lists[MeshId::Ring as usize].iter().any(at));
+            let kinds = [Species::Skate, Species::Stingray, Species::Manta];
+            let which = kinds.iter().position(|s| scene.lists[BASE_MESHES + *s as usize].iter().any(at));
+            seen[which.expect("ray centred in its ring")] = true;
+            let aim = HandPose {
+                pos: head,
+                rot: math::quat_look([p.x, p.y - head[1], p.z]),
+                valid: true,
+            };
+            let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+            for play in [&mut other, &mut rays] {
+                let mut cues = Vec::new();
+                play.shoot(tg.frame, hand, aim, t, &mut cues);
+                play.update(tg.frame, t, &mut cues);
+            }
+            assert_eq!(rays.outcomes(), other.outcomes());
+        }
+        assert_eq!(seen, [true; 3]);
+        assert_eq!(rays.score.perfect as usize, chart.notes.len());
     }
 }
