@@ -11,9 +11,10 @@
 //!   at least one band).
 
 use super::{per_song, Mixer, SfxQueue, Song, CATALOGUE, RATE};
+use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::queue::SfxCmd;
 use pulsefire_audio::song::{Section, MUSIC_LUFS};
-use pulsefire_audio::synth::{Instr, Patch, Sfx};
+use pulsefire_audio::synth::{Instr, ObstacleCue, Patch, Sfx};
 use pulsefire_core::tempo::PPQ;
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -224,10 +225,7 @@ const FEEDBACK: [(&str, Sfx, f32); 7] = [
 ];
 
 /// Band levels of the loudest 20 ms and the sample peak (dBFS) of one sound.
-fn feedback_bands(sfx: Sfx, gain: f32) -> ([f64; 4], f64) {
-    let queue = Arc::new(SfxQueue::new());
-    let mut mixer = Mixer::new(RATE, queue.clone());
-    queue.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
+fn feedback_bands(mut mixer: Mixer) -> ([f64; 4], f64) {
     let mut buf = vec![0.0f32; 2 * STEP * 2];
     mixer.render(&mut buf);
     let mut m = Meter::new();
@@ -355,8 +353,23 @@ pub fn append(report: &mut String) -> Vec<String> {
     report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 20 ms of the sound alone, minus the drop's 90th-percentile 20 ms band level (music and SFX at the same volume setting, trims applied). Hits land on beats, where the drums peak, hence the 90th percentile. `best` is the band where the sound stands out most. This is a coarse proxy: four wide bands, and a tonal hit stays audible well below a broadband masker's band level, so treat values far below 0 dB as at risk, not as proof of masking. The last column compares the sound's sample peak with the drums-only bus peak over the drops of the song with the quietest drums.\n\n");
     let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) | peak vs drums dB (§8: ≤ −6) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
     report.push_str("|---|---|---|---|---|---|---|---|\n");
-    for (name, sfx, gain) in FEEDBACK {
-        let (fb, peak) = feedback_bands(sfx, gain);
+    let feedback = FEEDBACK.into_iter().map(|(name, sfx, gain)| {
+        let queue = Arc::new(SfxQueue::new());
+        queue.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
+        (name, gain, Mixer::new(RATE, queue))
+    });
+    // Measure the actual scheduled stereo signal. The band meter folds it
+    // to mono, while the peak check still sees the louder ear.
+    let warnings = [("lean left", ObstacleCue::Left), ("lean right", ObstacleCue::Right), ("duck", ObstacleCue::Duck)];
+    let warnings = warnings.into_iter().map(|(name, cue)| {
+        let event = FrameEvent::obstacle(0, cue);
+        let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
+        mixer.load(Arc::from([event]), 0);
+        mixer.set_playing(true);
+        (name, event.vel, mixer)
+    });
+    for (name, gain, mixer) in feedback.chain(warnings) {
+        let (fb, peak) = feedback_bands(mixer);
         // GAME_DESIGN §8: the SFX bus peaks at least 6 dB below the drum bus.
         let (quiet_drums, drum_peak) = drops.iter().map(|d| (d.0, d.2)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
         let under = peak - drum_peak;
