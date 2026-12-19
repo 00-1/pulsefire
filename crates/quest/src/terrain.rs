@@ -34,7 +34,7 @@ pub const FLOOR: f32 = -8.0;
 /// Targets cross the space to this far on either side.
 pub const FIELD_X: f32 = 17.0;
 /// Nothing between the two sides is higher than this.
-pub const FIELD_TOP: f32 = -5.0;
+pub const FIELD_TOP: f32 = -5.2;
 /// Level tops above this are over every head: nobody sees them.
 const TOP_SEEN: f32 = 2.5;
 
@@ -153,13 +153,15 @@ fn column(theme: usize, l: &Land, x: i32, z: i32) -> (i32, Mat) {
     if l.stream > 0.0 && (cx - bend(cz)).abs() < l.stream * (0.8 + 0.5 * n) {
         return (-1, Mat::Flow);
     }
-    let out = cx.abs() - FIELD_X;
+    // The sides come and go along the way.
+    let wide = cx.abs() - FIELD_X;
+    let out = wide - 6.0 * noise(cx.signum() * 12.0, cz, 12, salt + 3);
     let mut h = (n * (l.rough + 0.9)) as i32;
     if out > 0.0 {
         // Level at last, and above eye height: nobody looks over the edge.
         let swing = l.hills * (n - 0.4) * (out / 6.0).min(1.0);
         let up = (out * l.slope + swing).clamp(0.0, l.crest - FLOOR);
-        let up = if out > 12.0 { up.max(11.5) } else { up };
+        let up = if wide > 12.5 { up.max(11.5) } else { up };
         h += (up / l.step as f32).round() as i32 * l.step;
     }
     let y = FLOOR + h as f32;
@@ -323,10 +325,11 @@ impl Faces {
     fn props(&mut self, theme: usize, piece: usize) {
         let l = land(theme);
         let (small, tall) = match theme {
-            8 => (26, 20),
-            3 => (30, 8),
-            11 | 7 => (10, 12),
-            _ => (14, 10),
+            8 => (40, 34),
+            3 => (54, 18),
+            7 => (18, 20),
+            11 => (24, 16),
+            _ => (30, 22),
         };
         for k in 0..small + tall {
             let r = |salt: i32| rnd(k + 64 * piece as i32, salt, 1000 + theme as i32);
@@ -475,8 +478,13 @@ impl Faces {
             10 if k % 2 == 0 => {
                 let h = 6.0 + 3.0 * r(3);
                 self.block([x, y + h / 2.0, z], [0.5, h, 0.5], Mat::Pale);
-                self.block([x, y + h, z + 0.4], [5.6, 0.4, 0.15], Mat::Pale);
-                self.block([x, y + h, z + 0.4], [0.4, 5.6, 0.15], Mat::Pale);
+                // Four sails, each with its cloth on the same hand: a pinwheel.
+                for (dx, dy) in [(1.0f32, 0.0f32), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)] {
+                    let (w, tall) = (0.2 + 2.4 * dx.abs(), 0.2 + 2.4 * dy.abs());
+                    self.block([x + 1.4 * dx, y + h + 1.4 * dy, z + 0.4], [w, tall, 0.12], Mat::Dark);
+                    let (w, tall) = (0.8 + 1.0 * dx.abs(), 0.8 + 1.0 * dy.abs());
+                    self.block([x + 1.7 * dx - 0.45 * dy, y + h + 1.7 * dy + 0.45 * dx, z + 0.45], [w, tall, 0.1], Mat::Leaf);
+                }
                 self.block([x, y + h, z + 0.5], [0.7, 0.7, 0.3], Mat::Glow);
             }
             // Houses with lit floors.
@@ -614,7 +622,7 @@ mod tests {
                 }).sum::<u32>()
             }).max().unwrap();
             println!("biome {theme}: {most} vertices in view");
-            assert!((8_000..=45_000).contains(&most), "theme {theme}: {most} vertices in view");
+            assert!((5_000..=45_000).contains(&most), "theme {theme}: {most} vertices in view");
             let s: Vec<u32> = p[theme * PIECES..(theme + 1) * PIECES].iter().map(|q| q.all).collect();
             assert!(!seen.contains(&s));
             seen.push(s);

@@ -20,11 +20,11 @@ void main() {
     // Half-metre voxels in four tones, steadier with distance (no shimmer).
     float near = exp(-dist * 0.035);
     float tone = floor(hash(floor(v_cell * 2.0)) * 4.0) / 3.0;
-    vec3 c = v_body * (1.0 + (tone - 0.5) * 0.5 * near);
+    vec3 c = v_body * (1.0 + (tone - 0.5) * 0.6 * near);
     if (v_sky.w > 6.5) {
         // Glints: each voxel of water lights up in its turn.
         float t = fract(hash(floor(v_cell * 1.0)) + v_beat.w);
-        c += v_lit * (0.25 + 1.5 * max(t - 0.6, 0.0));
+        c += v_lit * (0.12 + 2.6 * max(t - 0.6, 0.0));
     } else {
         c += v_lit * (0.85 + 0.15 * tone);
     }
@@ -35,8 +35,8 @@ void main() {
 
     // Into the sky's own colour (sky.frag) before the way ends.
     float y = v_dir.y / dist;
-    float below = smoothstep(0.0, 0.05, -y);
+    float below = smoothstep(0.15, 0.40, -y);
     vec3 sky = FOG + v_sky.rgb * exp(-5.0 * abs(y) * (1.0 + 1.2 * below)) * mix(1.0, 0.45, below);
-    float fog = exp(-dist * 0.022) * (1.0 - smoothstep(44.0, 68.0, dist));
+    float fog = exp(-dist * 0.024) * (1.0 - smoothstep(44.0, 68.0, dist));
     o_col = vec4(mix(sky, c, fog), 1.0);
 }
