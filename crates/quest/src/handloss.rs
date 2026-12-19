@@ -13,17 +13,17 @@ const PAUSED_SECS: f64 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
 pub struct HandLoss {
-    /// When each hand last had tracking, and last fired with one.
+    /// When each hand last had tracking, and last counted as in use.
     seen: [f64; 2],
-    fired: [f64; 2],
+    active: [f64; 2],
     last: f64,
-    /// The hand a 1 HAND run needs has been counted as in use.
-    required: bool,
+    /// The controller a 1 HAND chart needs even after a long rest.
+    required: Option<usize>,
 }
 
 impl Default for HandLoss {
     fn default() -> Self {
-        HandLoss { seen: [f64::NEG_INFINITY; 2], fired: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY, required: false }
+        HandLoss { seen: [f64::NEG_INFINITY; 2], active: [f64::NEG_INFINITY; 2], last: f64::NEG_INFINITY, required: None }
     }
 }
 
@@ -32,18 +32,18 @@ impl HandLoss {
     /// so one that is not there at all pauses the run too, instead of
     /// every shot of the other hand missing for no visible reason.
     pub fn require(&mut self, h: usize, t: f64) {
-        if !std::mem::replace(&mut self.required, true) {
+        if self.required.replace(h) != Some(h) {
             self.seen[h] = t;
-            self.fired[h] = t;
+            self.active[h] = t;
         }
     }
 
     /// One frame of live play at display time `t`. Returns a hand once when
-    /// it is lost; it can be lost again only after firing again.
+    /// lost. Another shot or tracking the required hand re-arms it.
     pub fn update(&mut self, t: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<usize> {
         let gap = t - self.last;
         if gap > PAUSED_SECS && self.last.is_finite() {
-            for v in self.seen.iter_mut().chain(&mut self.fired) {
+            for v in self.seen.iter_mut().chain(&mut self.active) {
                 *v += gap;
             }
         }
@@ -52,11 +52,11 @@ impl HandLoss {
         for h in 0..2 {
             if tracked[h] {
                 self.seen[h] = t;
-                if fired[h] {
-                    self.fired[h] = t;
+                if fired[h] || self.required == Some(h) {
+                    self.active[h] = t;
                 }
-            } else if t - self.seen[h] > LOST_SECS && self.seen[h] - self.fired[h] < IN_USE_SECS {
-                self.fired[h] = f64::NEG_INFINITY;
+            } else if t - self.seen[h] > LOST_SECS && self.seen[h] - self.active[h] < IN_USE_SECS {
+                self.active[h] = f64::NEG_INFINITY;
                 lost = lost.or(Some(h));
             }
         }
@@ -72,6 +72,24 @@ mod tests {
     fn run(l: &mut HandLoss, from: f64, to: f64, tracked: [bool; 2], fired: [bool; 2]) -> Option<(usize, f64)> {
         let frames = ((to - from) * 90.0) as usize;
         (0..frames).map(|i| from + i as f64 / 90.0).find_map(|t| l.update(t, tracked, fired).map(|h| (h, t)))
+    }
+
+    #[test]
+    fn required_hand_stays_in_use_through_rests_and_recovers_without_a_shot() {
+        for h in 0..2 {
+            let mut l = HandLoss::default();
+            l.require(h, 0.0);
+            let mut tracked = [false; 2];
+            tracked[h] = true;
+            assert_eq!(run(&mut l, 0.0, 30.0, tracked, [false; 2]), None);
+            for start in [30.0, 35.0] {
+                let (lost, t) = run(&mut l, start, start + 2.0, [false; 2], [false; 2]).unwrap();
+                assert_eq!(lost, h);
+                assert!((0.98..1.05).contains(&(t - start)));
+                assert_eq!(run(&mut l, t + 0.1, start + 4.0, [false; 2], [false; 2]), None);
+                assert_eq!(run(&mut l, start + 4.0, start + 5.0, tracked, [false; 2]), None);
+            }
+        }
     }
 
     #[test]
