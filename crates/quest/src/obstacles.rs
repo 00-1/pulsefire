@@ -103,14 +103,25 @@ pub fn pan(o: &Obstacle) -> f32 {
     }
 }
 
-/// A hit breaks a few blocks off, ahead and to its side: no flash, and
-/// nothing thrown at the face.
-pub fn crash(o: &Obstacle, head: [f32; 3], out: &mut Vec<Voxel>, cap: usize, t: f64) {
-    let (x, y) = match o.kind {
+/// The side of the view it was on: metres right and up at arm's length.
+fn side(o: &Obstacle) -> (f32, f32) {
+    match o.kind {
         Kind::WallLeft => (-0.6, 0.0),
         Kind::WallRight => (0.6, 0.0),
         Kind::Beam => (0.0, 0.45),
-    };
+    }
+}
+
+/// Where a hit is marked when motion is reduced: its side, `dist` metres out.
+pub fn mark(o: &Obstacle, head: [f32; 3], dist: f32) -> [f32; 3] {
+    let (x, y) = side(o);
+    [head[0] + x * dist / 1.6, head[1] + y * dist / 1.6, head[2] - dist]
+}
+
+/// A hit breaks a few blocks off, ahead and to its side: no flash, and
+/// nothing thrown at the face.
+pub fn crash(o: &Obstacle, head: [f32; 3], out: &mut Vec<Voxel>, cap: usize, t: f64) {
+    let (x, y) = side(o);
     let b = Burst {
         pos: [head[0] + x, head[1] + y, head[2] - 1.6],
         along: [x, y, -0.8],

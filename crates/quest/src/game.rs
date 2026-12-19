@@ -929,7 +929,10 @@ impl Play {
         for hand in 0..2 {
             cues.push(Cue::Haptic { hand, amplitude, ms });
         }
-        if hit {
+        if hit && self.view.reduce_motion {
+            // As for a mine: a still mark, out among the targets.
+            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.judge.arena.head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
+        } else if hit {
             // The colours drain for a moment, as after a mine.
             self.mine_hit = t;
             obstacles::crash(&o, a(self.judge.arena.head), &mut self.particles, MAX_PARTICLES, t);
@@ -2362,6 +2365,27 @@ mod tests {
     use pulsefire_core::chart::Difficulty;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn a_hit_obstacle_throws_blocks_unless_motion_is_reduced() {
+        use pulsefire_core::obstacle::Level;
+        let chart = Song::generate(find("ember-relay").unwrap()).chart(Difficulty::Hard);
+        for calm in [false, true] {
+            let mut p = Play::with_arena(&chart, RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+            p.view.reduce_motion = calm;
+            let o = p.judge.obstacles().list()[0];
+            let mut cues = Vec::new();
+            // Stands still in its way, then one frame after it has passed.
+            for frame in [o.frame, o.frame + i64::from(RATE) / 10] {
+                p.head_input(frame, frame, Some([0.0, 1.6, 0.0]), 5.0, &mut cues);
+            }
+            // Heard and felt either way.
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)));
+            assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), 2);
+            let marks = p.fx.iter().filter(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))).count();
+            assert_eq!((p.particles.is_empty(), marks), (calm, usize::from(calm)), "reduce motion {calm}");
+        }
+    }
 
     #[test]
     fn gaze_point_lies_on_the_shell_along_the_head_forward() {
