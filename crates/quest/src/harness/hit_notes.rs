@@ -125,3 +125,23 @@ fn a_twin_rings_once_on_the_beat() {
     assert_eq!((d.app.hits.tally.late, d.app.hits.tally.cut), (tally.late, tally.cut));
     assert_eq!(d.host.hits, before, "a sound beside the chord");
 }
+
+/// Only the sound moves: a run scores the same with the switch on and off.
+#[test]
+fn the_switch_changes_no_judgement() {
+    let [on, off] = [true, false].map(|on_beat| {
+        std::thread::spawn(move || {
+            let mut d = start(Difficulty::Hard, human(120.0, 5), 30);
+            d.host.on_beat = on_beat;
+            let mut outcomes = Vec::new();
+            for _ in 0..90 * 40 {
+                d.bot_step();
+                outcomes.extend_from_slice(d.app.running().expect("still playing").0.outcomes());
+            }
+            (outcomes, d.app.running().unwrap().0.score.score)
+        })
+    });
+    let (on, off) = (on.join().unwrap(), off.join().unwrap());
+    assert!(on.0.len() > 50);
+    assert_eq!(on, off);
+}
