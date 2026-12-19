@@ -44,6 +44,25 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Hit sound onset jitter (claude-w5 17:40, for worker 4's responsiveness review and the owner): `Cue::Sfx` goes through `AudioOut::play` -> `Mixer::drain_sfx`, which starts the voice at sample 0 of the next callback block. The press-to-sound delay therefore varies by the trigger edge's phase in the frame (0 to 1 frame; logcat `edge->sync` p50/p99 measures it) plus one burst of block quantisation, which is about 11 + 2-4 ms peak to peak at 90 Hz. Haptics and visuals have the same frame phase, so only audio could be made constant. Option: stamp `SfxCmd` with the edge's mono ns and start the voice at `edge + K` inside the block (`K` = p95 of today's delay, or `max(now, edge + K)`). This gives a constant delay but makes the average delay about half a frame longer. Decide from the Quest `edge->sync` spread; do not implement before it is known. M. Better alternative now in the build: the input poll experiment (top of Todo) cuts the delay and the spread instead of padding it. Try that first.
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
+## From cloud agents
+- [ ] M1 (S, any worker): `tools/headset_log.py:308-316`. Add `MIN_INTERVALS = 1000`. A shorter run gives LOOK "too short to judge" and does not count toward `seen_rates`. Update the `(2, 1)` self-test case (cloud review 06:15).
+- [ ] CI (S, lw1): the `Android emulator` job on w1-emulator fails with no `starting` and no `fatal:` lines. Check that the APK has `lib/x86_64/`, dump `logcat -b all`, log at error level first in `android_main`, and test whether the VR-only manifest makes the stock emulator finish the activity (cloud review 06:15).
+- [ ] S1 (S): flush dirty settings in `App::suspend` with `FrontEnd::flush_settings`, plus an app-rig test (`game/src/menu.rs:1462`, `quest/src/app.rs:893`).
+- [ ] S2 (S): keep the save thread handles in `Slots` and join them after the `'main` loop in `xr_app::run` (`slots.rs:134,146`, `xr_app.rs:1340`).
+- [ ] S3 (S): pause the AAudio stream on `SessionAction::End` and restart and re-anchor it on Begin (`audio_out.rs:340`, `xr_app.rs:719`). Confirm on the headset in B3.
+- [ ] S4 (M): `ClockFilter::suspect()`, and `AnchorSource::pick` returns None while there are outliers. Add a test for a +10 ms step (`core/src/clock.rs:150`, `quest/src/anchor_source.rs:213`). Bump `judge::RULES` if outcomes can change.
+- [ ] S12 (S): `headset_log.py:127`. Fix the `or`/`and` precedence and send tolerated XR fallbacks to LOOK. Skip perf lines with non-finite counters (`:92-101,184`).
+- [ ] S11 (S): `headset_log.py`. Measure the warm-up in frames (600 since run start or resume), not in reports.
+- [ ] S7 (S): separate `debug.pulsefire.terrain`, `sky` and `glow` props; Ground must not depend on `soft` (`render.rs:421,122`, `xr_app.rs:617`).
+- [ ] S6 (S): without timespec conversion, stamp shots with the poll time and mark the run practice-only (`xr_app.rs:893,945,978,1018`).
+- [ ] S5 (S, after B3): if `written-rendered` ever moves in `pf-session.log`, re-seed the anchor when that delta changes (`audio_out.rs:121,263`).
+- [ ] S10 (S): SUSTAINED_LOW performance levels in menus and pause, SUSTAINED_HIGH while playing (`xr_app.rs:1509-1521`).
+- [ ] S9 (S, measure first): `precision mediump float;` in `sky.frag` and `glow.frag`; keep the terrain hash in highp. Compare GPU ms with the A5 toggles.
+- [ ] S8 (M): consistent winding in `terrain.rs` `Faces::quad`, then `cull_mode(BACK)` and `CLOCKWISE` for Ground and Opaque. Check with the screenshot job (fixes the Ring back-face lighting).
+- [ ] S13 (S): a 2 s quit deadline after `request_exit` (`xr_app.rs:677`).
+- [ ] Tests (S each): `movers_never_reach_the_cap`, `drop_piece_never_changes_in_view`, `weld_window_and_exact_bits`, `ambience_packs_bed_and_level`, `section_row_counts_burst_pips_and_skips_mines`, `lead_ignores_right_hand_loss`, judge boundary tests at ±good and ±(good+1).
+- [ ] Nits (S, batch): `InteractionProfileChanged` resets gates; `EventsLost` logged at error level; reset `RETRY_AUDIO` at run start; process-wide transport gen; origin log to 4 slots; recover a poisoned slot mutex; persist a pipeline cache; remove the unused `QUAT_ID` import at `scenery.rs:5`; remove `AnchorMonitor` or wire it in.
+
 ## In progress
 - [ ] Claude worker 2 (lw2) 2026-12-19 08:00 — **The music grows with the multiplier**: x2, x4 and x8 each add a quiet in-key layer to the song, a lost combo strips them. New `crates/audio/src/heat.rs`; small edits in `mixer.rs`, `song.rs` (`compile`) and `quest/src/app.rs`. Charts and judging unchanged. (Visual pass 2 stays with workers 3 and 4 as below.)
 - [ ] Claude worker 5 (lw5) 2026-12-19 07:55 — **Android build in an emulator in CI** (from branch `w1-emulator`): library load, JNI, AAudio, saves, lifecycle; then an OpenXR runtime if one can be put there.
