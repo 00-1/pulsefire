@@ -178,12 +178,25 @@ fn lesson_demos(cam: &mut Camera, out: &Path) {
     use pulsefire_game::tutorial::{stage_chart, Stage};
     const RATE: u32 = 48_000;
     let hands = [HandPose::default(); 2];
-    for (stage, name, secs) in [(Stage::Twins, "demo-twin", 0.2), (Stage::Bursts, "demo-burst", 0.9), (Stage::Mines, "demo-mine", 0.35)] {
+    use pulsefire_core::judge::{Form, Target};
+    type Pick = fn(&Target) -> bool;
+    let shots: [(Stage, &str, f64, Pick); 5] = [
+        (Stage::Twins, "demo-twin", 0.2, |_| true),
+        (Stage::Bursts, "demo-burst", 0.9, |_| true),
+        (Stage::Tough, "demo-cross", 0.08, |t| matches!(t.form, Form::Shard { first: false })),
+        (Stage::Tough, "demo-guard", 0.08, |t| matches!(t.form, Form::Guard { .. })),
+        (Stage::Mines, "demo-mine", 0.35, |t| t.kind == NoteKind::Mine),
+    ];
+    for (stage, name, secs, pick) in shots {
         let mut play = Play::new(&stage_chart(stage, 4), RATE, [0.0, 1.6, 0.0]);
         play.view.demo = stage.demo();
-        let due = play.judge.targets().iter().find(|t| stage != Stage::Mines || t.kind == NoteKind::Mine).unwrap().frame;
+        let due = play.judge.targets().iter().find(|t| pick(t)).unwrap().frame;
         let frame = due - (secs * f64::from(RATE)) as i64;
         let mut scene = Scene::default();
+        // Age out the earlier misses before capturing a later TOUGH shot.
+        if stage == Stage::Tough {
+            play.update(frame - 4_800, 0.0, &mut Vec::new());
+        }
         // Twice, so that a shot fired by the first is 50 ms old.
         for (at, t) in [(frame - 2_400, 1.0), (frame, 1.05)] {
             play.update(at, t, &mut Vec::new());
