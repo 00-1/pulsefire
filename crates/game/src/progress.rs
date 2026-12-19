@@ -272,7 +272,7 @@ pub struct Progress {
     pub new_best: bool,
     /// Score against the best one before this run; None on a first run
     /// or when nothing was scored before.
-    pub score_diff: Option<i64>,
+    pub score_diff: Option<i128>,
     pub stars_gained: u32,
     /// Indices of songs that became playable.
     pub songs_unlocked: Vec<usize>,
@@ -314,7 +314,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
         assist: r.assist,
     };
     let mut new_best = false;
-    let score_diff = p.record(song.id, r.difficulty).filter(|o| o.score > 0).map(|o| r.score as i64 - o.score as i64);
+    let score_diff = p.record(song.id, r.difficulty).filter(|o| o.score > 0).map(|o| i128::from(r.score) - i128::from(o.score));
     match p.record_mut(song.id, r.difficulty) {
         None => {
             new_best = r.score > 0 || r.cleared();
@@ -441,6 +441,32 @@ pub(crate) mod tests {
             modifier: Modifier::None,
             sections: Vec::new(),
             aim: AimPlot::default(),
+        }
+    }
+
+    #[test]
+    fn legacy_bests_compare_exactly_across_the_signed_boundary() {
+        let songs = songs();
+        let d = Difficulty::Hard;
+        let mut seed = 17u64;
+        let mut next = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            seed
+        };
+        for (old, score) in [(1 << 63, 1), (u64::MAX, 0), (1, u64::MAX), (0, 0)]
+            .into_iter()
+            .chain((0..128).map(|_| (next(), next())))
+        {
+            // v1 before the assist field. A damaged counter must not wrap.
+            let text = format!("pulsefire-profile 1\nbest glasswork hard 7 {old} 9612 S 1 0 4294967295 3\n");
+            let mut p = Profile::parse(&text).unwrap();
+            let result = record_result(&mut p, &songs, &run(1, d, Grade::S, score, false));
+            assert_eq!(result.score_diff, (old > 0).then_some(i128::from(score) - i128::from(old)));
+            assert_eq!(result.new_best, score > old);
+            let saved = Profile::parse(&p.to_text()).unwrap();
+            let best = saved.record("glasswork", d).unwrap();
+            assert_eq!((best.score, best.plays), (score.max(old), u32::MAX));
+            assert_eq!(best.chart_hash, if score > old { 1 } else { 7 });
         }
     }
 
