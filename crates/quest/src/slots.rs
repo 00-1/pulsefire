@@ -121,15 +121,16 @@ impl Slots {
         let mut hidden = [false; PLAYERS];
         let profiles = std::array::from_fn(|n| {
             let path = dir.join(player_file(n, "profile.txt"));
-            let (p, note) = profile::load(&path);
-            log::info!("profile {}: {note:?}", path.display());
-            writable[n] = note.saves_allowed();
-            if !writable[n] {
-                log::warn!("profile kept as is; progress this session will not be saved");
-                return p;
-            }
             match clear::resume(&path) {
-                Ok(false) => p,
+                Ok(false) => {
+                    let (p, note) = profile::load(&path);
+                    log::info!("profile {}: {note:?}", path.display());
+                    writable[n] = note.saves_allowed();
+                    if !writable[n] {
+                        log::warn!("profile kept as is; progress this session will not be saved");
+                    }
+                    p
+                }
                 Ok(true) => Profile::default(),
                 Err(e) => {
                     log::error!("player {} clear pending: {e}", n + 1);

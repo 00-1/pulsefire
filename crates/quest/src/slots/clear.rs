@@ -45,6 +45,22 @@ pub(super) fn finish(path: &Path) -> io::Result<()> {
 pub(super) fn resume(path: &Path) -> io::Result<bool> {
     let interrupted = pending(path)?;
     if interrupted {
+        // Ordinary profile loading can repair or move the file. Inspect
+        // only its header before archiving the original bytes. A newer
+        // format must wait for its own build, with replays still hidden.
+        match fs::File::open(path) {
+            Ok(file) => {
+                use io::BufRead;
+                let header = io::BufReader::new(file).lines()
+                    .find(|line| !line.as_ref().is_ok_and(|s| s.trim().is_empty()))
+                    .transpose()?
+                    .ok_or_else(|| io::Error::other("missing profile header"))?;
+                pulsefire_game::Profile::parse(&header)
+                    .map_err(|_| io::Error::other("unknown profile header"))?;
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
         finish(path)?;
     }
     Ok(interrupted)
@@ -97,6 +113,42 @@ mod tests {
         let (ready, _) = Slots::open(dir.clone());
         assert!(ready.writable(0));
         assert!(!pending(&dir.join("profile.txt")).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_clear_hides_replays_when_the_profile_is_too_new() {
+        let dir = std::env::temp_dir().join(format!("pf-archive-{}", std::process::id()));
+        let path = dir.join("p2/profile.txt");
+        let marker = path.with_extension("clearing");
+        let name = "p2/replays/glasswork-easy.pfr";
+        let future = b"pulsefire-profile 99\n";
+        profile::write_atomic(&path, future).unwrap();
+        profile::write_atomic(&marker, INTENT).unwrap();
+        profile::write_atomic(&dir.join(name), b"old").unwrap();
+        let (slots, loaded) = Slots::open(dir.clone());
+        assert!(!slots.writable(1));
+        assert_eq!(fs::read(&path).unwrap(), future);
+        assert!(pending(&path).unwrap());
+        assert!(loaded.replays.is_empty() && slots.replay_reader(name)().is_none());
+        assert!(dir.join(name).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_clear_archives_before_repair() {
+        let dir = std::env::temp_dir().join(format!("pf-damaged-{}", std::process::id()));
+        let path = dir.join("profile.txt");
+        let marker = path.with_extension("clearing");
+        profile::write_atomic(&marker, INTENT).unwrap();
+        // A compatible build can finish even with a damaged body. Archive
+        // the actual cleared file before ordinary startup repairs it.
+        let damaged = b"pulsefire-profile 1\n\xff";
+        profile::write_atomic(&path, damaged).unwrap();
+        let (slots, _) = Slots::open(dir.clone());
+        assert!(slots.writable(0));
+        assert_eq!(fs::read(path.with_extension("cleared")).unwrap(), damaged);
+        assert!(!marker.exists());
         fs::remove_dir_all(dir).unwrap();
     }
 }
