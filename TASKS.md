@@ -8,7 +8,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Next without a headset, in order** (details in the entries below):
 1. Silent XR exits: no change needed for now. In [12 emulator runs](docs/research/lw1-20261219-1625.md) all 48 closes ended cleanly, the slowest 665 ms after the close began. Reopen if “closed under a silent runtime” fails again. A close forced during a visible draw is still untested.
 2. Keep main green when cloud patches are harvested (S): the harvester marks red builds after the fact, and be17044 left `app-soak` red for every worker. Run `bash tools/app_soak.sh soak` (about a minute once built) on a harvested patch that touches `crates/quest` before it is pushed.
-3. [M-MASTER](docs/plans/cloud-20261219-1652.md): B4 (left and right colours in Easy's last drop, S) is the one item still free. It touches `audio/src/song.rs`, so wait for lw4's B3 and B5.
+3. [M-MASTER](docs/plans/cloud-20261219-1652.md): B2 (Moth Parade to 118 BPM, Salt Radio to 92, S), then B4 (left and right colours in Easy's last drop, S) are free. Both touch `audio/src/song.rs`, so wait for lw4's B3 and B5.
 4. Waiting for the owner's call: the setlist order (B1) and a miss costing one multiplier step instead of all (C2).
 
 - [ ] After the owner has played for bullseyes and looked at the sun (end of pass C; S, any worker): set `BULLSEYE` in `core/src/judge.rs` (bump `RULES`), and `SUN_REST` and `SUN_FLASH` in `quest/src/show.rs`.
