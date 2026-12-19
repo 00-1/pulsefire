@@ -736,6 +736,8 @@ mod tests {
                 continue;
             }
             assert_eq!(r.obstacles, (total - 1, total));
+            assert!(dodge::check_rays(&d, &replay) > 0, "no presses during dodges");
+            assert!(replay.poses.iter().any(|p| p.head.is_some_and(|h| h.pos.y < HEAD[1] - 0.18)));
         }
     }
 
@@ -824,6 +826,7 @@ mod tests {
             assert_eq!((replay.header.input_offset_ms, replay.header.visual_offset_ms), (input, visual));
             assert_eq!(replay.arena().head, arena.head);
             assert!(replay.arena().seated && replay.arena().speed_pct == arena.speed_pct);
+            assert!(dodge::check_rays(&d, &replay) > 0, "no presses during dodges");
             // Ghost blasters must follow the seated hands, including the absent right controller.
             assert!(!replay.poses.is_empty());
             for pose in &replay.poses {
@@ -1059,5 +1062,7 @@ mod start_tests {
 
 #[cfg(test)]
 mod daily;
+#[cfg(test)]
+mod dodge;
 #[cfg(test)]
 mod interruption;
