@@ -29,6 +29,7 @@ mod rest;
 mod scoring;
 mod shed;
 mod split;
+mod startle;
 mod topple;
 mod torn;
 pub(crate) mod swoop;
@@ -697,6 +698,8 @@ pub struct Play {
     torn: Vec<torn::Torn>,
     /// Missed creatures getting away (`escape.rs`).
     fleeing: Vec<escape::Fleeing>,
+    /// Hits the creatures around them flinch from (`startle.rs`).
+    startles: Vec<startle::Startle>,
     /// Holds just dropped, falling apart (`aftermath.rs`).
     dropped: Vec<aftermath::Dropped>,
     fx: Vec<Fx>,
@@ -820,6 +823,7 @@ impl Play {
             topples: Vec::with_capacity(topple::MAX_TOPPLES),
             torn: Vec::with_capacity(torn::MAX_TORN),
             fleeing: Vec::with_capacity(escape::MAX_FLEEING),
+            startles: Vec::with_capacity(startle::MAX_STARTLES),
             dropped: Vec::with_capacity(aftermath::MAX_DROPPED),
             fx: Vec::with_capacity(MAX_FX),
             combo_swell: f64::MIN,
@@ -1307,6 +1311,7 @@ impl Play {
         self.topples.retain(|s| s.at(t_now).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
         self.fleeing.retain(|f| f.at(t_now).is_some());
+        self.startles.retain(|s| s.live(t_now));
         self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
     }
@@ -1669,6 +1674,8 @@ impl Play {
                 self.hit_glow = t;
                 self.hit_window.take();
             }
+            // The creatures around it flinch, further from a mine's blast.
+            self.startle(p, if o.judgement == Judgement::MineHit { startle::MINE_REACH } else { startle::REACH }, t);
             // A mine goes off its own way: the X blows apart along its thorns.
             if o.judgement == Judgement::MineHit {
                 self.blow_mine(o, variant, t);
@@ -2006,6 +2013,7 @@ impl Play {
                         beat: (!calm).then_some(beat),
                         id: tg.id,
                     };
+                    let st = startle::flinch(&self.startles, st, head, t);
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
