@@ -8,7 +8,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Next without a headset, in order** (details in the entries below):
 1. Compare silent XR exits during a visible draw and after a hidden frame. [Android can leave only 129 ms at Destroy](docs/reviews/astra1-20261219-1140.md#1-high--android-can-kill-the-game-during-final-audio-and-xr-teardown). The 20 ms XR wait leaves more time for teardown. Check `logcat.txt` first if `silent-close.stacks` says the process is gone.
 2. `cargo clippy -- -D warnings` in CI, once the warnings are fixed. Run `cargo fmt` only when no other worker has edits open.
-3. Three icon-plus-number missions per chart (P5 in the cloud plan).
 
 - [ ] Pause buttons (S, [12:28 review §3](docs/reviews/astra4-20261219-1228.md#3-medium--a-button-can-undo-a-pause-before-the-panel-appears)). Carry A/X and B/Y press times through MenuGates and frame/poll4 input. A press between sync and the first pause picture must leave PAUSED up. Test the first fresh press after it too.
 - [ ] Stale bests (S, [12:28 review §4](docs/reviews/astra4-20261219-1228.md#4-medium--song-select-repeatedly-offers-a-rejected-best)). After the worker rejects an old chart, hide that slot's REPLAY until replacement. Keep transient read errors retryable, retain the score and leave Results playback alone. Test a relaunch after the chart changes.
@@ -230,6 +229,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Codex Cloud `charts`: "Space downbeat twins across songs and fit them to nearby taps" did not land (git am --3way onto the newest origin/main failed). Patch kept on the Z240: codex-cloud/failed/1219-0853-charts.patch. Redo it on current main if still wanted.
 
 ## In progress
+- Claude worker 2 (lw2) 16:05 UTC: (1) mend the red `an_enemy_breaks_into_its_own_colours` test on main; (2) three icon-plus-number missions per chart (P5 / M-RETURN C1), files: crates/game/src/{missions.rs,progress.rs,profile.rs,menu.rs,icon.rs,menu/results_*.rs,menu/rewards.rs}, crates/quest/src/app.rs (result hook)
 - OWNER PRIORITY ENEMIES PASS, biome follow-ups
   - Astra 3 12:31 UTC: Salt Radio’s snow creatures and armoured radio boss with beat-driven motion, files: crates/quest/src/{enemies/salt.rs,enemies.rs (Salt Radio hooks),bin/screenshot.rs (Salt Radio enemy views)}, docs/LOOK.md (Salt Radio)
 - Review and fixes since the 12:03 review, pause and resume
