@@ -208,6 +208,10 @@ const KICK_DUCK: f32 = 0.55;
 const KICK_DUCK_SECS: f32 = 0.09;
 /// Music is rendered in chunks of at most this many frames (send scratch size).
 pub const MAX_CHUNK: usize = 1024;
+
+// One millisecond of output at 48 kHz. Only the final feedback pass
+// needs this granularity, leaving music synthesis in long runs.
+const PICKUP_FRAMES: usize = 48;
 /// Time constant of the declick tail left by a cut (`Mixer::seek`).
 const DECLICK_SECS: f32 = 0.002;
 /// Time constant of a song layer's fade when the multiplier that brought it
@@ -726,11 +730,11 @@ impl Mixer {
     /// Render interleaved stereo into `out` (len = 2 * frames). Real-time
     /// safe: no allocation, locking or I/O.
     pub fn render(&mut self, out: &mut [f32]) {
-        self.render_block(out, || {});
+        self.render_block(out, |_| {});
     }
 
     // Tests can publish at a deterministic point without racing the mixer.
-    fn render_block(&mut self, out: &mut [f32], after_music: impl FnOnce()) {
+    fn render_block(&mut self, out: &mut [f32], mut before_pickup: impl FnMut(usize)) {
         out.fill(0.0);
         // Keep the original pickup for queue headroom and voice seed order.
         let mut remaining = crate::queue::CAPACITY;
@@ -851,11 +855,31 @@ impl Mixer {
         self.ambience.render_add(out, bed, level * music_target);
         // No SFX samples have been written yet. A press during music or
         // ambience synthesis can still start at sample zero of this buffer.
-        after_music();
+        before_pickup(0);
         self.drain_sfx(&mut remaining);
         // A warning belongs to the exact song sample but uses SFX volume,
-        // high-pass and voice limits. Only split the SFX bus on those blocks.
+        // high-pass and voice limits. Keep pickups aligned to the callback
+        // even when a warning splits a chunk. Finish clipping each chunk
+        // before polling again so arrivals during limiting also get in.
         let mut start = 0;
+        let mut finish_to = |m: &mut Self, end: usize| {
+            let mut active = false;
+            while start < end {
+                let step = 2 * PICKUP_FRAMES;
+                if start != 0 && start % step == 0 {
+                    before_pickup(start / 2);
+                    m.drain_sfx(&mut remaining);
+                }
+                let next = end.min(start + step - start % step);
+                let chunk = &mut out[start..next];
+                active |= m.sfx.iter().any(|v| v.active);
+                m.render_sfx(chunk, sfx_target, active);
+                for s in chunk {
+                    *s = soft_clip(*s);
+                }
+                start = next;
+            }
+        };
         if let Some(first) = warnings {
             for i in first..self.next {
                 let e = self.events[i];
@@ -865,10 +889,7 @@ impl Mixer {
                     continue;
                 }
                 let at = 2 * (e.frame - first_frame).max(0) as usize;
-                if start < at {
-                    self.render_sfx(&mut out[start..at], sfx_target);
-                    start = at;
-                }
+                finish_to(self, at);
                 if let Some(slot) = self.sfx_slot(sfx) {
                     // This deterministic whistle needs no random seed. Leave
                     // the serial used for instrument timbres unchanged.
@@ -877,19 +898,16 @@ impl Mixer {
                 }
             }
         }
-        self.render_sfx(&mut out[start..], sfx_target);
+        finish_to(self, 2 * frames as usize);
         self.stream += frames;
-        for s in out.iter_mut() {
-            *s = soft_clip(*s);
-        }
     }
 
-    fn render_sfx(&mut self, out: &mut [f32], sfx_target: f32) {
+    fn render_sfx(&mut self, out: &mut [f32], sfx_target: f32, active: bool) {
         // Feedback rides on top, unaffected by pause and the music filter.
         // A faded voice can leave the biquad ringing. Feed it silence in
         // subsequent callbacks, for at most 20 ms (960 frames at 48 kHz).
         // Check both delays on both channels to avoid stopping at a zero crossing.
-        let active = self.sfx.iter().any(|v| v.active);
+        // Keep filtering through the original segment if a voice ends mid-chunk.
         let samples = if active {
             self.drain_frames = self.rate as usize / 50;
             out.len()
@@ -902,22 +920,15 @@ impl Mixer {
         };
         if samples > 0 {
             // Render SFX into scratch so the settings volume can ramp.
-            let mut done = 0;
-            while done < samples {
-                let len = (samples - done).min(self.send.len());
-                let scratch = &mut self.send[..len];
-                scratch.fill(0.0);
-                for v in self.sfx.iter_mut() {
-                    v.render_add(scratch, self.dt);
-                }
-                self.sfx_hp.process(scratch);
-                let mut g = self.gains[1];
-                ramp_gain(scratch, &mut g, sfx_target, 1.0);
-                self.gains[1] = g;
-                for (o, s) in out[done..done + len].iter_mut().zip(scratch.iter()) {
-                    *o += s;
-                }
-                done += len;
+            let scratch = &mut self.send[..samples];
+            scratch.fill(0.0);
+            for v in self.sfx.iter_mut() {
+                v.render_add(scratch, self.dt);
+            }
+            self.sfx_hp.process(scratch);
+            ramp_gain(scratch, &mut self.gains[1], sfx_target, 1.0);
+            for (o, s) in out.iter_mut().zip(scratch.iter()) {
+                *o += s;
             }
         }
         if !active && (samples == 0 || self.drain_frames == 0) {
@@ -1300,7 +1311,7 @@ mod tests {
                         }
                     };
                     publish(1);
-                    m.render_block(&mut out[..2 * n], || publish(2));
+                    m.render_block(&mut out[..2 * n], |at| if at == 0 { publish(2) });
                     publish(3);
                     m.render(&mut out[2 * n..]);
                     out
@@ -1316,13 +1327,44 @@ mod tests {
     }
 
     #[test]
+    fn feedback_during_effects_uses_the_next_unwritten_chunk() {
+        for n in [96, 192, 257, 480] {
+            for cue in [Sfx::Shot, Sfx::HitPerfect] {
+                let run = |arrival| {
+                    let q = Arc::new(SfxQueue::new());
+                    let mut m = Mixer::new(48_000, q.clone());
+                    let mut out = vec![0.0; 4 * n];
+                    m.render_block(&mut out[..2 * n], |at| {
+                        if at == arrival {
+                            assert!(q.push(sfx(cue, 0)));
+                        }
+                    });
+                    if arrival == n {
+                        assert!(q.push(sfx(cue, 0)));
+                    }
+                    m.render(&mut out[2 * n..]);
+                    out
+                };
+                let immediate = run(0);
+                let deferred = onset(&run(n));
+                for at in (48..n).step_by(48) {
+                    let actual = run(at);
+                    assert_eq!(deferred - onset(&actual), n - at);
+                    assert_eq!(actual[2 * at..], immediate[..4 * n - 2 * at]);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn both_pickups_share_one_budget_even_on_voice_overflow() {
         let q = Arc::new(SfxQueue::new());
         let mut m = Mixer::new(48_000, q.clone());
         for _ in 1..crate::queue::CAPACITY {
             assert!(q.push(sfx(Sfx::Shot, 0)));
         }
-        m.render_block(&mut [0.0; 384], || {
+        m.render_block(&mut [0.0; 384], |at| {
+            if at != 0 { return; }
             assert!(q.push(sfx(Sfx::Shot, 1)));
             assert!(q.push(sfx(Sfx::Shot, 2)));
         });
