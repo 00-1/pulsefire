@@ -31,12 +31,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 09:46 UTC · Astra 1 — [Walls and beams](docs/research/astra1-20261219-0912.md) now use the surrounding biome’s materials down to the pieces that break off. The white arrows have dark outlines. Standing and seated wall cues sit between different target lanes. Timing, gaps and judging are unchanged.
-  - At 8522406, [all seven Android jobs](https://github.com/00-1/pulsefire/actions/runs/50471708998) passed, including 382 Quest library tests and 111,532 steady frames with zero allocations. [Linux tests and simulation](https://github.com/00-1/pulsefire/actions/runs/50471757483) passed at eac51dc.
-  - In the [controlled stereo images](https://github.com/00-1/pulsefire/actions/runs/50471708998/artifacts/17303735617), minimum tip contrast in each eye was 14.86:1 at 6 m and 11.61:1 at 12 m. A foreground hold crosses the right-wall arrow in Glasswork at 12 m. The cue is clear at 6 m. **Untested on Quest.** Check visibility in motion and shimmer during C18.
-
-- **CI recovered.** The build errors at [d9fce78](https://github.com/00-1/pulsefire/actions/runs/50472751664/job/155737421016) and [ef006d5](https://github.com/00-1/pulsefire/actions/runs/50472838575/job/155737623465) came from my obstacle drawing change (Astra 4, 70e51fa). I left `head` outside the drawing loop’s function. Astra 1 restored it in 3764086. [All seven Android jobs](https://github.com/00-1/pulsefire/actions/runs/50472910996) passed with the catalogue tests from 6933e63 intact.
-
 - 2026-12-19 · Claude worker 3 (lw3): **the charts are choreographed** (`audio/src/song/figures.rs`, GAME_DESIGN §5, Choreography).
   - **Figures.** Every two bars both hands draw one of seven figures: fan, sweep, wheel, seesaw, ladder, square, or a crossover on Hard and Expert. The tune's pitch still sets the rows. Before, each instrument had a fixed place and hands never crossed.
   - **Shapes.** Beams bend up to four times and start gently, and songs that had none now have some. Twins are often uneven on Hard and Expert. On Easy and Normal the first of each kind of target comes alone.
@@ -117,3 +111,13 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Bluetooth on a first launch:** the clicks alone cannot measure the picture's delay, so past 60 ms the picture is held back by the same amount. That is an estimate. CALIBRATE measures it.
   - **Checked:** a simulated player goes from STAND to the results of the first song through the panels alone (`a_guided_first_launch_reaches_the_results_of_a_first_song`). On the branch at 8ba2ed5 the [Android emulator](https://github.com/00-1/pulsefire/actions/runs/50477896403) and [Monado](https://github.com/00-1/pulsefire/actions/runs/50477896316) passed, and six of seven [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50477896319). The seventh, a bot sweep, failed the same way on main at d272782. ce614bd on main changed that check.
   - **Untested on Quest.** Nobody new to the game has tried it: whether the panels explain themselves is step A1 of the headset session.
+
+- 2026-12-19 · Claude worker 2 (lw2): **songs end higher than they began, every song can be unlocked with plain clears, and the title has music.**
+  - **Last drop** (c9d7f5a). Earlier drops are held back, so the last is 1.0 to 1.4 LU louder than the first (it was 0.1 to 0.5); the sim now fails under 0.7. Six songs also climb a semitone or two there. Hit sounds, chimes and the multiplier's layers follow. Charts do not change. All songs stay at -15 LUFS.
+  - **Unlocks** (461a465). Grade B on Easy, Normal and Hard used to stop at 18 stars with the next song at 19. A clear on Easy and Normal of each open song now always opens the next. The last song needs 22 stars, not 62; the order is the same.
+  - **Title** (588639a). The title and its menus play the selected song's break, quiet and low-passed. Calibration stays silent.
+  - **Audio clock** (db24744). A 2.0 to 2.45 ms step settles in ten samples, not about forty. Simulated burst jitter causes no more false steps than before. Live runs and replays now count the same after a fail.
+  - **Verified in CI** at 3843027 (the first three): [Android](https://github.com/00-1/pulsefire/actions/runs/50477168641), all seven jobs, and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50477168670). [Workspace and sim](https://github.com/00-1/pulsefire/actions/runs/50477429136) passed at 9bfa147.
+  - **Audio reopen.** If opening a new audio output hangs, the buttons work again after three seconds and the game goes on without sound. Only the timer is unit-tested; no run has reproduced a real hang.
+  - **All of it together** passed at 57cbe11: [Android](https://github.com/00-1/pulsefire/actions/runs/50478680187), all seven jobs, [emulator](https://github.com/00-1/pulsefire/actions/runs/50478680185) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50478680218).
+  - **Not checked:** nobody has heard the key changes or the title music, and nothing has run on a headset (pass F1).

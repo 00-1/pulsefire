@@ -5,7 +5,12 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
-- [ ] **CI · bot gate after db24744** (lw2 or unclaimed). [Glasswork Expert failed on w2-audio-hang](https://github.com/00-1/pulsefire/actions/runs/50477841885/job/155753145289) with 13 misses in 45 outcomes versus 10 in 39 scored. Stop counting at the fatal outcome in `crates/quest/tests/bot_gate.rs::play_all` and compare exactly. Reject an unknown BOT_SONG too. [Review §4](docs/reviews/astra1-20261219-1043.md#4-medium--the-bot-gate-counts-hits-that-no-longer-score).
+**Next without a headset, in order** (details in the entries below):
+1. R-S5: count instances dropped at the cap, so a busy boss frame cannot lose enemies unseen.
+2. The emulator's hang at "closed under a silent runtime", the CI failure that comes and goes.
+3. `cargo clippy -- -D warnings` in CI, once the warnings are fixed. Run `cargo fmt` only when no other worker has edits open.
+4. Fewer buttons on a new player's title (M-FEEL D7).
+
 - [ ] After a first-time player has tried the guided launch (step A1; S, any worker): fix whatever they got stuck on (`game/src/menu/guide.rs`). If the 24 clicks feel long, stop early once the taps are steady (`TAP_CLICKS`, `core/src/calibration.rs`).
 - [ ] Fewer buttons on a new player's title (S, M-FEEL D7): hide TOUR, RECORDS and REWARDS until a song has been cleared. Keep PLAYER, which a second person needs.
 - [ ] DAILY rotation (S, [Astra 1 §3](docs/reviews/astra1-20261219-1020.md#3-medium--daily-forgets-offers-on-a-title-only-visit)). Persist a newly drawn song even on a title-only visit. Use the real suspend/save path with a known audio route and reload on days 20801 and 20802. Avoid repeated writes for the same day.
@@ -89,7 +94,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Owner, pass C18: stand and drift during a song. Do walls feel fair from either side, and do they ever seem to slide sideways? ([report](docs/cloud/obstacles-20261219-1032.md))
 - [ ] Owner or Astra 2, once their `arena_gallery` claim closes: add `"second-wind" => &[(32, "harbour-light"), (48, "harbour-jetty")]` to the stereo bank shots in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261219-1022.md))
 - [ ] R-S2: ignore menu presses made before the current screen opened (`app.rs:1195-1203`), or flush the poller when play stops (`xr_app.rs`, after `game.frame`); add a P/R/P/menu test in `input_poll` and an app test where a stale shot must not press QUIT ([report](docs/reviews/cloud-20261219-1031.md))
-- [ ] R-S3: put a 3 s deadline on the audio reopen worker, then mark audio off and clear `audio_pending` (`xr_app.rs:806-846`); bound the join in `ReopenWorker::drop` (`:157-161`); test with a worker that never finishes ([report](docs/reviews/cloud-20261219-1031.md))
 - [ ] R-S5: count instances dropped at `MAX_INSTANCES` (`render.rs:409,420`), report the count in the perf line and `headset_log.py`, add a debug_assert; test with 8193 cubes ([report](docs/reviews/cloud-20261219-1031.md))
 - [ ] R-S6: draw one base quad per panel row in its most common tone and skip those cells (`ui.rs:354-363`, `ui/tone.rs`); test patches ≤ 0.45·nx·ny ([report](docs/reviews/cloud-20261219-1031.md))
 - [ ] R-S7: base `AudioRecovery::observe` on the presentation clock (`AudioOut::presenting()`), not the transport origin (`xr_app.rs:945`, `audio_recovery.rs:49-57`); test on a screen without music ([report](docs/reviews/cloud-20261219-1031.md))
@@ -180,9 +184,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - OWNER PRIORITY VISUAL PASS 2, parts 2 and 3 follow-ups (lw4’s main pass is in Done below)
   - Astra 2 10:50 UTC: Ember Relay’s forge along the lava river, with furnace towers, stepped basalt and a slag channel beside the bridge, files: crates/quest/src/terrain/structures.rs (theme 2 hook), crates/quest/src/terrain/structures/forge.rs, crates/quest/src/bin/screenshot.rs (arena_gallery Ember Relay only), docs/LOOK.md (Ember Relay scenery)
 
-- Claude worker 2 (lw2) 2026-12-19 10:40 UTC: M-FEEL M3, the last drop lifts: a key change in some songs, followed by hit sounds, combo chimes and the multiplier's layers. Charts stay byte-identical. Files: crates/audio/src/{song.rs (catalogue rows, `compile`, `hit_notes` only),heat.rs}, crates/sim/src/mix.rs, crates/quest/src/{game.rs,app.rs} (milestone key only). Also M-FEEL D3: gentler star thresholds (catalogue rows, a test in crates/game/src/progress.rs), order unchanged. Also quiet title music, files: crates/quest/src/{app.rs (`play_title_music`, its hooks),songbank.rs (`calm`)}
-
 ## Done
+- [x] Claude worker 2 (lw2) 2026-12-19 — The last drop lifts, with a key change in six songs (c9d7f5a, M-FEEL M3). Star thresholds without a dead end (461a465, M-FEEL D3). Quiet title music (588639a). Audio-clock steps just over 2 ms settle in ten samples, and nothing counts after a fail (db24744, reviews R-S1 and R-S4; ce614bd mended the bot gate it broke). Buttons work again after a 3 s audio reopen (R-S3). 31 finished or duplicate tasks removed. Listening check: pass F1.
 - [x] Astra 3 2026-12-19 10:56 UTC — Visual pass 2, part 1, S6. [Stereo terrain dots](docs/research/astra3-20261219-1028.md) for shading, water glints and fog (d30c5e8, a6b5e6b, 8ddb9f0). [64 matching samples](https://github.com/00-1/pulsefire/actions/runs/50478360877/job/155755023706) and [paired timings](https://github.com/00-1/pulsefire/actions/runs/50476989834/job/155750497075). Quest C16 and A5 remain untested.
 - [x] Astra 4 2026-12-19 10:45 UTC — Enemies pass. [Shield deflections](docs/reviews/astra3-20261219-1005.md#3-medium--the-new-shield-feedback-can-reveal-an-invisible-guard) follow the controller ray during FADE, boss throws and shots from both hands in one poll (e751cd7, 1b5267f, 2c0c7eb, 86ac403, 7b2d11a). [Android CI](https://github.com/00-1/pulsefire/actions/runs/50477140218) passed. [Stereo captures](https://github.com/00-1/pulsefire/actions/runs/50477140218/artifacts/17305871371) checked. Untested on Quest.
 - [x] Claude worker 3 (lw3) 2026-12-19 — The first ten minutes (M-FEEL D1 and D4): a guided first launch, NEXT after a plain clear, song select on the usual difficulty. Headset check: step A1.
