@@ -948,7 +948,15 @@ impl Song {
                     if sec == Drop {
                         for beat in 0..4 {
                             if beat == open_hat_beat || lift {
-                                push(t0 + beat * BEAT + BEAT / 2, Instr::OpenHat, 0, 0.5, S16, sec, 0);
+                                // On the lift, let the longer wash follow the closed accents.
+                                let vel = if lift && !spec.tutorial {
+                                    let accent = |bar| hats::velocity(&spec, bar, beat * 4 + 2, false);
+                                    let vel = 0.5 + 0.2 * (accent(bar_in_sec) - accent(bar_in_sec ^ 1));
+                                    if fill && beat == 3 { vel * 0.5 } else { vel }
+                                } else {
+                                    0.5
+                                };
+                                push(t0 + beat * BEAT + BEAT / 2, Instr::OpenHat, 0, vel, S16, sec, 0);
                             }
                         }
                     }
