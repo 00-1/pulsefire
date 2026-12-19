@@ -102,6 +102,11 @@ impl Feel {
 pub struct Hook(pub [&'static [(u8, i32, u8)]; 4]);
 
 impl Hook {
+    /// Lowest and highest degree.
+    fn span(&self) -> (i32, i32) {
+        self.0.iter().flat_map(|b| b.iter()).fold((i32::MAX, i32::MIN), |(lo, hi), n| (lo.min(n.1), hi.max(n.1)))
+    }
+
     /// Emit one bar: `f(tick, degree, length, velocity)`.
     fn emit(&self, t0: u64, bar: u32, mut f: impl FnMut(u64, i32, u64, f32)) {
         for &(step, d, len) in self.0[bar as usize % 4] {
@@ -129,6 +134,19 @@ pub struct Style {
     pub verse_bass: &'static [(u8, i32, u8)],
     /// One bar of the break's plucked figure, like `bass`.
     pub rest: &'static [(u8, i32, u8)],
+    /// One bar of the opening figure on the lead voice, like `bass`. Octaves
+    /// are folded into the hook's range.
+    pub intro: &'static [(u8, i32, u8)],
+    /// Kick steps under the second half of the intro.
+    pub pulse: &'static [u64],
+    /// One bar of the build's bass, like `bass`.
+    pub build_bass: &'static [(u8, i32, u8)],
+    /// One bar of the build's plucks: (16th step, chord tone counted up from
+    /// the root, length in 16ths). It climbs a tone with each quarter of the
+    /// build.
+    pub climb: &'static [(u8, u8, u8)],
+    /// Snare steps of the last bar before a drop.
+    pub roll: &'static [u64],
 }
 
 const FIRST_LIGHT: Style = Style {
@@ -151,6 +169,12 @@ const FIRST_LIGHT: Style = Style {
     ]),
     verse_bass: &[(0, 0, 8), (8, 0, 8)],
     rest: &[(0, 0, 2), (2, 2, 2), (4, 4, 2), (6, 0, 2), (8, 9, 2), (10, 11, 2), (12, 7, 2), (14, 9, 2)],
+    // Opens on two slow notes, like a sunrise.
+    intro: &[(0, 0, 8), (8, 4, 8)],
+    pulse: &[0, 8],
+    build_bass: &[(0, 0, 4), (4, 0, 4), (8, 0, 4), (12, 4, 4)],
+    climb: &[(0, 0, 2), (4, 1, 2), (8, 2, 2), (12, 1, 2)],
+    roll: &[8, 10, 12, 14],
 };
 const GLASSWORK: Style = Style {
     // i VI III VII, falling bell threes over four.
@@ -172,6 +196,12 @@ const GLASSWORK: Style = Style {
     ]),
     verse_bass: &[(0, 0, 6), (6, 4, 2), (8, 0, 8)],
     rest: &[(0, 9, 2), (2, 7, 2), (4, 4, 2), (6, 2, 2), (8, 7, 2), (10, 4, 2), (12, 2, 2), (14, 0, 2)],
+    // Opens on three far-off bells.
+    intro: &[(0, 4, 6), (6, 2, 6), (12, 4, 4)],
+    pulse: &[0, 12],
+    build_bass: &[(0, 0, 2), (4, 0, 2), (8, 0, 2), (10, 0, 2), (14, 4, 2)],
+    climb: &[(0, 0, 1), (3, 1, 1), (6, 2, 1), (8, 1, 1), (11, 2, 1), (14, 0, 1)],
+    roll: &[4, 8, 10, 12, 13, 14, 15],
 };
 const EMBER_RELAY: Style = Style {
     // i i VI VII with a galloping off-beat bass.
@@ -193,6 +223,12 @@ const EMBER_RELAY: Style = Style {
     ]),
     verse_bass: &[(2, 0, 2), (6, 0, 2), (10, 0, 2), (14, 0, 2)],
     rest: &[(0, 0, 2), (2, 4, 2), (4, 7, 2), (6, 4, 2), (8, 0, 2), (10, 4, 2), (12, 7, 2), (14, 4, 2)],
+    // Opens on a message passed along over a double heartbeat.
+    intro: &[(0, 0, 2), (3, 0, 1), (4, 4, 4), (10, 2, 2)],
+    pulse: &[0, 3],
+    build_bass: &[(0, 0, 2), (3, 0, 1), (4, 0, 2), (7, 0, 1), (8, 0, 2), (11, 0, 1), (12, 0, 2), (15, 0, 1)],
+    climb: &[(2, 0, 2), (6, 1, 2), (10, 2, 2), (14, 1, 2)],
+    roll: &[0, 3, 4, 7, 8, 10, 11, 12, 14, 15],
 };
 const STATIC_BLOOM: Style = Style {
     // IV V vi I: climbs a step a bar, with an octave-bouncing bass.
@@ -214,6 +250,12 @@ const STATIC_BLOOM: Style = Style {
     ]),
     verse_bass: &[(0, 0, 2), (6, 0, 2), (8, 0, 2), (14, 4, 2)],
     rest: &[(0, 0, 2), (2, 2, 2), (4, 4, 2), (6, 7, 2), (8, 9, 2), (10, 7, 2), (12, 4, 2), (14, 2, 2)],
+    // Opens on pops and a held note; the build pumps in octaves.
+    intro: &[(0, 4, 1), (2, 4, 1), (6, 2, 2), (8, 0, 4)],
+    pulse: &[0, 6],
+    build_bass: &[(0, 0, 1), (2, 7, 1), (4, 0, 1), (6, 7, 1), (8, 0, 1), (10, 7, 1), (12, 0, 1), (14, 7, 1)],
+    climb: &[(0, 0, 1), (1, 1, 1), (4, 1, 1), (5, 2, 1), (8, 0, 1), (9, 1, 1), (12, 1, 1), (13, 2, 1)],
+    roll: &[0, 4, 8, 10, 12, 13, 14, 15],
 };
 const LANTERN_DRIFT: Style = Style {
     // I iii vi IV in long notes.
@@ -235,6 +277,12 @@ const LANTERN_DRIFT: Style = Style {
     ]),
     verse_bass: &[(0, 0, 8), (10, 4, 6)],
     rest: &[(0, 0, 4), (4, 4, 4), (8, 7, 6), (14, 4, 2)],
+    // Opens on one note and its answer.
+    intro: &[(0, 4, 12), (12, 2, 4)],
+    pulse: &[0, 14],
+    build_bass: &[(0, 0, 12), (12, 4, 4)],
+    climb: &[(0, 0, 4), (6, 1, 4), (12, 2, 4)],
+    roll: &[8, 12, 14],
 };
 const COPPER_CIRCUIT: Style = Style {
     // Dorian i IV vamp: stabs around the beat, octave pops.
@@ -256,6 +304,12 @@ const COPPER_CIRCUIT: Style = Style {
     ]),
     verse_bass: &[(0, 0, 2), (6, 0, 1), (7, 7, 1), (10, 0, 2), (14, 4, 2)],
     rest: &[(0, 0, 2), (3, 4, 2), (6, 7, 2), (8, 4, 2), (11, 2, 2), (14, 0, 2)],
+    // Opens on stabs with a flick between them.
+    intro: &[(0, 0, 1), (6, 4, 1), (7, 2, 1), (14, 4, 2)],
+    pulse: &[0, 7, 10],
+    build_bass: &[(0, 0, 2), (3, 7, 1), (6, 0, 1), (8, 0, 2), (11, 7, 1), (14, 0, 1)],
+    climb: &[(0, 0, 1), (3, 1, 1), (6, 2, 1), (10, 1, 1), (13, 2, 1)],
+    roll: &[2, 5, 8, 10, 11, 12, 14, 15],
 };
 const UNDERTOW: Style = Style {
     // i VI iv v, few notes over a broken beat.
@@ -277,6 +331,12 @@ const UNDERTOW: Style = Style {
     ]),
     verse_bass: &[(0, 0, 10), (10, 0, 6)],
     rest: &[(0, 0, 6), (6, 4, 4), (10, 7, 6)],
+    // Opens on a pull to a long low note.
+    intro: &[(0, 2, 6), (6, 0, 10)],
+    pulse: &[0, 6],
+    build_bass: &[(0, 0, 6), (6, 0, 4), (10, 0, 4), (14, 0, 2)],
+    climb: &[(0, 0, 3), (3, 1, 3), (6, 2, 2), (8, 1, 3), (11, 2, 3)],
+    roll: &[6, 8, 11, 12, 14, 15],
 };
 const PARALLAX_ENGINE: Style = Style {
     // Phrygian i II i vii over a rolling bass.
@@ -298,6 +358,12 @@ const PARALLAX_ENGINE: Style = Style {
     ]),
     verse_bass: &[(0, 0, 1), (2, 0, 1), (4, 0, 1), (6, 0, 1), (8, 0, 1), (10, 0, 1), (12, 0, 1), (14, 7, 1)],
     rest: &[(0, 0, 2), (2, 4, 2), (4, 7, 2), (6, 4, 2), (8, 9, 2), (10, 4, 2), (12, 7, 2), (14, 4, 2)],
+    // Opens on an engine turning over, twice a bar.
+    intro: &[(0, 0, 1), (1, 0, 1), (2, 4, 2), (8, 0, 1), (9, 0, 1), (10, 2, 2)],
+    pulse: &[0, 8, 9],
+    build_bass: &[(0, 0, 1), (2, 0, 1), (3, 0, 1), (4, 0, 1), (6, 0, 1), (7, 0, 1), (8, 0, 1), (10, 0, 1), (11, 0, 1), (12, 0, 1), (14, 0, 1), (15, 0, 1)],
+    climb: &[(0, 0, 1), (2, 1, 1), (4, 2, 1), (6, 1, 1), (8, 0, 1), (10, 1, 1), (12, 2, 1), (14, 1, 1)],
+    roll: &[0, 2, 4, 6, 8, 10, 12, 13, 14, 15],
 };
 
 const MOTH_PARADE: Style = Style {
@@ -320,6 +386,12 @@ const MOTH_PARADE: Style = Style {
     ]),
     verse_bass: &[(0, 0, 4), (6, 0, 2), (8, 4, 4), (14, 4, 2)],
     rest: &[(0, 0, 4), (4, 4, 2), (6, 2, 2), (8, 7, 4), (12, 4, 2), (14, 2, 2)],
+    // Opens on the parade heard from afar; the build is an oom-pah.
+    intro: &[(0, 0, 4), (6, 4, 2), (8, 2, 4)],
+    pulse: &[0, 4, 8, 12],
+    build_bass: &[(0, 0, 4), (4, 4, 4), (8, 0, 4), (12, 4, 4)],
+    climb: &[(0, 0, 2), (6, 1, 2), (8, 1, 2), (14, 2, 2)],
+    roll: &[0, 6, 8, 10, 12, 14],
 };
 const SALT_RADIO: Style = Style {
     // i VII VI VII, the tune on the drums' 3+3+2.
@@ -341,6 +413,12 @@ const SALT_RADIO: Style = Style {
     ]),
     verse_bass: &[(0, 0, 6), (6, 0, 2), (8, 4, 6)],
     rest: &[(0, 0, 3), (3, 4, 3), (6, 7, 2), (8, 9, 3), (11, 7, 3), (14, 4, 2)],
+    // Opens on a call sign, short short long.
+    intro: &[(0, 4, 1), (3, 4, 1), (6, 4, 2), (11, 2, 3)],
+    pulse: &[0, 8, 11],
+    build_bass: &[(0, 0, 3), (3, 0, 3), (6, 0, 2), (8, 0, 3), (11, 0, 3), (14, 0, 2)],
+    climb: &[(3, 0, 3), (6, 1, 2), (11, 1, 3), (14, 2, 2)],
+    roll: &[0, 3, 6, 8, 11, 12, 14],
 };
 const SECOND_WIND: Style = Style {
     // IV I V vi, climbing.
@@ -362,6 +440,12 @@ const SECOND_WIND: Style = Style {
     ]),
     verse_bass: &[(0, 0, 4), (8, 0, 4), (14, 4, 2)],
     rest: &[(0, 0, 2), (2, 4, 2), (4, 7, 2), (6, 9, 2), (8, 11, 4), (12, 9, 2), (14, 7, 2)],
+    // Opens on a breath in; the build climbs its bass.
+    intro: &[(0, 0, 6), (6, 2, 2), (8, 4, 8)],
+    pulse: &[0, 4],
+    build_bass: &[(0, 0, 4), (4, 0, 4), (8, 4, 4), (12, 7, 4)],
+    climb: &[(0, 0, 2), (2, 1, 2), (4, 2, 2), (8, 0, 2), (10, 1, 2), (12, 2, 2)],
+    roll: &[4, 6, 8, 10, 12, 13, 14, 15],
 };
 const TIN_CAROUSEL: Style = Style {
     // Dorian i IV VII III over an oom-pah-pah, in thirds (`Feel::Triple`).
@@ -383,6 +467,12 @@ const TIN_CAROUSEL: Style = Style {
     ]),
     verse_bass: &[(0, 0, 2), (4, 4, 2), (8, 0, 2), (12, 4, 2)],
     rest: &[(0, 0, 1), (1, 2, 1), (2, 4, 2), (4, 7, 1), (5, 4, 1), (6, 2, 2), (8, 0, 1), (9, 2, 1), (10, 4, 2), (12, 7, 1), (13, 9, 1), (14, 7, 2)],
+    // Opens on the key being wound.
+    intro: &[(0, 0, 1), (1, 2, 1), (2, 4, 2), (8, 0, 1), (9, 2, 1), (10, 4, 2)],
+    pulse: &[0, 8],
+    build_bass: &[(0, 0, 2), (4, 0, 1), (5, 4, 1), (6, 4, 2), (8, 0, 2), (12, 0, 1), (13, 4, 1), (14, 4, 2)],
+    climb: &[(0, 0, 1), (1, 1, 1), (2, 2, 2), (8, 0, 1), (9, 1, 1), (10, 2, 2)],
+    roll: &[0, 4, 6, 8, 9, 10, 12, 13, 14],
 };
 const NIGHT_COURIER: Style = Style {
     // VI VII i i: long bell notes over a fast break.
@@ -404,6 +494,12 @@ const NIGHT_COURIER: Style = Style {
     ]),
     verse_bass: &[(0, 0, 8), (10, 0, 2), (12, 4, 4)],
     rest: &[(0, 7, 4), (4, 4, 4), (8, 2, 4), (12, 4, 4)],
+    // Opens on empty streets and a quick reply; the roll is a broken beat.
+    intro: &[(0, 0, 8), (10, 4, 2), (12, 2, 4)],
+    pulse: &[0, 10],
+    build_bass: &[(0, 0, 4), (6, 0, 2), (8, 0, 4), (14, 0, 2)],
+    climb: &[(0, 0, 2), (4, 1, 2), (6, 2, 2), (10, 1, 2), (12, 2, 2)],
+    roll: &[4, 7, 9, 10, 12, 14, 15],
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -707,6 +803,8 @@ impl Song {
         // Arps never share the lead's voice unless both are pulses.
         let arp_voice = if matches!(lead, Instr::Pulse | Instr::Pluck) && !spec.tutorial { Instr::Pulse } else { Instr::Pluck };
 
+        let (hook_lo, hook_hi) = style.hook.span();
+
         let mut ev = Vec::new();
         let mut push = |tick: u64, instr: Instr, note: u8, vel: f32, len: u64, section: Section, salience: u8| {
             ev.push(SeqEvent { tick, instr, note, vel, len, section, salience });
@@ -754,6 +852,26 @@ impl Song {
                         push(t0 + i * BEAT + BEAT / 2, Instr::Hat, 0, 0.5, S16, sec, 0);
                     }
                 }
+                let second_half = 2 * bar_in_sec >= sec_len;
+                if second_half {
+                    for &st in style.pulse.iter().filter(|&&st| st != 0) {
+                        push(t0 + st * S16, Instr::Kick, 0, 0.6, S16, sec, 1);
+                    }
+                }
+                // The song's own opening figure. It steps back when the hint
+                // of the hook comes in.
+                let level = if second_half && sec_len >= 8 { 0.4 } else { 0.6 };
+                for &(st, up, len) in style.intro {
+                    let mut d = degree + up;
+                    while d > hook_hi {
+                        d -= 7;
+                    }
+                    while d < hook_lo {
+                        d += 7;
+                    }
+                    let sal = if st % 8 == 0 { 2 } else { 1 };
+                    push(t0 + u64::from(st) * S16, lead, spec.scale.note(lead_root, d), level, u64::from(len) * S16, sec, sal);
+                }
                 // The second half of a long intro hints at the hook.
                 if sec_len >= 8 && bar_in_sec >= 4 {
                     style.hook.emit(t0, bar_in_sec % 4, |tick, d, len, vel| {
@@ -764,7 +882,14 @@ impl Song {
                 }
             }
             if drums {
+                // A build starts on the half bars. Its last beat belongs to
+                // the roll alone, with the lights down.
+                let early = sec == Build && 2 * bar_in_sec < sec_len;
+                let hush = sec == Build && last_bar_of_sec;
                 for &st in kick_steps(spec.groove, b / 2) {
+                    if (early && st % 8 != 0) || (hush && st >= 12) {
+                        continue;
+                    }
                     // A fill's last beat belongs to the snare.
                     if fill && st >= 12 {
                         continue;
@@ -824,25 +949,32 @@ impl Song {
                     push(t0, Instr::SubDrop, 0, 1.0, BAR, sec, 0);
                 }
                 if sec == Build {
-                    if bar_in_sec >= sec_len / 2 {
+                    if bar_in_sec >= sec_len / 2 && !last_bar_of_sec {
                         push(t0 + 3 * BEAT, Instr::Snare, 0, 0.8, S16, sec, 2);
                     }
                     if last_bar_of_sec {
-                        // Snare roll into the drop (8ths salient, 16ths ghosts).
-                        for i in (0..8u64).filter(|&i| spec.feel.has_step(i)) {
-                            push(t0 + 2 * BEAT + i * S16, Instr::Snare, 0, 0.4 + 0.07 * i as f32, S16, sec, if i % 2 == 0 { 1 } else { 0 });
+                        // The song's own snare roll, louder towards the drop.
+                        for &st in style.roll {
+                            let sal = if st % 4 == 0 { 2 } else { u8::from(st % 2 == 0) };
+                            push(t0 + st * S16, Instr::Snare, 0, 0.4 + 0.035 * st as f32, S16, sec, sal);
                         }
                     }
+                    // Plucks climb through the chord and swell.
+                    let rise = (4 * bar_in_sec / sec_len) as i32;
+                    for &(st, tone, len) in style.climb {
+                        let k = i32::from(tone) + rise;
+                        let d = degree.rem_euclid(7) + 2 * (k % 3) + 7 * (k / 3);
+                        push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), 0.35 + 0.1 * rise as f32, u64::from(len) * S16, sec, 0);
+                    }
                 }
-                // Bass: the song's own line in drops, off-beats elsewhere.
+                // Bass: the song's own line for each kind of section.
                 if sec != Outro {
-                    const OFFBEATS: &[(u8, i32, u8)] = &[(2, 0, 2), (6, 0, 2), (10, 0, 2), (14, 0, 2)];
                     let line = match sec {
                         Drop => style.bass,
                         Verse => style.verse_bass,
-                        _ => OFFBEATS,
+                        _ => style.build_bass,
                     };
-                    for &(st, up, len) in line {
+                    for &(st, up, len) in line.iter().filter(|n| !hush || n.0 < 12) {
                         // The phrase's last note leans into the next chord.
                         let d = if bar_in_sec % 4 == 3 && st >= 14 { next_degree + 1 } else { degree + up };
                         let sal = if st % 4 == 2 { 1 } else { 0 };
@@ -1779,6 +1911,26 @@ mod tests {
     }
 
     #[test]
+    fn builds_grow_and_leave_their_last_beat_to_the_roll() {
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            let of = |b: usize| {
+                let t0 = b as u64 * BAR;
+                song.events.iter().filter(move |e| (t0..t0 + BAR).contains(&e.tick))
+            };
+            for b in (1..song.bar_sections.len()).filter(|&b| song.bar_sections[b - 1] == Build && song.bar_sections[b] == Drop) {
+                let last = b - 1;
+                let first = (0..b).rev().take_while(|&i| song.bar_sections[i] == Build).last().unwrap();
+                let low = |e: &&SeqEvent| e.instr == Instr::Kick || e.instr == spec.bass;
+                assert!(of(last).filter(low).all(|e| e.tick % BAR < 3 * BEAT), "{} bar {last}", spec.id);
+                assert!(of(last).any(|e| e.instr == Instr::Snare && e.tick % BAR >= 3 * BEAT), "{} bar {last}", spec.id);
+                let top = |b: usize| of(b).filter(|e| e.instr == Instr::Pluck).map(|e| e.note).max().unwrap();
+                assert!(top(last) > top(first), "{}: no climb", spec.id);
+            }
+        }
+    }
+
+    #[test]
     fn generation_is_deterministic() {
         let a = Song::generate(CATALOGUE[2]);
         let b = Song::generate(CATALOGUE[2]);
@@ -1862,7 +2014,13 @@ mod tests {
                 assert!(notes.iter().all(|n| n.0 % 8 != 0 || tones(chord).contains(&n.1.rem_euclid(7))), "{} verse bar {bar}", spec.id);
                 assert!(notes.iter().all(|n| (lo..=hi).contains(&n.1)), "{} verse bar {bar}", spec.id);
             }
-            for line in st.tune.0.into_iter().chain([st.bass, st.verse_bass, st.rest]) {
+            let fits = |d: i32| (-3..3).any(|o| (lo..=hi).contains(&(d + 7 * o)));
+            assert!(st.chords.iter().all(|c| st.intro.iter().all(|n| fits(c + n.1))), "{}: no octave for the intro", spec.id);
+            assert_eq!(st.hook.span(), (lo, hi), "{}", spec.id);
+            assert!(st.intro.iter().chain(st.build_bass).all(|n| [0, 2, 4].contains(&n.1.rem_euclid(7))), "{}: off the chord", spec.id);
+            assert!(st.pulse.iter().chain(st.roll).all(|&s| s < 16 && spec.feel.has_step(s)), "{}", spec.id);
+            assert!(st.climb.iter().all(|n| n.0 + n.2 <= 16 && n.1 < 3 && spec.feel.has_step(u64::from(n.0))), "{}", spec.id);
+            for line in st.tune.0.into_iter().chain([st.bass, st.verse_bass, st.rest, st.intro, st.build_bass]) {
                 assert!(line.windows(2).all(|w| w[0].0 + w[0].2 <= w[1].0), "{} {line:?}", spec.id);
                 assert!(line.iter().all(|n| n.0 + n.2 <= 16 && spec.feel.has_step(u64::from(n.0))), "{} {line:?}", spec.id);
             }
@@ -1872,6 +2030,10 @@ mod tests {
                 assert_ne!(a.style.bass, b.style.bass, "{} / {}", a.id, b.id);
                 assert_ne!(a.style.verse_bass, b.style.verse_bass, "{} / {}", a.id, b.id);
                 assert_ne!(a.style.rest, b.style.rest, "{} / {}", a.id, b.id);
+                assert_ne!(a.style.intro, b.style.intro, "{} / {}", a.id, b.id);
+                assert_ne!(a.style.build_bass, b.style.build_bass, "{} / {}", a.id, b.id);
+                assert_ne!(a.style.climb, b.style.climb, "{} / {}", a.id, b.id);
+                assert_ne!(a.style.roll, b.style.roll, "{} / {}", a.id, b.id);
                 assert_ne!(a.style.tune.0, b.style.tune.0, "{} / {}", a.id, b.id);
                 assert_ne!(a.style.hook.0, b.style.hook.0, "{} / {}", a.id, b.id);
                 assert_ne!((a.style.chords, a.scale), (b.style.chords, b.scale), "{} / {}", a.id, b.id);
