@@ -82,6 +82,8 @@ pub enum Blow {
     /// The hit that brings it half way: it reels.
     Staggered,
     Killed,
+    /// The last target went by with its armour on: it gets away.
+    Escaped,
 }
 
 impl Boss {
@@ -119,7 +121,7 @@ impl Boss {
             }
             (0, false) => {
                 self.escaped = Some(t);
-                Blow::None
+                Blow::Escaped
             }
             _ if hit && self.reeled.is_none() && 2 * self.hits >= self.need => {
                 self.reeled = Some(t);

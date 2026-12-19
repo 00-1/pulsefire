@@ -153,7 +153,7 @@ Why these defaults:
 * **Combo** grows with every such hit or held tick. Only heads and complete Twins advance the multiplier. After 10, 30 and 60 of these, the next hit pays ×2, ×4 and ×8 respectively.
 * **Reset** on a miss (including a pip), broken hold, mine hit or obstacle collision. Combo returns to zero and the multiplier to ×1. Dropped ticks after a break or missed head do not reset it again.
 * **Overdrive:** 32 heads or complete Twins hit at ×8 fill a charge. A reset empties a part-filled one, but a full one waits until it is spent. **A or X** spends it: targets pay double (×16) from the press to the end of that beat and for four bars more. Nothing fills meanwhile. It works in every mode but the lessons, with either hand, so it needs no second controller. Accuracy, grade, combo and health ignore it. The press is recorded at the judge's frame (`InputKind::Overdrive`, replay v10, rules 36), so replays, WATCH and best pace score it exactly. It settles no earlier than any other frame would, so a shot still on its way from the other hand counts.
-  * **Seen and felt** (`quest/src/game/overdrive.rs`): gold blocks fill along each gun. When full, they beat with the song, a fifth rises, and the button's letter (X left, A right) floats over each gun. Spent, a gold edge round the platform and the blocks run out with the time left, and the HUD shows ×16. Reduce Motion keeps the gold steady.
+  * **Seen and felt** (`quest/src/game/overdrive.rs`): gold blocks fill along each gun. When full, they beat with the song, root and fifth sound, and the button's letter (X left, A right) floats over each gun. Spent, a gold edge round the platform and the blocks run out with the time left, and the HUD shows ×16. Reduce Motion keeps the gold steady.
 * **Accuracy** averages heads, Twins (once), pips, splitter shards, extra armour hits, scheduled ticks and mines hit. Perfect or held earns 100%, Great 70%, Good 35%, everything else in that list zero. Ignore strays, avoided mines and all obstacle outcomes.
 * **Full Combo** requires a clear without a reset. **Perfect Run** also requires at least one Perfect and no Great or Good. A collision can leave accuracy at 100% and still cost S+. On results the wall icon shows collisions, or a gold check if you dodged them all.
 
@@ -649,22 +649,34 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Great | Target note plus a falling sine, up to 120 ms | 20 ms / 0.70 | 16 voxels, ring. No word (with reduced motion, "GREAT") |
 | Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring, "GOOD" |
 | Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
-| Miss (expired) | Soft low down-sweep, −10 dB, no transient | none | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" (not on burst pips) |
+| Splitter, on top of the hit | Two short plucks of its note, a few cents apart, one to each side | As the hit | It comes apart in two |
+| Miss (expired) | Soft low down-sweep, −10 dB, no transient | 25 ms / 0.30 in the hand it was for, or both (pips 12 ms / 0.20) | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" (not on burst pips) |
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
+| Shot turned away by a shield | Metallic clang, up to 120 ms | The shield's knock (`CLANG_HAPTIC`) | Sparks, and the shield rocks |
+| Slug shot down | An unpitched pop rising from 1 to 3 kHz, 80 ms | 18 ms / 0.50 | It bursts |
+| Wall or beam passed | Air rushing by | 18 ms / 0.40, both hands | A gold tick beside the score |
 | Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Its X blows apart along the four thorns, tips fastest, the dark shell drops in chunks and four red sparks flash out (`quest/src/debris/blast.rs`); shockwave, brief arena desaturation (not on reduced-motion) |
 | Hold tick | Quiet filtered pulse on 1/8 | 8 ms / 0.35 per tick | Beam brightens and the ray locks to its centre visually |
 | Hold kept to the end | The Perfect ring, quieter | 20 ms / 0.80 | The beam unzips down the path it traced: three pale bits fly off its end, then nine joints in the hand's colour, the beam's own widths and tones, let go one after another back down the last 40% of the path within 0.12 s, kicking out to alternate sides. Nothing comes at the player; all gone within 0.42 s (`quest/src/debris/unravel.rs`). Reduced motion leaves it out |
 | Hold broken | The Miss sweep | 35 ms / 0.40, holding hand | Grey blocks crumble where the beam was held |
 | Burst, last mite hit | As its grade | As its grade | Instead of breaking, it frees the swarm: six fliers on a Perfect, four on a Great, two on a Good, fanning out on the line the burst ran. Each is a voxel of its colour with a glint of the grade's trailing it; they hold their height, never come at the player and are gone within 0.45 s (`quest/src/debris/swarm.rs`). Reduced motion leaves it out |
 | Twin, first half | Great a fifth above the target, −5 dB. Completion adds the target note and, on Perfect or Great, its octave | 15 ms / 0.50 | 12 voxels of its colour. The grade comes with the second half, felt in both hands |
-| Combo of 25 or more lost | The Miss sweep again, louder | 45 ms / 0.60, both hands | Combo counter drops |
+| Combo of 25 or more lost | The Miss sweep, louder. Over a mine, a wall or a broken beam it comes on top of their own sound | 45 ms / 0.60, both hands | Combo counter drops |
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
 | Drop in a full live song | Song build | Idle hands only, above the danger zone. Three 12 ms ticks at 0.10, 0.15 and 0.20 in the last bar, a beat of silence, then 42 ms at 0.28 on the downbeat (30% stronger on the last drop) | Follows the gather, blackout and opening beams |
 | Life under 25% | The music closes in: a low-pass from 18 kHz down to 2.5 kHz with the life left. Feedback and obstacle cues stay clear | Under 20%, a heartbeat on every beat, both hands: 30 ms / 0.25, left out where a hit is still being felt | The life bar turns red |
 | Life back over 25% (after being under 20%) | A rising fifth in the song's key, 200 ms | none | The life bar turns green |
 | The boss rises, 1.8 s before the fight's first beat | A low growl swells and climbs a fifth for 1.7 s, leaving 100 ms clear | none | It comes up out of the valley |
+| The boss reels at half its armour | A clang an octave below a shield's | 60 ms, both hands | It rears back |
+| The boss gets away | Its growl falls a fifth and dies in 1 s | none | It turns its back and sinks |
+| Overdrive full / spent / over | Root then fifth / the same an octave up, held 300 ms / fifth then root | three ticks at 0.50 / 60 ms at 0.90 / 20 ms at 0.35, both hands | Gold (§4) |
+| A or X with nothing to spend | A soft tick | 8 ms / 0.20, both hands | none |
 | Run failed | A detuned buzz sinking two octaves, 400 ms, over a 1.5 s sweep of the music to 150 Hz | 120 ms / 0.80, both hands | Targets dissolve |
 | Song cleared (last note judged, run alive) | Combo arpeggio: once for CLEAR, twice for FULL COMBO, three times for ALL PERFECT | 40 ms / 0.70 per arpeggio | `finale.rs`: the word above the HUD, light columns, a ring per arpeggio and 64 voxels during the 2 s tail. Reduce motion keeps only the word and steady columns. Not in the tutorial, section practice or calibration |
+
+**Hits brighten with the multiplier.** A Perfect or Great gains some of its note's double octave at ×2, ×4 and ×8 and gives up as much of the rest, so it gets brighter, not louder (`TIER_GLOW`, `audio/src/synth.rs`).
+
+**Every sound means one thing.** A reward never uses a penalty's sound. `pulsefire-sim` fails if one of the newer cues (`audio/src/synth/cues.rs`) peaks less than 6 dB under the quietest song's drums.
 
 **Words fade in steps.** Grade words and point labels hold each shade of the hold ramp (1.0, 0.82, 0.68, 0.56) for a quarter of their 0.4 s, then go; they still shrink and rise smoothly (`mark_tone`).
 

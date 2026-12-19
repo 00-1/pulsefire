@@ -500,6 +500,11 @@ fn fx_secs(k: FxKind) -> f64 {
 /// A combo of at least this is felt when it is lost (the first milestone).
 const COMBO_LOSS: u32 = 25;
 
+/// A target that went by: not a mine, a beam let go or a wall.
+fn plain_miss(o: &Outcome) -> bool {
+    o.judgement == Judgement::Miss && matches!(o.part, Part::Note | Part::Pip(_))
+}
+
 /// Combo counts that earn an accent (GAME_DESIGN §8: 25, 50, 100, every 100).
 pub fn combo_milestone(before: u32, after: u32) -> bool {
     after > before && ([25, 50].iter().any(|&m| before < m && after >= m) || after / 100 > before / 100)
@@ -677,6 +682,8 @@ pub struct Play {
     last_shot: [f64; 2],
     /// Live play: A or X can spend a charge (`overdrive.rs`).
     can_overdrive: bool,
+    /// End of the last Overdrive whose end was told.
+    overdrive_told: i64,
     /// Legacy replays show the viewer's controllers instead of ghost hands.
     ghost_hands: bool,
     kicks: Vec<Kick>,
@@ -801,6 +808,7 @@ impl Play {
             impact_frame: [i64::MIN; 2],
             last_shot: [f64::MIN; 2],
             can_overdrive: true,
+            overdrive_told: i64::MIN,
             ghost_hands: false,
             kicks: Vec::with_capacity(MAX_KICKS),
             clangs: Vec::with_capacity(deflect::MAX_CLANGS),
@@ -904,6 +912,12 @@ impl Play {
         if blow == Blow::None {
             return;
         }
+        if blow == Blow::Escaped {
+            if self.fail_t.is_none() {
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossSink, pan: 0.0, gain: 0.6, variant: 0 }));
+            }
+            return;
+        }
         let dead = blow == Blow::Killed;
         let reels = blow == Blow::Staggered;
         let [body, trim] = Boss::colours(&self.view);
@@ -931,6 +945,7 @@ impl Play {
                 cues.push(Cue::Haptic { hand, amplitude: 1.0, ms: 90 });
             }
         } else if reels {
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Clang, pan: 0.0, gain: 0.6, variant: Sfx::BIG_CLANG }));
             for hand in 0..2 {
                 cues.push(Cue::Haptic { hand, amplitude: boss::STAGGER_BUZZ, ms: 60 });
             }
@@ -1226,9 +1241,13 @@ impl Play {
                 milestone = None;
                 self.combo_break = t;
             }
-            if combo >= COMBO_LOSS && self.score.combo == 0 && !self.score.failed {
-                // Worth a jolt; the sound is the miss itself, louder.
-                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan: 0.0, gain: 0.5, variant: 0 }));
+            let lost = combo >= COMBO_LOSS && self.score.combo == 0 && !self.score.failed;
+            if lost {
+                // Worth a jolt. A plain miss is heard once, louder; anything
+                // else that costs the streak keeps its own sound over it.
+                if !plain_miss(&o) {
+                    cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan: 0.0, gain: 0.5, variant: 0 }));
+                }
                 for hand in 0..2 {
                     cues.push(Cue::Haptic { hand, amplitude: 0.6, ms: crate::haptics::LOSS_MS });
                 }
@@ -1237,7 +1256,7 @@ impl Play {
                 self.stray_feedback(press, i, t, cues);
                 continue;
             }
-            self.feedback_at(&o, now, t, cues);
+            self.feedback_at(&o, now, lost, t, cues);
             self.popup(&o, combo, mult, self.score.score - points, t);
             self.boss_feels(&o, t, cues);
         }
@@ -1265,6 +1284,7 @@ impl Play {
         if self.score.score != before_score {
             self.roll.restart(shown, t);
         }
+        self.overdrive_ends(now, cues);
         let after_mult = self.score.multiplier();
         if after_mult > before_mult {
             self.mult_swell = t;
@@ -1411,10 +1431,16 @@ impl Play {
 
     #[cfg(test)]
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
-        self.feedback_at(o, o.frame, t, cues);
+        self.feedback_at(o, o.frame, false, t, cues);
     }
 
-    fn feedback_at(&mut self, o: &Outcome, now: i64, t: f64, cues: &mut Vec<Cue>) {
+    /// Multiplier tier of a hit just scored, 0 to 3 (x8).
+    pub(crate) fn tier(&self) -> u32 {
+        self.score.multiplier().ilog2()
+    }
+
+    /// `lost`: this outcome ended a long streak, which is felt already.
+    fn feedback_at(&mut self, o: &Outcome, now: i64, lost: bool, t: f64, cues: &mut Vec<Cue>) {
         let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
         let pitch = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame));
@@ -1426,7 +1452,7 @@ impl Play {
                 let count = hold.map_or(0, |h| h.ticks.len());
                 if usize::from(k) == count {
                     // Held to the end: it rings and breaks like a hit.
-                    cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.5, variant: tuned }));
+                    cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::HitPerfect, pan, gain: 0.5, variant: Sfx::at_tier(tuned, self.tier()) }));
                     if let Some(h) = o.hand {
                         cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.8, ms: 20 });
                     }
@@ -1568,7 +1594,7 @@ impl Play {
             Judgement::MinePassed | Judgement::Stray => (None, [0.0; 3], 0.0),
         };
         if let Some(sfx) = sfx {
-            let gain = if o.judgement == Judgement::Miss { 0.35 } else if pip { 0.5 } else { 0.7 };
+            let gain = if o.judgement == Judgement::Miss { if lost { 0.5 } else { 0.35 } } else if pip { 0.5 } else { 0.7 };
             // GAME_DESIGN §8: Good plays 4 dB under the other hits.
             let gain = if o.judgement == Judgement::Good { gain * GOOD_DB_GAIN } else { gain };
             let impact = match form {
@@ -1584,17 +1610,30 @@ impl Play {
                 _ => Impact::Plain,
             };
             let variant = match sfx {
-                Sfx::HitPerfect | Sfx::HitGreat => impact.variant(tuned),
+                Sfx::HitPerfect | Sfx::HitGreat => Sfx::at_tier(impact.variant(tuned), self.tier()),
                 Sfx::Miss => Sfx::hit_seed(variant),
                 Sfx::HitGood if impact == Impact::Plain => Sfx::hit_seed(variant),
                 Sfx::HitGood => impact.variant(tuned),
                 _ => variant,
             };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
+            if graded && form == Form::Splitter {
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Split, pan, gain: 0.7 * gain, variant: tuned }));
+            }
+            if o.bullseye {
+                cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Bullseye, pan, gain: 0.8 * gain, variant: tuned }));
+            }
+        }
+        if plain_miss(o) && !lost && !self.score.failed {
+            // A low thud in the hand it was for, or both, under any hit's.
+            let wanted = self.judge.targets().iter().find(|g| Some(g.id) == o.note_id && g.frame == o.target_frame).map(|g| g.kind);
+            let (amplitude, ms) = if pip { (0.2, 12) } else { (0.3, 25) };
+            for hand in [Hand::Left, Hand::Right].into_iter().filter(|&h| wanted.is_none_or(|k| k.accepts(h))) {
+                cues.push(Cue::Haptic { hand: hand as usize, amplitude, ms });
+            }
         }
         if o.bullseye {
             // A glint on the hit, and a spark that flares while a Perfect's pieces still hang.
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Bullseye, pan, gain: 0.7, variant: tuned }));
             self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * BULLSEYE_SPARK, secs: BULLSEYE_SECS }, pos: twin.unwrap_or(p), t0: t, colour: BULLSEYE_COLOUR });
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
@@ -4442,7 +4481,7 @@ mod tests {
             let frame = ticks[k as usize - 1];
             let o = Outcome { note_id: Some(id), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame, target_frame: frame, pos: p.judge.position(&p.judge.targets()[0], frame), part: Part::Tick(k), bullseye: false };
             let mut cues = Vec::new();
-            p.feedback_at(&o, frame + late * i64::from(RATE) / 1000, 1.0, &mut cues);
+            p.feedback_at(&o, frame + late * i64::from(RATE) / 1000, false, 1.0, &mut cues);
             assert_eq!(cues[1], Cue::Hold { hand: 1, amplitude: 0.35, ms, progress });
         }
     }
@@ -4533,6 +4572,71 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_miss_thuds_in_the_hand_it_was_for_and_a_lost_streak_says_it_once() {
+        let chart = |note: &str| Chart::parse(&format!("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\n{note}\n")).unwrap();
+        // Nobody shoots: the target goes by. (Motors, volume of each Miss.)
+        let passed = |note: &str, combo: u32| {
+            let mut p = Play::new(&chart(note), RATE, [0.0, 1.6, 0.0]);
+            p.score.combo = combo;
+            let mut cues = Vec::new();
+            p.update(p.judge.targets()[0].frame + i64::from(RATE), 2.0, &mut cues);
+            let felt: Vec<_> = cues.iter().filter_map(|c| match c {
+                Cue::Haptic { hand, amplitude, ms } => Some((*hand, *amplitude, *ms)),
+                _ => None,
+            }).collect();
+            let heard: Vec<f32> = cues.iter().filter_map(|c| match c {
+                Cue::Sfx(s) if s.sfx == Sfx::Miss => Some(s.gain),
+                _ => None,
+            }).collect();
+            (felt, heard)
+        };
+        assert_eq!(passed("tap 960 1 L d2", 0), (vec![(0, 0.3, 25)], vec![0.35]));
+        assert_eq!(passed("tap 960 1 R d2", 24), (vec![(1, 0.3, 25)], vec![0.35]));
+        assert_eq!(passed("tap 960 1 any d2", 0), (vec![(0, 0.3, 25), (1, 0.3, 25)], vec![0.35]));
+        let ms = crate::haptics::LOSS_MS;
+        assert_eq!(passed("tap 960 1 L d2", 25), (vec![(0, 0.6, ms), (1, 0.6, ms)], vec![0.5]));
+        assert_eq!(passed("mine 960 1 - d2", 25), (vec![], vec![]), "a mine is meant to go by");
+    }
+
+    #[test]
+    fn a_splitter_comes_apart_audibly_and_hits_carry_their_tier() {
+        let chart = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nsplit 960 1 any d2 step=240 dir=1,0\n";
+        let Ok(chart) = Chart::parse(chart) else { panic!("a splitter chart") };
+        for (streak, tier) in [(0, 0), (60, 3)] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.score.streak = streak;
+            let (frame, mut cues) = (p.judge.targets()[0].frame, Vec::new());
+            p.shoot(frame, Hand::Right, aim_at(&p, 0, frame), 1.0, &mut cues);
+            p.update(frame + 1, 1.0, &mut cues);
+            let sounds: Vec<SfxCmd> = cues.iter().filter_map(|c| if let Cue::Sfx(s) = c { Some(*s) } else { None }).collect();
+            let of = |sfx| sounds.iter().find(|s| s.sfx == sfx).unwrap_or_else(|| panic!("no {sfx:?}"));
+            let hit = of(Sfx::HitPerfect);
+            assert_eq!(hit.variant, Sfx::at_tier(hit.variant, tier));
+            assert!(of(Sfx::Split).gain < hit.gain && of(Sfx::Bullseye).gain < hit.gain);
+        }
+    }
+
+    #[test]
+    fn the_boss_is_heard_when_it_reels_and_when_it_gets_away() {
+        let mut notes = String::from("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\n");
+        for i in 1..=10 {
+            notes += &format!("tap {} {i} any d2\n", 480 * i);
+        }
+        let chart = Chart::parse(&notes).unwrap();
+        for (judgement, want) in [(Judgement::Perfect, [1, 1, 0]), (Judgement::Miss, [0, 0, 1])] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.set_boss([0, i64::MAX]);
+            let mut cues = Vec::new();
+            for tg in p.judge.targets().to_vec() {
+                let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part: Part::Note, bullseye: false };
+                p.boss_feels(&o, 1.0, &mut cues);
+            }
+            let heard = |sfx| cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == sfx)).count();
+            assert_eq!([Sfx::Clang, Sfx::Milestone, Sfx::BossSink].map(heard), want, "{judgement:?}");
+        }
+    }
+
+    #[test]
     fn losing_a_long_combo_is_felt_in_both_hands() {
         for (combo, want) in [(24, 0), (25, 2)] {
             let mut p = Play::new(&Chart::parse(HOLD_CHART).unwrap(), RATE, [0.0, 1.6, 0.0]);
@@ -4546,7 +4650,8 @@ mod tests {
                 }
             }
             assert_eq!(p.score.combo, 0);
-            assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), want, "combo {combo}");
+            let jolts = cues.iter().filter(|c| matches!(c, Cue::Haptic { ms: crate::haptics::LOSS_MS, .. })).count();
+            assert_eq!(jolts, want, "combo {combo}");
         }
     }
 
