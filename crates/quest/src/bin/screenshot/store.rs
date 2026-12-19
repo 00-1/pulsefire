@@ -18,7 +18,7 @@ const CLEAR_NOTHING: [f32; 4] = [0.0; 4];
 /// Behind the letters.
 const EDGE: [f32; 4] = [0.004, 0.008, 0.030, 1.0];
 /// The songs on the page, one world each, and whether the boss is up.
-const SHOTS: [(&str, bool); 5] = [("glasswork", false), ("ember-relay", true), ("static-bloom", false), ("night-courier", false), ("undertow", true)];
+const SHOTS: [(&str, bool); 5] = [("glasswork", true), ("ember-relay", true), ("static-bloom", false), ("night-courier", false), ("lantern-drift", true)];
 /// The covers' world.
 const COVER: &str = "glasswork";
 
@@ -182,7 +182,7 @@ fn cover(cam: &mut Camera, out: &Path, id: &str, c: &Cover, size: [u32; 2], name
         enemies::draw(scene, s, &Stance { pos, face, size, body, trim: enemies::trim(view.theme, s, body, &view.hands), glow, beat: Some(beat), id });
     };
     let grand = enemies::trim(view.theme, species, [0.85, 0.75, 1.0], &view.hands);
-    enemy(&mut scene, species, lens.at(0.0, c.beast_y, c.beast_m), c.beast_m * 0.18, grand, 0.8, 0);
+    enemy(&mut scene, species, lens.at(0.0, c.beast_y, c.beast_m), c.beast_m * c.tan * 0.27, grand, 0.8, 0);
     for h in 0..2 {
         burst(&mut scene, hits[h], 0.42, view.hands[h], h as u32 + 3);
         game::tracer_scene(&mut scene, HEAD, guns[h].pos, hits[h], 0.1, view.hands[h], 0.6);

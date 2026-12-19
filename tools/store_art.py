@@ -44,7 +44,7 @@ def icons(out):
         cover = make_icon.ImageChops.lighter(cover, glow.getchannel(c))
     # The grey shell is solid, not a thin light.
     solid = Image.new("L", (n, n))
-    ImageDraw.Draw(solid).regular_polygon((n / 2, n / 2, 0.235 * n), 6, fill=255)
+    ImageDraw.Draw(solid).regular_polygon((n / 2, n / 2, 0.235 * n), 6, rotation=30, fill=255)
     cover = make_icon.ImageChops.lighter(cover, solid)
     clear = [
         tuple(min(255, v * 255 // a) for v in rgb) + (a,) if a else (0, 0, 0, 0)
