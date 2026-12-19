@@ -196,6 +196,21 @@ fn glasswork_bass(bar: u32, step: u8, lift: bool) -> (i32, f32) {
     (degrees[bar as usize % 4][beat], vel)
 }
 
+// Echo the bells' 0-3-6 rhythm a sixteenth late. Trade the accent
+// between halves of the bar, then yield to the run and snare fill.
+fn glasswork_pluck(bar: u32, step: u64) -> f32 {
+    match step {
+        8.. if bar % 8 == 7 => 0.24,
+        // The fourth bar has a bell on 12. Answer it on 13.
+        12 if bar % 4 == 3 => 0.28,
+        13 if bar % 4 == 3 => 0.58,
+        1 | 4 | 7 | 9 | 12 | 15 => {
+            if (step < 8) == (bar % 2 == 0) { 0.58 } else { 0.44 }
+        }
+        _ => 0.28,
+    }
+}
+
 const GLASSWORK: Style = Style {
     // i VI III VII, falling bell threes over four.
     chords: [0, 5, 2, 6],
@@ -1083,7 +1098,14 @@ impl Song {
                         for (i, &st) in fast_steps.iter().enumerate() {
                             let d = chord[i % 3] + 7 * ((i / 3) % 2) as i32;
                             let sal = if if triple { st % 4 != 1 } else { i % 2 == 0 } { 1 } else { 0 };
-                            push(t0 + st * S16, arp_voice, spec.scale.note(lead_root, d), if i % round == 0 { 0.5 } else { 0.35 }, S16, sec, sal);
+                            let vel = if spec.id == "glasswork" {
+                                glasswork_pluck(bar_in_sec, st)
+                            } else if i % round == 0 {
+                                0.5
+                            } else {
+                                0.35
+                            };
+                            push(t0 + st * S16, arp_voice, spec.scale.note(lead_root, d), vel, S16, sec, sal);
                         }
                     }
                 }
