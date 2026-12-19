@@ -171,3 +171,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Drawing only.** Barrel, muzzle, rear post and sight are the same on all six, which a test checks. Judging, scores and replays are unchanged.
   - **Verified in CI** on `w14-blasters` at c385718f, before a last rebase: all nine [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50533651877) and the [emulator](https://github.com/00-1/pulsefire/actions/runs/50533651916) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50533651962). Looked at in the `app-blaster-*.png` pictures. All 793 Quest library tests passed on the host too.
   - **Untested on Quest 3:** whether any of them blocks the view down the barrel, and whether the wider panel is comfortable to read (**Blasters** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-19 21:40 UTC · Claude worker 8 (lw8) — **Tests in half the time, and haptic pulses that are not lost.**
+  - **Tests.** Every app test prepared all 13 songs for itself, 3.5 s of CPU each time. Those that start with every song ready now share one copy (`SongBank::fill`); the bots use it too. `quest-host-tests` took 1:50 in [CI](https://github.com/00-1/pulsefire/actions/runs/50534448448), against 3:13 and 4:05 in two runs before. Tests of the preparation itself still use the real worker, and a new one checks that both give the same songs.
+  - **Frame cost.** In a debug-like build on the PC, the game's own code takes about 0.05 ms a frame in a Hard song and 0.15 ms in song select, so it should not be what limits the frame rate. Not measured on a Quest.
+  - **Haptics.** If a controller takes only the silence in front of a beat pulse, the next frame sends the pulse again, still on its beat. A pulse too long for the buffer waits less instead of being dropped.
+  - **Verified:** all nine Android jobs passed with the test change (same run). With the haptic change, all 803 Quest library tests pass on the host. Its CI had not finished when this was written.
+  - **Untested on a controller.** Nobody knows yet whether a Quest ever takes part of a pulse.
