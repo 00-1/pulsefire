@@ -98,3 +98,94 @@ fn a_frozen_hand_cannot_keep_the_pause_laser_or_quit() {
     rig.press(Act::Resume);
     assert!(rig.app.playing());
 }
+
+fn solo_easy(dominant: Hand) -> Rig {
+    let mut rig = Rig::new();
+    rig.app
+        .fe
+        .profile
+        .settings
+        .set(Key::DominantHand, dominant as i32);
+    rig.press(Act::Play);
+    rig.press(Act::Diff(Difficulty::Easy));
+    for _ in 0..Modifier::ALL.len() {
+        if rig.app.fe.chosen_modifier() == Modifier::OneHand {
+            return rig;
+        }
+        rig.press(Act::Mods);
+    }
+    panic!("1 HAND unavailable");
+}
+
+fn check_solo(rig: &Rig, expected: Hand) {
+    use pulsefire_core::chart::NoteKind;
+    let r = rig.app.run.as_ref().unwrap();
+    let j = &r.play.judge;
+    assert_eq!(r.play.modifier(), Modifier::OneHand);
+    assert_eq!(j.arena.lean, Some(expected));
+    let kind = if expected == Hand::Left {
+        NoteKind::Left
+    } else {
+        NoteKind::Right
+    };
+    assert!(j.targets().iter().any(|t| t.kind == kind));
+    assert!(j
+        .targets()
+        .iter()
+        .all(|t| t.kind == kind || t.kind == NoteKind::Mine));
+}
+
+#[test]
+fn restarting_as_soon_as_loss_is_reported_uses_the_remaining_hand() {
+    for (lost, live) in [(Hand::Left, Hand::Right), (Hand::Right, Hand::Left)] {
+        let mut rig = solo_easy(lost);
+        rig.press(Act::Start);
+        check_solo(&rig, lost);
+        let start = rig.t_ns;
+        rig.tracked[lost as usize] = false;
+        rig.inferred[lost as usize] = true;
+        for _ in 0..110 {
+            rig.step(&[], None, false);
+            if rig.app.screen() == Screen::Paused {
+                break;
+            }
+        }
+        assert_eq!(rig.app.fe.hand_lost(), Some(lost));
+        rig.press(Act::Restart);
+        assert!(rig.t_ns - start < 1500 * MS);
+        check_solo(&rig, live);
+        assert_eq!(rig.app.fe.profile.settings.dominant_hand(), lost);
+        rig.tracked[lost as usize] = true;
+        rig.step(&[], None, false);
+        check_solo(&rig, live);
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::Restart);
+        check_solo(&rig, lost);
+    }
+}
+
+#[test]
+fn autoplay_teaches_the_hand_and_lane_bias_of_start() {
+    for (lost, live) in [(Hand::Left, Hand::Right), (Hand::Right, Hand::Left)] {
+        let mut rig = solo_easy(lost);
+        rig.tracked[lost as usize] = false;
+        for _ in 0..200 {
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.run_hand(Modifier::None), lost);
+        rig.press(Act::Autoplay);
+        for _ in 0..2000 {
+            if rig.app.run.is_some() {
+                break;
+            }
+            rig.step(&[], None, false);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(rig.app.screen(), Screen::Replay);
+        check_solo(&rig, live);
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::Start);
+        check_solo(&rig, live);
+        assert_eq!(rig.app.fe.profile.settings.dominant_hand(), lost);
+    }
+}

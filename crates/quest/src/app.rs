@@ -665,7 +665,7 @@ pub struct App {
     away: bool,
     /// The first frame back supplies the new predicted display time.
     just_returned: bool,
-    /// When each controller last had active tracking; the first frame counts.
+    /// Last active tracking, with startup grace and confirmed losses cleared.
     aim_seen: Option<[f64; 2]>,
     /// No panel yet after gameplay, WATCH or a timing test. Its first
     /// update sets the earliest display time for a new menu pull.
@@ -1080,10 +1080,13 @@ impl App {
         }
     }
 
-    /// The hand for a new 1 HAND run: the dominant one, unless its controller
-    /// has been off for a while and only the other is there to play with.
-    fn run_hand(&self) -> Hand {
+    /// START and AUTO use the same chart hand and Easy lane bias.
+    /// Only a solo chart follows the remaining controller.
+    fn run_hand(&self, modifier: Modifier) -> Hand {
         let hand = self.fe.profile.settings.dominant_hand();
+        if modifier != Modifier::OneHand {
+            return hand;
+        }
         let other = if hand == Hand::Left { Hand::Right } else { Hand::Left };
         let away = |h: Hand| self.aim_seen.map_or(0.0, |seen| self.t - seen[h as usize]);
         if away(hand) > HAND_AWAY_SECS && away(other) < HAND_AWAY_SECS / 2.0 {
@@ -1469,6 +1472,12 @@ impl App {
             self.pause(host);
             // The song may have ended on this very frame.
             if self.fe.screen() == Screen::Paused {
+                // RESTART can follow the warning immediately, before
+                // the usual two-second absence threshold. RESUME keeps
+                // r.hand. A fresh tracked pose restores the preference.
+                if let Some(seen) = &mut self.aim_seen {
+                    seen[h] = f64::NEG_INFINITY;
+                }
                 self.fe.set_hand_lost(Some(hand));
             }
         }
@@ -2074,10 +2083,10 @@ impl App {
                 self.perf.reset_judgements();
                 let modifier = self.fe.run_modifier();
                 let carry = self.endless_carry.take().filter(|_| section.is_some() && self.fe.endless_run().is_some_and(|r| !r.over && r.cleared > 0));
-                let hand = carry.as_ref().map_or_else(|| self.run_hand(), |c| c.hand);
-                let arena = carry.as_ref().and_then(|c| c.arena).unwrap_or_else(|| {
-                    let arena = arena_of(&self.fe.profile, head);
-                    if modifier == Modifier::OneHand { Arena { lean: Some(hand), ..arena } } else { arena }
+                let hand = carry.as_ref().map_or_else(|| self.run_hand(modifier), |c| c.hand);
+                let arena = carry.as_ref().and_then(|c| c.arena).unwrap_or_else(|| Arena {
+                    lean: Some(hand),
+                    ..arena_of(&self.fe.profile, head)
                 });
                 // Section practice and ENDLESS: only the section's notes. Cut
                 // before the judge is built: ENDLESS starts a drop in mid-run.
@@ -2302,13 +2311,13 @@ impl App {
                 // player's arena (seat, speed, lean, assist), built on a worker
                 // (a long Expert chart is thousands of inputs and poses) and
                 // watched like a saved best. Nothing is recorded.
-                // Its aim is dead centre: no assist.
-                let arena = Arena { assist: false, ..arena_of(&self.fe.profile, head) };
                 let rate = self.rate;
                 let worker_prep = prep.clone();
                 // MIRROR, FADE and 1 HAND show what the modifier does.
                 let modifier = self.fe.chosen_modifier();
-                let hand = self.fe.profile.settings.dominant_hand();
+                let hand = self.run_hand(modifier);
+                // Its aim is dead centre: no assist.
+                let arena = Arena { assist: false, lean: Some(hand), ..arena_of(&self.fe.profile, head) };
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let spawned = std::thread::Builder::new().name("autoplay".into()).spawn(move || {
                     let mut replay = pulsefire_core::autoplay::replay(&worker_prep.run_chart(difficulty, modifier, hand), rate, arena);
