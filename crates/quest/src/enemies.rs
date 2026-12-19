@@ -20,6 +20,7 @@ mod glass_rays;
 mod paddy;
 mod parade;
 mod parallax;
+mod salt;
 mod tin;
 mod undertow;
 
@@ -101,9 +102,13 @@ pub enum Species {
     HawkMoth,
     PlumeMoth,
     AtlasMoth,
+    SnowHare,
+    Ptarmigan,
+    ArcticFox,
+    Radio,
 }
 
-pub const SPECIES: usize = 53;
+pub const SPECIES: usize = 57;
 pub const ALL: [Species; SPECIES] = {
     use Species::*;
     [
@@ -118,6 +123,7 @@ pub const ALL: [Species; SPECIES] = {
         Anglerfish, Squid, SeaTurtle, Pufferfish,
         Semaphore, Boiler, Flywheel, Locomotive,
         LunaMoth, HawkMoth, PlumeMoth, AtlasMoth,
+        SnowHare, Ptarmigan, ArcticFox, Radio,
     ]
 };
 
@@ -176,6 +182,10 @@ const BODIES: [&[&str]; SPECIES] = [
     parade::HAWK,
     parade::PLUME,
     parade::ATLAS,
+    salt::HARE,
+    salt::PTARMIGAN,
+    salt::FOX,
+    salt::RADIO,
 ];
 
 /// A moving part: a flat picture whose left column is the joint. A `whole`
@@ -218,7 +228,10 @@ const ROD: usize = 29;
 const LUNA_WING: usize = 30;
 const PLUME_WING: usize = 31;
 const ATLAS_WING: usize = 32;
-const PARTS: [Part; 33] = [
+const EAR: usize = 33;
+const GROUSE_WING: usize = 34;
+const AERIAL: usize = 35;
+const PARTS: [Part; 36] = [
     Part { rows: &[".tt.", "tttt", "tbtt", "tttt", "ttt.", ".tt.", ".t.."], whole: false },
     Part { rows: &["..b.b", "..bbb", "bbbb.", "...b."], whole: false },
     Part { rows: &["..t", "ttt", "tst", "ttt", "..t"], whole: false },
@@ -252,6 +265,9 @@ const PARTS: [Part; 33] = [
     Part { rows: parade::TAILS, whole: false },
     Part { rows: parade::FRINGE, whole: false },
     Part { rows: parade::HOOK, whole: false },
+    Part { rows: salt::EAR, whole: false },
+    Part { rows: salt::WING, whole: false },
+    Part { rows: salt::AERIAL, whole: false },
 ];
 
 pub const ENEMY_MESHES: usize = SPECIES + PARTS.len();
@@ -296,6 +312,9 @@ enum Move {
     Couple,
     /// Lift and sweep together through the long eighth of a shuffle.
     Flutter(f32),
+    /// The ears and aerial follow Salt Radio's 3+3+2.
+    Listen,
+    Tune,
 }
 
 struct Limb {
@@ -353,6 +372,10 @@ fn limb(s: Species) -> Option<Limb> {
         Species::HawkMoth => None,
         Species::PlumeMoth => pair(PLUME_WING, 0.7, 0.75, -0.8, Move::Flutter(0.43)),
         Species::AtlasMoth => pair(ATLAS_WING, 0.35, 0.2, -0.85, Move::Flutter(0.28)),
+        Species::SnowHare => pair(EAR, 1.15, 0.5, -0.8, Move::Listen),
+        Species::Ptarmigan => pair(GROUSE_WING, 1.3, 0.0, -0.8, Move::Glide(1.0)),
+        Species::ArcticFox => None,
+        Species::Radio => one(AERIAL, 0.9, -0.8, Move::Tune),
     }
 }
 
@@ -369,7 +392,7 @@ const BIOMES: [[Species; 4]; 13] = {
         [Anglerfish, Squid, SeaTurtle, Pufferfish],
         [Semaphore, Boiler, Flywheel, Locomotive],
         [LunaMoth, HawkMoth, PlumeMoth, AtlasMoth],
-        [Crab, Owl, Watcher, Drone],
+        [SnowHare, Ptarmigan, ArcticFox, Radio],
         [Owl, Sprout, Fish, Hopper],
         [Cat, Pigeon, Signal, Tram],
         [Windup, Pony, Drum, Carousel],
@@ -471,8 +494,8 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
     // Leans from side to side and crouches on the beat. The body stays on the
     // judged point.
     let (lean, width, height) = st.beat.map_or((0.0, 1.0, 1.0), |b| {
-        // Keep the cab level with its armour. Only the rods move.
-        if s == Species::Locomotive {
+        // Keep the cab and radio level with their armour.
+        if matches!(s, Species::Locomotive | Species::Radio) {
             return (0.0, 1.0, 1.0);
         }
         let lean = 0.14 * turn(b / 4.0 + phase).sin();
@@ -487,6 +510,7 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             Species::Semaphore | Species::Boiler | Species::Flywheel => 0.0,
             // Keep the wing roots steady through the turnaround.
             Species::LunaMoth | Species::PlumeMoth | Species::AtlasMoth => 0.0,
+            Species::SnowHare | Species::Ptarmigan => 0.0,
             _ => 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp(),
         };
         (lean, 1.0 + squash, 1.0 - squash)
@@ -554,6 +578,8 @@ pub(crate) fn draw_timed(scene: &mut Scene, s: Species, st: &Stance, to_hit: Opt
             Move::Switch => hinge(0.76 * circuit::gap(st.beat, to_hit)),
             Move::Jet => hinge(undertow::jet(st.beat)),
             Move::Flutter(amp) => parade::wing(st.beat, amp, side),
+            Move::Listen => hinge(1.10 - 0.32 * side * salt::sway(st.beat)),
+            Move::Tune => about_z(PI * 0.5 - 0.68 * salt::sway(st.beat)),
             Move::SignalClear => about_z(parallax::signal(st.beat, to_hit)),
             Move::Couple => {
                 let [x, y] = parallax::crank(st.beat, side);
