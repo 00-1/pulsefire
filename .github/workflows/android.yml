@@ -24,14 +24,24 @@ jobs:
   bot-gate:
     # A perfect two-handed bot plays every song and difficulty through the
     # real App; any lost point fails (judge/charter/hold/twin regressions).
+    # Three runners side by side. `rest` takes every test the others do not
+    # name, so a new test always runs somewhere.
+    name: bot-gate (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: human, tests: "steady_human_bot" }
+          - { part: sweeps, tests: "log_only" }
+          - { part: rest, tests: "--skip steady_human_bot --skip log_only" }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest }
+        with: { workspaces: crates/quest, shared-key: bot-gate }
       - name: Perfect-bot gate (every chart, real App, release)
-        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture
+        run: cargo test --release --features desktop --manifest-path crates/quest/Cargo.toml --test bot_gate -- --nocapture ${{ matrix.tests }}
 
   app-soak:
     # Beside the gate, not after it: neither needs the other's result.
