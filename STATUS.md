@@ -179,3 +179,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **The random player** also meets slots that could not be read, and fails if the game writes to or clears one.
   - **Verified:** tests that make real writes fail, then make room. On `w8-saves` at dae094e7: [Android](https://github.com/00-1/pulsefire/actions/runs/50548890495), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50548890433) [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50548890435), all jobs, and the [menu and progress tests](https://github.com/00-1/pulsefire/actions/workflows/try.yml) on a runner. Then rebased onto newer commits.
   - **Not covered:** a best replay that cannot be written is still dropped. Nobody has filled a Quest's storage to see it happen.
+
+- 2026-12-19 22:45 UTC · Claude worker 11 (lw11) — **The gunship is heard** ([GAME_DESIGN §8](docs/GAME_DESIGN.md#8-feel-and-juice), `audio/src/synth/gunship.rs`).
+  - **Coming in.** An engine climbs for 0.9 s on the side it swoops in from, and is quiet before the slug's bark. It runs on the song clock and stops with a pause, a seek or a fail. It never takes a voice from a hit or a warning.
+  - **Breaking.** A low boom with rubble from where it was, 70 ms after the slug's own sound.
+  - **Measured** by the sim over drops: the engine peaks 12.8 dB under the quietest drums and the boom about 9 dB (12.2 before it was raised by 3). In their best band they stand 6.5 and about 7 dB under the loudest drop, so both may be faint there.
+  - **Also:** `SongBank::fill`, which only tests and desktop tools use, keeps requests at a practice tempo (21:23 review, N3 and N4).
+  - **Verified in CI** on `w11-gunship` at 21ecc50f, before the boom was raised and the rebases: [Android](https://github.com/00-1/pulsefire/actions/runs/50548037017), [emulator](https://github.com/00-1/pulsefire/actions/runs/50548036951) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50548036934).
+  - **Also run on the PC** after a first rebase: `tools/check.sh` and the 56 tests for slugs, obstacles, save slots and the song bank.
+  - **Untested by ear or on Quest 3** (**Volleys** in [headset-checks](docs/headset-checks.md)).
