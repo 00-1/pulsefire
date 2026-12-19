@@ -67,12 +67,14 @@ impl FrontEnd {
         self.dirty = true;
     }
 
+    pub(super) fn audio_off(&self) -> bool {
+        matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying)
+    }
+
     /// Only offer calibration on a working output. Keep the guess while
     /// the pause panel needs its right column for NO AUDIO and RETRY.
     pub fn route_prompt(&self) -> bool {
-        self.profile.route_guess.is_some()
-            && self.calibration_enabled
-            && !matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying)
+        self.profile.route_guess.is_some() && self.calibration_enabled && !self.audio_off()
     }
 
     pub(super) fn calibration_look(&self) -> ButtonLook {
@@ -93,6 +95,48 @@ impl FrontEnd {
 mod tests {
     use super::*;
     use crate::menu::{tests::Driver, Act};
+
+    #[test]
+    fn silent_menus_offer_retry_instead_of_a_display_clock_calibration() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.set_audio_fault(AudioFault::Off);
+        d.frame(Default::default());
+        d.click(Act::Calibrate);
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(d.fe.layout().find(Act::RetryAudio).is_some());
+        d.click(Act::Settings);
+        d.click(Act::Page(d.fe.settings_page_of(Key::MusicVolume).unwrap() as u8));
+        assert!(d.fe.layout().find(Act::Calibrate).is_none());
+        d.take();
+        d.click(Act::RetryAudio);
+        assert_eq!(d.take(), [Command::RetryAudio]);
+        d.fe.set_audio_fault(AudioFault::None);
+        d.click(Act::Calibrate);
+        assert_eq!(d.fe.screen(), Screen::Calibrate);
+    }
+
+    #[test]
+    fn losing_the_output_before_start_keeps_the_step_and_the_saved_offsets() {
+        let mut d = Driver::new();
+        d.fe.set_calibration_enabled(true, 48_000);
+        d.fe.profile.settings.set(Key::InputOffset, 70);
+        d.fe.set_guided(true);
+        d.click(Act::Posture(false));
+        assert_eq!(d.fe.screen(), Screen::Calibrate);
+        d.fe.interrupt_calibration(&mut Vec::new());
+        d.fe.set_audio_fault(AudioFault::Off);
+        d.frame(Default::default());
+        assert!(d.fe.layout().find(Act::CalStart).is_none());
+        d.take();
+        d.click(Act::RetryAudio);
+        assert_eq!(d.take(), [Command::RetryAudio]);
+        assert!(d.fe.layout().find(Act::CalStart).is_none());
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 70);
+        d.fe.set_audio_fault(AudioFault::None);
+        d.click(Act::CalStart);
+        assert!(d.fe.calibration_running());
+    }
 
     #[test]
     fn retry_precedes_a_new_route_prompt_until_sound_returns() {

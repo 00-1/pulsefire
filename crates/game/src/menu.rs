@@ -1617,7 +1617,7 @@ impl FrontEnd {
             l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(!solo && self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
             let look = self.calibration_look();
-            l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", true, look);
+            l.chip(Act::Calibrate, right, Icon::Pulse, "CALIBRATE", !self.audio_off(), look);
             let mut settings = row(TITLE_ROWS_Y[3]);
             if !self.slots.is_empty() {
                 let [left, right] = title_cells(settings);
@@ -1639,7 +1639,7 @@ impl FrontEnd {
             l.icon(Icon::Medal, 0.44, TITLE_FOOT_Y + ui::BODY_PX, ui::BODY_PX, ui::GOLD);
             l.label(medals.to_string(), 0.53, TITLE_FOOT_Y, ui::BODY_PX, Align::Left, ui::GOLD);
         }
-        if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
+        if self.audio_off() {
             // Silent display clock: say so and offer to reopen the output.
             let ready = self.audio_fault == AudioFault::Off;
             l.chip(Act::RetryAudio, Rect::new(0.0, TITLE_FOOT_Y - 0.03, 0.42, 0.07), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
@@ -1841,11 +1841,16 @@ impl FrontEnd {
         // row names the output whose offsets it sets; it returns here.
         if self.calibration_enabled && groups.get(self.settings_page).copied().unwrap_or(SettingsGroup::Audio) == SettingsGroup::Audio {
             let y = top - pitch * rows as f32;
-            let (text, col) = if self.profile.route_guess.is_some() { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) };
+            let button = Rect::new(0.32, y, 0.60, 0.075);
             l.icon(Icon::Output, -0.70, y + 0.5 * icon::SIZE as f32 * ROW_ICON_PX, ROW_ICON_PX, ui::ACCENT);
+            let (text, col) = if self.audio_off() {
+                l.icon_button(Act::RetryAudio, button, Icon::Retry, "RETRY", self.audio_fault == AudioFault::Off, ButtonLook::Selected);
+                ("NO AUDIO", ui::WARN)
+            } else {
+                l.icon_button(Act::Calibrate, button, Icon::Pulse, "CALIBRATE", true, self.calibration_look());
+                if self.profile.route_guess.is_some() { ("NEW AUDIO", ui::WARN) } else { (self.profile.route.map_or("AUDIO", route_label), ui::TEXT) }
+            };
             l.label(text, -0.60, y + 0.023, ui::SMALL_PX, Align::Left, col);
-            let look = self.calibration_look();
-            l.icon_button(Act::Calibrate, Rect::new(0.32, y, 0.60, 0.075), Icon::Pulse, "CALIBRATE", true, look);
         }
         l.icon_button(Act::Back, Rect::new(0.0, -0.53, 0.6, 0.08), Icon::Back, "BACK", true, ButtonLook::Primary);
         l
@@ -1910,7 +1915,7 @@ impl FrontEnd {
             if let Some(r) = self.profile.route {
                 l.label(route_label(r), 0.38, 0.03, ui::SMALL_PX, Align::Centre, ui::TEXT);
             }
-            if matches!(self.audio_fault, AudioFault::Off | AudioFault::Retrying) {
+            if self.audio_off() {
                 let ready = self.audio_fault == AudioFault::Off;
                 l.icon_button(Act::RetryAudio, Rect::new(0.38, -0.11, 0.5, 0.1), Icon::Retry, "RETRY", ready, ButtonLook::Selected);
             }
@@ -2064,6 +2069,14 @@ impl FrontEnd {
     fn calibrate_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.4, 0.95);
         let Some(c) = &self.cal else { return l };
+        // A disconnect can leave an intro or review open. Keep the step
+        // but never measure timing against the silent display clock.
+        if self.audio_off() && !matches!(c.step, Step::Done) {
+            l.label("NO AUDIO", 0.0, 0.15, ui::BODY_PX, Align::Centre, ui::WARN);
+            l.icon_button(Act::RetryAudio, Rect::new(0.0, -0.05, 0.54, 0.11), Icon::Retry, "RETRY", self.audio_fault == AudioFault::Off, ButtonLook::Primary);
+            l.icon_button(Act::Back, Rect::new(0.0, -0.25, 0.36, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+            return l;
+        }
         let head = |l: &mut Layout<Act>, t: &str| l.label(t, 0.0, 0.42, 0.0105, Align::Centre, ui::ACCENT);
         let lines = |l: &mut Layout<Act>, ls: &[&str]| {
             for (i, t) in ls.iter().enumerate() {
@@ -2240,6 +2253,9 @@ impl FrontEnd {
         ui::render(&self.pose, &self.layout, rim, state, out);
         self.build_hold(out);
         if let (Screen::Calibrate, Some(c)) = (self.screen, &self.cal) {
+            if self.audio_off() {
+                return;
+            }
             if let Step::Intro(stim) = &c.step {
                 // Demonstration on the 100 BPM tap tempo: the square lights,
                 // then a trigger blink (the player's part) just after it.
