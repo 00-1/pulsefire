@@ -33,6 +33,15 @@ pub(crate) fn warnings<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<
     })
 }
 
+/// Everything the obstacles still to come are heard by: their warnings, and
+/// each gunship's engine as it comes in to fire.
+pub(crate) fn cues<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item = FrameEvent> + 'a {
+    let rate = play.judge.rate();
+    let before = (crate::obstacles::gunner::IN_SECS.0 * rate as f32) as i64;
+    let engines = play.pending_obstacles().iter().filter(|o| o.is_slug()).map(move |o| FrameEvent::gunship(o.fired(rate) - before, crate::obstacles::pan(o)));
+    warnings(song, play).chain(engines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +104,28 @@ mod tests {
             }
         }
         assert!(seen.into_iter().all(|s| s), "exercise both walls and a beam");
+    }
+
+    #[test]
+    fn each_gunship_is_heard_coming_in_on_its_side_and_is_done_before_it_fires() {
+        use pulsefire_audio::synth::Gunship;
+        let rate = 48_000;
+        let engine = Patch::Sfx(Sfx::Gunship(Gunship::Swoop));
+        let song = Prepared::build(find("moth-parade").unwrap(), rate);
+        for obstacles in [Level::Off, Level::Full] {
+            let play = Play::with_arena(song.chart(Difficulty::Hard), rate, Arena { obstacles, ..Arena::default() });
+            let slugs: Vec<_> = play.pending_obstacles().iter().filter(|o| o.is_slug()).collect();
+            assert_eq!(slugs.is_empty(), obstacles == Level::Off);
+            let all: Vec<_> = cues(&song, &play).collect();
+            let engines: Vec<_> = all.iter().filter(|e| e.patch == engine).collect();
+            assert_eq!(engines.len(), slugs.len());
+            assert_eq!(all.len() - engines.len(), warnings(&song, &play).count());
+            for (o, e) in slugs.iter().zip(engines) {
+                let len = (Sfx::Gunship(Gunship::Swoop).length_secs() * rate as f32) as i64;
+                assert!(e.frame + len < o.fired(rate) && o.fired(rate) - e.frame < 2 * i64::from(rate));
+                assert!((e.pan < 0.0) == (o.way_out().x > 0.0));
+            }
+        }
     }
 
     #[test]

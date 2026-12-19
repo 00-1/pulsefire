@@ -1,6 +1,9 @@
 //! Procedural instruments and feedback sounds. Every sound is synthesised;
 //! nothing is sampled. Voices are plain `Copy` structs living in fixed pools.
 
+mod gunship;
+pub use gunship::Gunship;
+
 use crate::kit::{self, Kit};
 use crate::rng::Noise;
 use core::f32::consts::{FRAC_PI_4, TAU};
@@ -125,6 +128,8 @@ pub enum Sfx {
     Whoosh,
     /// The boss comes up out of the valley: a growl that swells and climbs.
     BossRise,
+    /// What fires a slug comes in, or breaks.
+    Gunship(Gunship),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -234,6 +239,7 @@ impl Sfx {
             Sfx::Reward(_) => 0.42,
             Sfx::Fail => 0.4,
             Sfx::BossRise => 1.7,
+            Sfx::Gunship(g) => g.length_secs(),
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
@@ -281,7 +287,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise)
+        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::Gunship(_))
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -994,6 +1000,7 @@ impl Voice {
                 let swell = (x / 0.75).min(1.0).powi(2) * ((1.0 - x) / 0.2).min(1.0);
                 dark * flutter * swell * v * 0.8
             }
+            Patch::Sfx(Sfx::Gunship(what)) => self.gunship(what, t, dt),
             Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)) => {
                 // A hollow bark that falls an octave and a half: lower and
                 // longer than the arrows' chirps, and no note of the music.
@@ -1214,6 +1221,8 @@ mod tests {
         Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)),
         Patch::Sfx(Sfx::Whoosh),
         Patch::Sfx(Sfx::BossRise),
+        Patch::Sfx(Sfx::Gunship(Gunship::Swoop)),
+        Patch::Sfx(Sfx::Gunship(Gunship::Boom)),
         Patch::Sfx(Sfx::Reward(Reward::Tick(0))),
         Patch::Sfx(Sfx::Reward(Reward::Tick(9))),
         Patch::Sfx(Sfx::Reward(Reward::Grade)),
@@ -1398,6 +1407,8 @@ mod tests {
                 Sfx::Milestone | Sfx::Recover => 0.2,
                 Sfx::Reward(_) => 0.42, // results only
                 Sfx::Fail => 0.4,
+                Sfx::Gunship(Gunship::Swoop) => 0.9, // over before its shot
+                Sfx::Gunship(Gunship::Boom) => 0.5, // low, and under the hits
                 Sfx::BossRise => 1.7, // before the fight, and under the hits
                 _ => SFX_TAIL_SECS,
             };

@@ -43,7 +43,7 @@ use pulsefire_core::pace::{Pace, PaceLine};
 use std::sync::Arc;
 
 use pulsefire_audio::song::HitNotes;
-use pulsefire_audio::synth::{Impact, Sfx};
+use pulsefire_audio::synth::{Gunship, Impact, Sfx};
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};

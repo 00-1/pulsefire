@@ -1517,7 +1517,7 @@ impl App {
                             r.play = lesson(tut, start_bar, self.rate, arena);
                             r.play.set_modifier(lesson_modifier(tut, self.fe.run_modifier()));
                             if !r.play.pending_obstacles().is_empty() {
-                                let warnings = obstacle_audio::warnings(&r.prep, &r.play);
+                                let warnings = obstacle_audio::cues(&r.prep, &r.play);
                                 host.revise_warnings(r.gen, r.count_in.schedule_with(&r.prep.events, warnings));
                             }
                             r.play.view = tutorial_view(view_of(&self.fe.profile, r.prep.spec.id), tut.stage());
@@ -2158,7 +2158,7 @@ impl App {
         let last_note = play.judge.last_frame();
         let count_in = CountIn::opening(&prep, self.rate);
         let start = count_in.start();
-        let warnings = obstacle_audio::warnings(&prep, &play);
+        let warnings = obstacle_audio::cues(&prep, &play);
         let gen = host.post(Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) });
         host.lowpass(20_000.0, 100.0);
         self.preview = None;
@@ -2397,7 +2397,7 @@ impl App {
                 let endless = endless.map(|e| e.0);
                 let rise = play.boss_entrance();
                 let entrance = rise.filter(|_| section.is_none()).and_then(|_| host.next_entrance());
-                let warnings = obstacle_audio::warnings(&prep, &play).chain(rise);
+                let warnings = obstacle_audio::cues(&prep, &play).chain(rise);
                 let gen = host.post(match &endless {
                     Some(e) => e.request(&prep, &count_in, self.rate, warnings),
                     None => Request { events: Some(count_in.schedule_with(&prep.events, warnings)), start, playing: true, loop_end, loop_fade, delay_secs: Some(prep.delay_secs), music_trim: Some(prep.music_trim) },
@@ -2453,7 +2453,7 @@ impl App {
                         if let Some(l) = &r.section {
                             // Section practice: the pass starts over from its count-in.
                             r.play = l.fresh_pass(&r.play, &r.prep, self.rate);
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play).chain(r.play.boss_entrance());
+                            let warnings = obstacle_audio::cues(&r.prep, &r.play).chain(r.play.boss_entrance());
                             r.gen = host.post(Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start: l.loop_start, playing: true, loop_end: Some(l.loop_end), loop_fade: l.fade, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) });
                             r.last_frame = l.loop_start;
                         } else {
@@ -2475,7 +2475,7 @@ impl App {
                             if rise.is_some() {
                                 r.entrance = host.next_entrance();
                             }
-                            let warnings = obstacle_audio::warnings(&r.prep, &r.play).chain(rise);
+                            let warnings = obstacle_audio::cues(&r.prep, &r.play).chain(rise);
                             r.gen = host.post(match &r.endless {
                                 Some(e) => e.request(&r.prep, &r.count_in, self.rate, warnings),
                                 None => Request { events: Some(r.count_in.schedule_with(&r.prep.events, warnings)), start, playing: true, loop_end: None, loop_fade: 0, delay_secs: Some(r.prep.delay_secs), music_trim: Some(r.prep.music_trim) },

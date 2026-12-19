@@ -1,0 +1,82 @@
+//! The gunship that fires a slug (GAME_DESIGN, Volleys): it is heard coming
+//! in on its side, and breaking a moment after its slug.
+
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Gunship {
+    /// Its engine climbs as it swoops in and is gone before the slug is
+    /// fired, so it never covers the bark.
+    Swoop,
+    /// It breaks, far off: low, and after the crunch of its slug.
+    Boom,
+}
+
+/// The shot needs this long to get from the slug to the gunship: as its
+/// pieces hang before they fly (`quest/src/obstacles/gunner.rs`).
+const BOOM_AFTER: f32 = 0.07;
+
+impl Gunship {
+    pub(super) fn length_secs(self) -> f32 {
+        match self {
+            Self::Swoop => 0.9,
+            Self::Boom => 0.5,
+        }
+    }
+}
+
+impl Voice {
+    pub(super) fn gunship(&mut self, what: Gunship, t: f32, dt: f32) -> f32 {
+        match what {
+            Gunship::Swoop => {
+                // Two rotors a little apart beat against each other, under
+                // a low-pass that stays below the hits, with air around them.
+                let x = (t / self.len).min(1.0);
+                let f = 150.0 * (1.3 * (x / 0.7).min(1.0)).exp2();
+                let raw = tri(adv(&mut self.ph[0], f, dt)) + tri(adv(&mut self.ph[1], f * 1.07, dt));
+                let air = self.noise.next() * 0.35;
+                let dark = onepole(&mut self.lp, raw * 0.5 + air, 500.0 + 500.0 * x, dt);
+                let swell = (x / 0.65).min(1.0).powi(2) * ((1.0 - x) / 0.35).min(1.0);
+                dark * swell * self.vel * 0.5
+            }
+            Gunship::Boom => {
+                // Audible on the headset's small speakers, so not all bass.
+                let n = self.noise.next();
+                let t = t - BOOM_AFTER;
+                if t < 0.0 {
+                    return 0.0;
+                }
+                let thud = sine(adv(&mut self.ph[0], 70.0 + 110.0 * decay(t, 0.05), dt)) * decay(t, 0.12);
+                let rubble = onepole(&mut self.lp, n, 250.0 + 1400.0 * decay(t, 0.06), dt) * decay(t, 0.14);
+                (thud * 0.6 + rubble * 1.1) * (t / 0.004).min(1.0) * self.vel * 0.5
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(what: Gunship) -> Vec<f32> {
+        let mut v = Voice::default();
+        v.start(Patch::Sfx(Sfx::Gunship(what)), 0.0, 1.0, 0.0, 0.0, 0.0, 1);
+        let mut buf = vec![0.0f32; 2 * 48_000];
+        v.render_add(&mut buf, 1.0 / 48_000.0);
+        buf.chunks(2).map(|f| f[0]).collect()
+    }
+
+    #[test]
+    fn the_engine_swells_and_fades_and_the_boom_comes_after_the_crunch() {
+        let level = |x: &[f32], from: f32, to: f32| {
+            let x = &x[(from * 48_000.0) as usize..(to * 48_000.0) as usize];
+            (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt()
+        };
+        let swoop = render(Gunship::Swoop);
+        assert!(level(&swoop, 0.5, 0.6) > 4.0 * level(&swoop, 0.0, 0.2));
+        assert!(level(&swoop, 0.85, 0.9) < 0.3 * level(&swoop, 0.5, 0.6));
+        let boom = render(Gunship::Boom);
+        assert!(level(&boom, 0.0, BOOM_AFTER - 0.001) == 0.0);
+        assert!(level(&boom, BOOM_AFTER, 0.15) > 3.0 * level(&boom, 0.35, 0.45));
+    }
+}
