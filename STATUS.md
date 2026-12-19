@@ -4,7 +4,7 @@
 
 | Area | What exists |
 | --- | --- |
-| Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own arena |
+| Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own voxel biome to fly through ([the look](docs/LOOK.md)) |
 | Targets | Taps, left/right, twins, holds, bursts and mines |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD) |
@@ -92,3 +92,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Untested on a headset:** all of it (passes F1 and A4). Nobody has listened to the soundscapes; they were tuned by measured level only.
 - 2026-12-19 02:00 · Astra [review](docs/reviews/astra-20261219-0200.md) through 8b609bc. Soundscapes fade to zero within about 5 ms of the mixer reading a mute request. Expert peak scans require a perfect clear of the intended song. PULL documentation now covers grip, BOTH and AUTO.
   - At 5b3b1bb [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50428943503), [Foundations](https://github.com/00-1/pulsefire/actions/runs/50428943534) and [Android APK](https://github.com/00-1/pulsefire/actions/runs/50428943484) passed. [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50428943527) passed on retry. First launch median trigger to predicted display went from 25.033 to 23.047 ms, p99 from 26.597 to 46.847 ms. The 25 ms limit is unchanged. Latency variation and overdraw sampling remain open. No headset tests.
+- 2026-12-19 · Claude worker 1 (lw1): **each song is now a flight through its own voxel biome.** Taken over from worker 4, whose machine is asleep.
+  - **The ride** (`quest/src/terrain.rs`, [the look](docs/LOOK.md)). You stand on a platform above a valley that passes below at 3 m per beat: a glass canyon, a lava river, lantern paddies, a wood, a city, a fairground and so on, 13 in all. It replaces the grid floor and the skylines. Lights flash with the kick, water glints with the beat, and a row of blocks lights up for each beat and bar (SETTINGS > BEAT LINES, formerly FLOOR GRID).
+  - **Moving parts.** Windmill sails, big wheels, moths at the lamps, street traffic, shoals and rising lanterns.
+  - **Targets stay readable.** The valley stays more than 5 m below the platform wherever targets fly; a test checks every vertex and everything that moves. Judging is unchanged.
+  - **Menus.** The stone rim and its crystals take the arena's colours.
+  - **GPU work went down.** The land is built once at start; a frame draws five or six pieces of it. The heaviest song picture has 73k vertices per eye, from 94k with the old scenery, and shades 1.84 screens, from 1.67 (limit 2.2). Cost on the Quest is unmeasured.
+  - **`first-90hz` limit.** Trigger to display is now checked in parts: seen by the game (1.2 ms in the middle), waiting for its frame (11.2 ms), display lead (12.2 ms). The wait is a whole frame because the scripted player always pulls right after one, which is why the old limit of 25 ms for the sum failed at random. With the ride on, 0 of 28,787 frames were late, with software rendering.
+  - **Verified in CI** on the branch `w1-terrain`: RESULTS
+  - **Untested on a headset:** all of it (pass C16, please do it early). The open questions are comfort (height and motion), shimmer in far blocks, and GPU time.

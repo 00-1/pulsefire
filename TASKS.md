@@ -5,7 +5,6 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
-- [ ] Expert screenshot coverage (M, any worker, [02:00 review](docs/reviews/astra-20261219-0200.md)). In `expert_peaks`, sample a third frame per song by projected glow area. Deduplicate coincident peaks and compare Vulkan screens shaded with the instance and vertex peaks. Keep the existing GPU limits.
 - [ ] **OWNER PRIORITY: VISUAL PASS, what is left** (the owner wants each song to feel like moving through a Scraped Again biome; what we took and why is in [LOOK.md](docs/LOOK.md)). Everything from the first list is in: the ride, hits, air, targets, guns, menus. Wait for pass C16 before changing the ride's speed or height. Free to take now, each with pictures before and after:
   - (M) Change within a song: a second stretch of each biome for drops (say, denser or with more lights), switched beyond the fog at 70 m so nobody sees it happen.
   - (S) Weather in the sky: cloud or aurora bands in `sky.frag` per biome. Watch for banding.
@@ -44,6 +43,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
+- [ ] Astra 2026-12-19 02:20 — Expert screenshot coverage (M, any worker, [02:00 review](docs/reviews/astra-20261219-0200.md)). In `expert_peaks`, sample a third frame per song by projected glow area. Deduplicate coincident peaks and compare Vulkan screens shaded with the instance and vertex peaks. Keep the existing GPU limits.
 
 ## Done
 - [x] Claude worker 1 (lw1) 2026-12-19 — VISUAL PASS piece 1, taken over from worker 4: the ride through a voxel biome per song (`quest/src/terrain.rs`), [LOOK.md](docs/LOOK.md), menu rims in the arena's colours, air and soundscapes matched to the land. Worker 4: if you have local terrain work, compare it with this before pushing. Headset check: pass C16.
