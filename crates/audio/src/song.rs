@@ -122,13 +122,6 @@ pub struct Style {
     /// One bar of the drop's bass: (16th step, degrees above the chord root,
     /// length in 16ths).
     pub bass: &'static [(u8, i32, u8)],
-    /// The verse's own tune, over `verse`. It stays inside the hook's range,
-    /// so targets map pitch to height the same way in both.
-    pub tune: Hook,
-    /// One bar of the verse's bass, like `bass`.
-    pub verse_bass: &'static [(u8, i32, u8)],
-    /// One bar of the break's plucked figure, like `bass`.
-    pub rest: &'static [(u8, i32, u8)],
 }
 
 const FIRST_LIGHT: Style = Style {
@@ -142,15 +135,6 @@ const FIRST_LIGHT: Style = Style {
         &[(0, 5, 4), (4, 4, 4), (8, 3, 6)],
     ]),
     bass: &[(0, 0, 6), (6, 0, 2), (8, 0, 4), (14, 4, 2)],
-    // Long steps between the chords.
-    tune: Hook([
-        &[(0, 5, 8), (8, 3, 8)],
-        &[(0, 4, 8), (8, 2, 8)],
-        &[(0, 4, 8), (8, 6, 8)],
-        &[(0, 4, 12)],
-    ]),
-    verse_bass: &[(0, 0, 8), (8, 0, 8)],
-    rest: &[(0, 0, 2), (2, 2, 2), (4, 4, 2), (6, 0, 2), (8, 9, 2), (10, 11, 2), (12, 7, 2), (14, 9, 2)],
 };
 const GLASSWORK: Style = Style {
     // i VI III VII, falling bell threes over four.
@@ -163,15 +147,6 @@ const GLASSWORK: Style = Style {
         &[(0, 6, 3), (3, 3, 3), (6, 1, 2), (8, 3, 4), (12, 1, 4)],
     ]),
     bass: &[(2, 0, 2), (6, 0, 2), (10, 0, 2), (14, 4, 2)],
-    // Rises where the hook falls; the break rains down.
-    tune: Hook([
-        &[(0, 3, 6), (6, 4, 2), (8, 5, 8)],
-        &[(0, 5, 6), (6, 4, 2), (8, 2, 8)],
-        &[(0, 4, 6), (6, 3, 2), (8, 2, 4), (12, 0, 4)],
-        &[(0, 1, 12)],
-    ]),
-    verse_bass: &[(0, 0, 6), (6, 4, 2), (8, 0, 8)],
-    rest: &[(0, 9, 2), (2, 7, 2), (4, 4, 2), (6, 2, 2), (8, 7, 2), (10, 4, 2), (12, 2, 2), (14, 0, 2)],
 };
 const EMBER_RELAY: Style = Style {
     // i i VI VII with a galloping off-beat bass.
@@ -184,15 +159,6 @@ const EMBER_RELAY: Style = Style {
         &[(0, 6, 2), (3, 6, 2), (6, 5, 2), (8, 3, 4), (12, 1, 2), (14, 3, 2)],
     ]),
     bass: &[(2, 0, 1), (3, 0, 1), (6, 0, 1), (7, 0, 1), (10, 0, 1), (11, 0, 1), (14, 0, 1), (15, 0, 1)],
-    // Leans on the second beat over a steady pulse.
-    tune: Hook([
-        &[(0, 3, 4), (4, 5, 6), (10, 4, 2), (12, 3, 4)],
-        &[(0, 2, 8), (8, 0, 4), (12, 2, 4)],
-        &[(0, 4, 4), (4, 2, 6), (10, 3, 2), (12, 4, 4)],
-        &[(0, 3, 8), (8, 1, 8)],
-    ]),
-    verse_bass: &[(2, 0, 2), (6, 0, 2), (10, 0, 2), (14, 0, 2)],
-    rest: &[(0, 0, 2), (2, 4, 2), (4, 7, 2), (6, 4, 2), (8, 0, 2), (10, 4, 2), (12, 7, 2), (14, 4, 2)],
 };
 const STATIC_BLOOM: Style = Style {
     // IV V vi I: climbs a step a bar, with an octave-bouncing bass.
@@ -205,15 +171,6 @@ const STATIC_BLOOM: Style = Style {
         &[(0, 4, 4), (4, 2, 2), (6, 4, 6), (12, 2, 2), (14, 4, 2)],
     ]),
     bass: &[(2, 0, 1), (3, 7, 1), (6, 0, 1), (7, 7, 1), (10, 0, 1), (11, 7, 1), (14, 0, 1), (15, 7, 1)],
-    // Three quick steps and a held note, a step higher each time.
-    tune: Hook([
-        &[(0, 3, 2), (2, 4, 2), (4, 5, 8)],
-        &[(0, 4, 2), (2, 5, 2), (4, 6, 8)],
-        &[(0, 7, 6), (6, 6, 2), (8, 4, 8)],
-        &[(0, 5, 4), (4, 4, 4), (8, 2, 8)],
-    ]),
-    verse_bass: &[(0, 0, 2), (6, 0, 2), (8, 0, 2), (14, 4, 2)],
-    rest: &[(0, 0, 2), (2, 2, 2), (4, 4, 2), (6, 7, 2), (8, 9, 2), (10, 7, 2), (12, 4, 2), (14, 2, 2)],
 };
 const LANTERN_DRIFT: Style = Style {
     // I iii vi IV in long notes.
@@ -226,15 +183,6 @@ const LANTERN_DRIFT: Style = Style {
         &[(0, 3, 12), (12, 2, 4)],
     ]),
     bass: &[(0, 0, 6), (6, 0, 4), (10, 4, 4), (14, 0, 2)],
-    // Moves more than the hook does; the break barely moves.
-    tune: Hook([
-        &[(0, 5, 4), (4, 4, 2), (6, 5, 2), (8, 7, 8)],
-        &[(0, 6, 4), (4, 5, 2), (6, 4, 2), (8, 6, 8)],
-        &[(0, 4, 4), (4, 3, 2), (6, 2, 2), (8, 4, 8)],
-        &[(0, 5, 6), (6, 3, 2), (8, 2, 8)],
-    ]),
-    verse_bass: &[(0, 0, 8), (10, 4, 6)],
-    rest: &[(0, 0, 4), (4, 4, 4), (8, 7, 6), (14, 4, 2)],
 };
 const COPPER_CIRCUIT: Style = Style {
     // Dorian i IV vamp: stabs around the beat, octave pops.
@@ -247,15 +195,6 @@ const COPPER_CIRCUIT: Style = Style {
         &[(0, 6, 1), (3, 3, 1), (6, 1, 2), (8, 3, 2), (10, 1, 1), (12, 6, 4)],
     ]),
     bass: &[(0, 0, 2), (3, 0, 1), (4, 7, 1), (7, 0, 1), (10, 0, 1), (11, 7, 1), (14, -1, 2)],
-    // Cool and spare, with a flick of 16ths.
-    tune: Hook([
-        &[(0, 4, 2), (6, 4, 1), (7, 3, 1), (8, 2, 4)],
-        &[(0, 3, 2), (6, 5, 1), (7, 4, 1), (8, 3, 4), (14, 2, 2)],
-        &[(0, 0, 2), (4, 2, 2), (6, 4, 6)],
-        &[(0, 4, 3), (3, 3, 3), (6, 1, 6)],
-    ]),
-    verse_bass: &[(0, 0, 2), (6, 0, 1), (7, 7, 1), (10, 0, 2), (14, 4, 2)],
-    rest: &[(0, 0, 2), (3, 4, 2), (6, 7, 2), (8, 4, 2), (11, 2, 2), (14, 0, 2)],
 };
 const UNDERTOW: Style = Style {
     // i VI iv v, few notes over a broken beat.
@@ -268,15 +207,6 @@ const UNDERTOW: Style = Style {
         &[(0, 6, 6), (6, 4, 2), (10, 1, 6)],
     ]),
     bass: &[(0, 0, 5), (6, 0, 4), (10, 4, 2), (13, 0, 3)],
-    // Two long notes a bar over a drone.
-    tune: Hook([
-        &[(0, 5, 10), (10, 4, 6)],
-        &[(0, 3, 10), (10, 4, 6)],
-        &[(0, 4, 6), (6, 2, 4), (10, 0, 6)],
-        &[(0, 2, 12), (12, 4, 4)],
-    ]),
-    verse_bass: &[(0, 0, 10), (10, 0, 6)],
-    rest: &[(0, 0, 6), (6, 4, 4), (10, 7, 6)],
 };
 const PARALLAX_ENGINE: Style = Style {
     // Phrygian i II i vii over a rolling bass.
@@ -289,15 +219,6 @@ const PARALLAX_ENGINE: Style = Style {
         &[(0, 6, 2), (2, 3, 2), (4, 1, 2), (6, 3, 2), (8, 6, 4), (12, 1, 4)],
     ]),
     bass: &[(1, 0, 1), (2, 0, 1), (3, 0, 1), (5, 0, 1), (6, 0, 1), (7, 0, 1), (9, 0, 1), (10, 0, 1), (11, 0, 1), (13, 0, 1), (14, 0, 1), (15, 7, 1)],
-    // Slow and uneasy over straight eighths, ending on the flat second.
-    tune: Hook([
-        &[(0, 5, 8), (8, 2, 6), (14, 3, 2)],
-        &[(0, 3, 8), (8, 6, 8)],
-        &[(0, 5, 8), (8, 3, 4), (12, 1, 4)],
-        &[(0, 0, 12), (12, 1, 4)],
-    ]),
-    verse_bass: &[(0, 0, 1), (2, 0, 1), (4, 0, 1), (6, 0, 1), (8, 0, 1), (10, 0, 1), (12, 0, 1), (14, 7, 1)],
-    rest: &[(0, 0, 2), (2, 4, 2), (4, 7, 2), (6, 4, 2), (8, 9, 2), (10, 4, 2), (12, 7, 2), (14, 4, 2)],
 };
 
 const MOTH_PARADE: Style = Style {
@@ -311,15 +232,6 @@ const MOTH_PARADE: Style = Style {
         &[(0, 4, 6), (8, 2, 2), (10, 1, 2), (12, 0, 4)],
     ]),
     bass: &[(0, 0, 4), (4, 2, 4), (8, 4, 4), (12, 5, 2), (14, 4, 2)],
-    // A stroll that stops to look around.
-    tune: Hook([
-        &[(0, 3, 2), (2, 4, 2), (4, 5, 4), (10, 5, 2), (12, 7, 4)],
-        &[(0, 4, 4), (4, 2, 4), (10, 2, 2), (12, 4, 4)],
-        &[(0, 3, 2), (2, 4, 2), (4, 6, 4), (10, 3, 2), (12, 1, 4)],
-        &[(0, 1, 4), (4, 3, 4), (8, 4, 8)],
-    ]),
-    verse_bass: &[(0, 0, 4), (6, 0, 2), (8, 4, 4), (14, 4, 2)],
-    rest: &[(0, 0, 4), (4, 4, 2), (6, 2, 2), (8, 7, 4), (12, 4, 2), (14, 2, 2)],
 };
 const SALT_RADIO: Style = Style {
     // i VII VI VII, the tune on the drums' 3+3+2.
@@ -332,15 +244,6 @@ const SALT_RADIO: Style = Style {
         &[(0, 3, 3), (3, 1, 3), (6, 3, 2), (8, 4, 3), (11, 6, 3)],
     ]),
     bass: &[(0, 0, 3), (3, 0, 3), (6, 4, 2), (8, 0, 3), (11, 0, 3), (14, 4, 2)],
-    // Sighs down by steps; the break keeps the 3+3+2.
-    tune: Hook([
-        &[(0, 5, 4), (4, 4, 2), (6, 3, 6), (14, 2, 2)],
-        &[(0, 4, 4), (4, 2, 2), (6, 0, 6), (14, 1, 2)],
-        &[(0, 2, 4), (4, 3, 2), (6, 5, 6), (14, 4, 2)],
-        &[(0, 4, 4), (4, 3, 2), (6, 1, 8)],
-    ]),
-    verse_bass: &[(0, 0, 6), (6, 0, 2), (8, 4, 6)],
-    rest: &[(0, 0, 3), (3, 4, 3), (6, 7, 2), (8, 9, 3), (11, 7, 3), (14, 4, 2)],
 };
 const SECOND_WIND: Style = Style {
     // IV I V vi, climbing.
@@ -353,15 +256,6 @@ const SECOND_WIND: Style = Style {
         &[(0, 7, 3), (3, 5, 1), (4, 7, 2), (6, 9, 4), (10, 8, 2), (12, 7, 4)],
     ]),
     bass: &[(0, 0, 3), (3, 0, 1), (6, 0, 2), (8, 4, 2), (10, 7, 2), (12, 4, 2), (14, 0, 2)],
-    // Patient, a step higher each bar, saving its breath.
-    tune: Hook([
-        &[(0, 2, 8), (8, 0, 4), (12, 2, 4)],
-        &[(0, 3, 8), (8, 5, 4), (12, 3, 4)],
-        &[(0, 4, 8), (8, 2, 4), (12, 4, 4)],
-        &[(0, 6, 6), (6, 5, 2), (8, 4, 8)],
-    ]),
-    verse_bass: &[(0, 0, 4), (8, 0, 4), (14, 4, 2)],
-    rest: &[(0, 0, 2), (2, 4, 2), (4, 7, 2), (6, 9, 2), (8, 11, 4), (12, 9, 2), (14, 7, 2)],
 };
 const TIN_CAROUSEL: Style = Style {
     // Dorian i IV VII III over an oom-pah-pah, in thirds (`Feel::Triple`).
@@ -374,15 +268,6 @@ const TIN_CAROUSEL: Style = Style {
         &[(0, 6, 4), (4, 4, 2), (6, 2, 2), (8, 4, 6), (14, 3, 2)],
     ]),
     bass: &[(0, 0, 2), (2, 4, 2), (4, 0, 2), (6, 7, 2), (8, 0, 2), (10, 4, 2), (12, 0, 1), (13, 4, 1), (14, 7, 2)],
-    // The music box winds down, then up.
-    tune: Hook([
-        &[(0, 3, 4), (4, 5, 2), (6, 4, 2), (8, 3, 8)],
-        &[(0, 2, 4), (4, 4, 2), (6, 3, 2), (8, 2, 8)],
-        &[(0, 1, 4), (4, 3, 2), (6, 2, 2), (8, 1, 4), (12, 3, 4)],
-        &[(0, 4, 6), (6, 5, 2), (8, 6, 8)],
-    ]),
-    verse_bass: &[(0, 0, 2), (4, 4, 2), (8, 0, 2), (12, 4, 2)],
-    rest: &[(0, 0, 1), (1, 2, 1), (2, 4, 2), (4, 7, 1), (5, 4, 1), (6, 2, 2), (8, 0, 1), (9, 2, 1), (10, 4, 2), (12, 7, 1), (13, 9, 1), (14, 7, 2)],
 };
 const NIGHT_COURIER: Style = Style {
     // VI VII i i: long bell notes over a fast break.
@@ -395,15 +280,6 @@ const NIGHT_COURIER: Style = Style {
         &[(0, 4, 10), (10, 2, 2), (12, 0, 4)],
     ]),
     bass: &[(0, 0, 6), (6, 0, 2), (10, 0, 4), (14, 4, 2)],
-    // A signal tapped out on the beat.
-    tune: Hook([
-        &[(0, 3, 2), (4, 3, 2), (8, 5, 4), (12, 3, 4)],
-        &[(0, 5, 2), (4, 5, 2), (8, 7, 8)],
-        &[(0, 5, 2), (4, 5, 2), (8, 7, 4), (12, 5, 4)],
-        &[(0, 6, 2), (4, 4, 2), (8, 3, 8)],
-    ]),
-    verse_bass: &[(0, 0, 8), (10, 0, 2), (12, 4, 4)],
-    rest: &[(0, 7, 4), (4, 4, 4), (8, 2, 4), (12, 4, 4)],
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -837,12 +713,7 @@ impl Song {
                 // Bass: the song's own line in drops, off-beats elsewhere.
                 if sec != Outro {
                     const OFFBEATS: &[(u8, i32, u8)] = &[(2, 0, 2), (6, 0, 2), (10, 0, 2), (14, 0, 2)];
-                    let line = match sec {
-                        Drop => style.bass,
-                        Verse => style.verse_bass,
-                        _ => OFFBEATS,
-                    };
-                    for &(st, up, len) in line {
+                    for &(st, up, len) in if sec == Drop { style.bass } else { OFFBEATS } {
                         // The phrase's last note leans into the next chord.
                         let d = if bar_in_sec % 4 == 3 && st >= 14 { next_degree + 1 } else { degree + up };
                         let sal = if st % 4 == 2 { 1 } else { 0 };
@@ -889,31 +760,21 @@ impl Song {
                     }
                 }
                 if sec == Verse {
-                    // The verse's tune, softer than a hook. On the beat it
-                    // meets the drums, so Normal charts follow it without
-                    // getting busier; its off-beats are for Hard.
-                    style.tune.emit(t0, bar_in_sec % 4, |tick, d, len, vel| {
-                        let sal = if tick % BEAT == 0 { 2 } else { 1 };
-                        push(tick, lead, spec.scale.note(lead_root, d), vel * 0.75, len, sec, sal);
-                        if bar_in_sec >= 8 {
-                            // The second half of a long verse adds a third below.
-                            push(tick, lead, spec.scale.note(lead_root, d - 2), vel * 0.35, len, sec, 0);
-                        }
-                    });
                     // Tresillo plucks: sparse bars, then full ones.
                     let hits: &[u64] = if bar_in_sec % 2 == 1 { &[0, 3, 6] } else { &[3, 6] };
                     for &i in hits {
                         let d = chord[(i as usize / 3) % 3].rem_euclid(7) + 7;
-                        push(t0 + i * S16 * 2, Instr::Pluck, spec.scale.note(lead_root, d), 0.45, BEAT / 2, sec, 0);
+                        push(t0 + i * S16 * 2, Instr::Pluck, spec.scale.note(lead_root, d), 0.7, BEAT / 2, sec, if i == 0 { 1 } else { 0 });
                     }
                 }
             }
             if sec == Break {
-                // Half-time snare and the song's own figure over the chord.
+                // Half-time snare and an arpeggio over the chord.
                 push(t0 + 2 * BEAT, snare, 0, 0.6, S16, sec, 2);
-                for &(st, up, len) in style.rest {
-                    let sal = if st % 4 == 0 || len >= 4 { 2 } else { 1 };
-                    push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, degree + up), 0.8, u64::from(len) * S16, sec, sal);
+                for (i, &st) in if triple { &fast_steps } else { &eighths }.iter().enumerate() {
+                    let d = chord[i % 3] + if st >= 8 { 7 } else { 0 };
+                    let sal = if st % 4 == 0 { 2 } else { 1 };
+                    push(t0 + st * S16, Instr::Pluck, spec.scale.note(lead_root, d), 0.8, BEAT / 2, sec, sal);
                 }
                 // The hook comes back in outline over the second phrase.
                 if bar_in_sec >= sec_len / 2 {
@@ -1817,25 +1678,11 @@ mod tests {
                 assert!(notes.windows(2).all(|w| w[0].0 + w[0].2 <= w[1].0), "{} bar {bar}", spec.id);
                 assert!(notes.iter().all(|n| n.0 + n.2 <= 16 && (-2..=9).contains(&n.1)), "{} bar {bar}", spec.id);
             }
-            let hook = || st.hook.0.iter().flat_map(|b| b.iter()).map(|n| n.1);
-            let (lo, hi) = (hook().min().unwrap(), hook().max().unwrap());
-            for (bar, (notes, chord)) in st.tune.0.iter().zip(st.verse).enumerate() {
-                // Both halves of a verse bar rest on the chord, inside the hook's range.
-                assert_eq!(notes[0].0, 0, "{} verse bar {bar}", spec.id);
-                assert!(notes.iter().all(|n| n.0 % 8 != 0 || tones(chord).contains(&n.1.rem_euclid(7))), "{} verse bar {bar}", spec.id);
-                assert!(notes.iter().all(|n| (lo..=hi).contains(&n.1)), "{} verse bar {bar}", spec.id);
-            }
-            for line in st.tune.0.into_iter().chain([st.bass, st.verse_bass, st.rest]) {
-                assert!(line.windows(2).all(|w| w[0].0 + w[0].2 <= w[1].0), "{} {line:?}", spec.id);
-                assert!(line.iter().all(|n| n.0 + n.2 <= 16 && spec.feel.has_step(u64::from(n.0))), "{} {line:?}", spec.id);
-            }
+            assert!(st.bass.windows(2).all(|w| w[0].0 + w[0].2 <= w[1].0), "{} bass", spec.id);
         }
         for (i, a) in CATALOGUE.iter().enumerate() {
             for b in &CATALOGUE[i + 1..] {
                 assert_ne!(a.style.bass, b.style.bass, "{} / {}", a.id, b.id);
-                assert_ne!(a.style.verse_bass, b.style.verse_bass, "{} / {}", a.id, b.id);
-                assert_ne!(a.style.rest, b.style.rest, "{} / {}", a.id, b.id);
-                assert_ne!(a.style.tune.0, b.style.tune.0, "{} / {}", a.id, b.id);
                 assert_ne!(a.style.hook.0, b.style.hook.0, "{} / {}", a.id, b.id);
                 assert_ne!((a.style.chords, a.scale), (b.style.chords, b.scale), "{} / {}", a.id, b.id);
             }
