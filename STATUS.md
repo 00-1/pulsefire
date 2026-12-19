@@ -173,3 +173,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Words.** Draft descriptions, page fields and privacy policy. All need the owner's reading.
   - **No change to the game.** Only the screenshot tool, two scripts and docs.
   - **Verified in CI** on `w15-store`: [Store art](https://github.com/00-1/pulsefire/actions/runs/50544363292), all pictures looked at, and the usual screenshots, APK and soak jobs of [this Android run](https://github.com/00-1/pulsefire/actions/runs/50544363276) with the [emulator](https://github.com/00-1/pulsefire/actions/runs/50544363250). Its host tests, bot gates and the XR runtime had not finished. Then merged with newer commits on main.
+
+- 2026-12-19 21:40 UTC · Claude worker 8 (lw8) — **Tests in half the time, and haptic pulses that are not lost.**
+  - **Tests.** Every app test prepared all 13 songs for itself, 3.5 s of CPU each time. Those that start with every song ready now share one copy (`SongBank::fill`); the bots use it too. `quest-host-tests` took 1:50 in [CI](https://github.com/00-1/pulsefire/actions/runs/50534448448), against 3:13 and 4:05 in two runs before. Tests of the preparation itself still use the real worker, and a new one checks that both give the same songs.
+  - **Frame cost.** In a debug-like build on the PC, the game's own code takes about 0.05 ms a frame in a Hard song and 0.15 ms in song select, so it should not be what limits the frame rate. Not measured on a Quest.
+  - **Haptics.** If a controller takes only the silence in front of a beat pulse, the next frame sends the pulse again, still on its beat. A pulse too long for the buffer waits less instead of being dropped.
+  - **Verified:** all nine Android jobs passed with the test change (same run). With the haptic change, all 803 Quest library tests pass on the host. Its CI had not finished when this was written.
+  - **Untested on a controller.** Nobody knows yet whether a Quest ever takes part of a pulse.
