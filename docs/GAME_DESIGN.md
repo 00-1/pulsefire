@@ -431,20 +431,23 @@ Offsets are stored per audio route (built-in vs headphone or Bluetooth), and the
 
 ### Tutorial flow
 
-The tutorial is played to "First Light", with up to three attempts per lesson before moving on.
+First Light starts with a **SHOOT** target.
 
 Choose **1 HAND** beside TUTORIAL or on the First Light card to practise with the dominant hand. This skips hand colours and twins, keeps all four burst drills at one shot per beat and converts the mixed run like a 1 HAND song. Either tutorial counts as complete. Neither earns medals.
 
-1. Pointer and recentre.
-2. Pulse targets, one per bar, with the early/late meter on.
-3. Hand colours, with a wrong-hand demonstration.
-4. Holds.
-5. Twins.
-6. Bursts.
-7. Armoured, splitting and shielded enemies.
-8. Mines.
-9. Obstacles: a wall each way, then a beam (a third wall when seated). Left out with OBSTACLES off.
-10. A mixed run of shots that is scored but cannot fail.
+#### Lesson order
+
+1. **PULSE** — eight shots two beats apart. Retries give a full bar between shots.
+2. **L R** — a ghost shows what happens with the wrong hand.
+3. **HOLD** — follow the bead.
+4. **TWIN** — use both hands.
+5. **BURST** — follow the sweep.
+6. **TOUGH** — armoured, splitting and shielded enemies.
+7. **MINE** — avoid every mine.
+8. **DODGE** — a wall each way, then a beam (another wall seated). Skipped with OBSTACLES off.
+9. **MIX** — scored, always passes.
+
+Most lessons need 75% hits. MINE and DODGE also require avoiding every hazard. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 
 Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 

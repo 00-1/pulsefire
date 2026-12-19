@@ -16,9 +16,11 @@ gh run download <id> -R 00-1/pulsefire -n pulsefire-quest-apk -D pf
 adb install -r pf/pulsefire-debug.apk
 ```
 
-It appears in the library under Unknown Sources. Start with CALIBRATE and TUTORIAL.
+It appears in the library under Unknown Sources. Start with CALIBRATE.
 
-**Before TUTORIAL**, clear space to lean and duck. Follow the white arrow on red walls and beams. In SETTINGS → COMFORT, SEATED keeps side leans only. Set OBSTACLES to OFF to play without dodging.
+**Before playing**, clear space to lean and duck. Follow the white arrow on red walls and beams. In SETTINGS → COMFORT, SEATED keeps side leans only. Set OBSTACLES to OFF to play without dodging.
+
+Choose TUTORIAL for two controllers. For one, set SETTINGS → INPUT → DOMINANT HAND and choose **1 HAND L** or **1 HAND R** on the title. For songs, select **1 HAND** separately with MOD.
 
 **Updating** with `adb install -r` preserves the profile when both APKs use the same signing key. Main builds use the repository secret when configured. Otherwise each run uses a disposable key, as do pull requests. Compare the SHA-256 certificate digests in the APK inspection logs.
 

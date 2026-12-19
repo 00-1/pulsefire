@@ -13,12 +13,13 @@ adb logcat -T 1 -s pulsefire > pf-session.log
 
 ## A · Play twice
 
-1. **Launch** facing away from your usual forward. Does the title face you? Check both eyes and sound. For a fresh start, choose an unused slot under PLAYER.
-2. **CALIBRATE**. Tap to clicks, then flashes. ACCEPT each good set. In CHECK shoot eight targets. Note AVG and HITS before adjusting. Press DONE, record INPUT and VISUAL, then DONE.
-3. **SETTINGS → COMFORT**. Clear space to lean and duck. SEATED keeps side leans only. OBSTACLES → OFF skips dodging. Turn on PERFORMANCE HUD. Set REFRESH to 90. Leave INPUT → PULL on AUTO.
-4. **TUTORIAL**. Try SHOOT, the hold bead, BURST and TOUGH. In DODGE, follow the white arrows. Which lesson first confused you?
-5. **PLAY → Ember Relay → NORMAL**. Can you still see low targets? Do sound, flash and vibration land together?
-6. **REFRESH 120**. Repeat the same chart. Any stutters? Return to 90. The log shows the actual rate.
+1. **Launch** facing away from your usual forward. Title facing you? Both eyes and sound working? Pick an unused PLAYER slot.
+2. **CALIBRATE**. Tap clicks, then flashes. ACCEPT each good set. Shoot eight in CHECK. Note AVG and HITS before adjusting. DONE → record INPUT and VISUAL → DONE.
+3. **SETTINGS → COMFORT**. Clear room to lean and duck. SEATED keeps leans. OBSTACLES OFF skips dodging. Enable PERFORMANCE HUD. Set REFRESH 90. Leave INPUT → PULL on AUTO.
+4. **TUTORIAL**. Hit SHOOT. Follow white arrows in DODGE. Note the first confusing lesson.
+   With one controller, set SETTINGS → INPUT → DOMINANT HAND first and launch **1 HAND L** or **1 HAND R** instead.
+5. **PLAY → Ember Relay → NORMAL**. For one controller, also cycle MOD to **1 HAND**. Low targets visible? Sound, flash and vibration together?
+6. **REFRESH 120**. Repeat A5. Any stutters? Return to 90. Check actual rates in the log.
 
 ## B · Headphones if available
 
@@ -30,6 +31,6 @@ Try USB-C, then Bluetooth. Start each on speakers.
 
 ## Send back
 
-Stop logging with Ctrl+C. Send **pf-session.log**, run ID, preferred rate, SEATED and OBSTACLES settings, and calibration numbers per output. For trouble include the step, song and what you saw or heard.
+Stop logging with Ctrl+C. Send **pf-session.log**, run ID, preferred rate, hand mode, SEATED and OBSTACLES settings, and calibration numbers per output. For trouble include the step, song and what you saw or heard.
 
-[Full checks](headset-reference.md) include trigger and graphics comparisons (A4–5), audio recovery (B), play feel (C), menus (D), tracking (E) and listening (F).
+[Full checks A–F](headset-reference.md)
