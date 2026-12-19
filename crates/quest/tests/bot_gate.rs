@@ -106,6 +106,8 @@ struct Run {
     /// Misses whose shot was aimed inside the target: the chart's or the
     /// judge's fault, never the player's aim.
     unfair: Vec<(u32, u8)>,
+    /// Overdrive charges spent: the bot presses as soon as one is full.
+    overdrives: usize,
 }
 
 /// Whether a finished chart passes.
@@ -162,11 +164,13 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
             let fastest = d.app.running().map(|(p, _, _)| fastest_hold(&p.judge));
             let mut chart = Breakdown::default();
             let mut misses: Vec<(u32, u8)> = Vec::new();
+            let mut overdrives = 0;
             let total = &mut totals[diff as usize];
             // bot_until checks before each step, including just after the first above.
             let frames = 1 + d.bot_until(S * (secs + 60), |d| {
                 if let Some((play, _, _)) = d.app.running() {
                     for o in play.outcomes() {
+                        overdrives += usize::from(o.part == Part::Overdrive);
                         chart.record(o.part, o.judgement);
                         total.record(o.part, o.judgement);
                         if o.judgement == Judgement::Miss {
@@ -181,7 +185,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
                 d.screen() == Screen::Results
             });
             misses.retain(|m| !d.wide.contains(m));
-            let run = Run { breaks: d.breaks.len(), missed: chart, unfair: misses };
+            let run = Run { breaks: d.breaks.len(), missed: chart, unfair: misses, overdrives };
             let line = match d.app.fe.result() {
                 Some((r, _)) if d.screen() == Screen::Results => {
                     let seen = [chart.notes.missed + chart.pips.missed, chart.notes.total + chart.pips.total];
@@ -193,7 +197,7 @@ fn play_all(style: BotStyle, tag: &str, modifier: Modifier, check: Check) -> (Ve
                     let centred = &mut bullseyes[diff as usize];
                     *centred = (centred.0 + r.bullseyes.0, centred.1 + r.bullseyes.1);
                     let line = format!(
-                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), bullseyes {:?}, {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}, peak instances {:?}",
+                        "{tag} {id} {diff:?}: {frames} frames, counts {:?} (P/G/G/M/mine/stray), bullseyes {:?}, {overdrives} overdrives, {chart}, max combo {}, fc {}, acc {}, timing {:?}, {}, peak instances {:?}",
                         r.counts, r.bullseyes, r.max_combo, r.full_combo, r.acc_bp, r.timing_ms, fastest.unwrap_or_default(), d.peak
                     );
                     if r.difficulty != diff || !check(r, &run) {
@@ -250,8 +254,9 @@ fn fastest_hold(j: &pulsefire_core::judge::Judge) -> String {
 
 #[test]
 fn perfect_bot_gets_a_perfect_run_on_every_chart() {
-    let (failures, _) = play_all(BotStyle::default(), "perfect", Modifier::None, |r, _| {
-        r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000 && r.bullseyes.0 == r.bullseyes.1
+    let (failures, _) = play_all(BotStyle::default(), "perfect", Modifier::None, |r, run| {
+        // Every song is long enough to fill a charge and spend it.
+        run.overdrives > 0 && r.counts[0] > 0 && r.counts[1..].iter().all(|&c| c == 0) && r.full_combo && r.acc_bp == 10_000 && r.bullseyes.0 == r.bullseyes.1
     });
     assert!(failures.is_empty(), "imperfect runs:\n{}", failures.join("\n"));
 }

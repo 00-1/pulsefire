@@ -129,7 +129,12 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   another (`obstacle::VARIETY_RULES`). Older runs meet the old ones.
 /// * 35: slugs to shoot or dodge between obstacles (`obstacle::slug`).
 ///   Older runs meet only their walls and beams.
-pub const RULES: u16 = 35;
+/// * 36: A or X spends an Overdrive charge for four bars of double points.
+///   Older runs have no such press, so they score as before.
+pub const RULES: u16 = 36;
+/// Oldest rules with Overdrive, and how long it lasts.
+pub(crate) const OVERDRIVE_RULES: u16 = 36;
+pub const OVERDRIVE_BEATS: u64 = 16;
 /// Oldest rules that pay for a bullseye.
 const BULLSEYE_RULES: u16 = 33;
 /// A ray this close to a target's centre is a bullseye, in hit radii.
@@ -249,6 +254,9 @@ pub enum Part {
     /// A wall, beam or slug (`obstacle`): MineHit = hit, MinePassed =
     /// passed. A slug that was shot down names the hand.
     Obstacle,
+    /// A or X was pressed to spend a charge ([`crate::score`] decides
+    /// whether there was one), from `frame` to `target_frame`.
+    Overdrive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -301,6 +309,8 @@ pub enum InputKind {
     DodgeWait = 5,
     /// All displayed head samples through that end have been delivered.
     DodgeReady = 6,
+    /// A or X pressed to spend a charge, at the live judge's frame like a Sync.
+    Overdrive = 7,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -493,6 +503,7 @@ pub struct Judge {
     replayed: i64,
     obstacles: obstacle::Tracker,
     waiting_for_head: bool,
+    tempo: crate::TempoMap,
 }
 
 impl Judge {
@@ -608,6 +619,7 @@ impl Judge {
             replayed: i64::MIN,
             obstacles,
             waiting_for_head: false,
+            tempo: chart.tempo.clone(),
         }
     }
 
@@ -825,7 +837,7 @@ impl Judge {
         for &e in inputs.iter() {
             // Everything that happened before this input is settled first
             // (a pause sync settles as far as live play had: `late_grace` back).
-            let settle = if e.kind == InputKind::Sync { e.frame - self.windows.late_grace } else { e.frame };
+            let settle = if matches!(e.kind, InputKind::Sync | InputKind::Overdrive) { e.frame - self.windows.late_grace } else { e.frame };
             self.replayed = self.replayed.max(settle);
             self.advance(settle, out);
             match e.kind {
@@ -837,6 +849,7 @@ impl Judge {
                 InputKind::Release => self.release(e.hand, e.frame, out),
                 InputKind::Aim => self.aim(e.hand, e.frame, e.ray),
                 InputKind::Sync => {}
+                InputKind::Overdrive => out.push(self.overdrive(e)),
                 InputKind::Head => self.obstacles.sample(e.frame, e.ray.origin - self.arena.head),
                 InputKind::DodgeWait | InputKind::DodgeReady => {
                     if self.arena.rules >= DODGE_SYNC_RULES && self.obstacles.closes() == Some(e.frame) {
@@ -854,6 +867,14 @@ impl Judge {
         }
         // Without a later input, wait `late_grace` for delayed deliveries.
         self.advance(now - self.windows.late_grace, out);
+    }
+
+    /// From the press to the end of the beat it falls in, and then
+    /// [`OVERDRIVE_BEATS`] more.
+    fn overdrive(&self, e: Input) -> Outcome {
+        let beat = self.tempo.beat_at_seconds(e.frame.max(0) as f64 / f64::from(self.rate)).ceil() as u64;
+        let end = self.tempo.tick_to_frame((beat + OVERDRIVE_BEATS) * u64::from(crate::tempo::PPQ), self.rate);
+        Outcome { note_id: None, judgement: Judgement::MinePassed, error: 0, hand: Some(e.hand), frame: e.frame, target_frame: end, pos: self.arena.head, part: Part::Overdrive, bullseye: false }
     }
 
     fn release(&mut self, hand: Hand, frame: i64, out: &mut Vec<Outcome>) {
