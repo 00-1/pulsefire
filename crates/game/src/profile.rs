@@ -19,7 +19,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 12] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour", "daily", "career"];
+const KNOWN_LINES: [&str; 13] = ["set", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "tour", "daily", "drawn", "career"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -501,6 +501,8 @@ pub struct Profile {
     pub tours: Vec<TourBest>,
     /// The latest DAILY pick and streak (`menu::daily`).
     pub daily: Option<Daily>,
+    /// Earlier songs in this DAILY rotation. The current pick lives in daily.
+    pub drawn: std::collections::BTreeSet<String>,
     pub career: Career,
     /// Lines this build does not understand (a newer build's line kinds and
     /// settings, offsets for unknown audio routes), kept verbatim and
@@ -516,7 +518,7 @@ pub struct Profile {
 fn layout(kind: &str) -> (usize, usize) {
     match kind {
         "set" => (3, 2),
-        "seen" | "route" => (2, 2),
+        "seen" | "route" | "drawn" => (2, 2),
         "offsets" => (4, 2),
         "guess" => (3, 1),
         "best" => (12, 3),
@@ -769,6 +771,9 @@ impl Profile {
         if let Some(d) = &self.daily {
             let _ = writeln!(s, "daily {} {} {} {} {} {}", d.day, d.song, d.modifier.medal_bit(), u8::from(d.done), d.streak, d.best);
         }
+        for id in &self.drawn {
+            let _ = writeln!(s, "drawn {id}");
+        }
         if self.career != Career::default() || self.tails.contains_key("career") {
             let _ = writeln!(s, "career {} {} {}", self.career.hits, self.career.combo, self.career.secs);
         }
@@ -912,6 +917,9 @@ impl Profile {
                         score: score.parse().map_err(|_| err())?,
                         assist: *assist == "1",
                     });
+                }
+                ["drawn", id, ..] => {
+                    p.drawn.insert((*id).to_string());
                 }
                 ["daily", day, song, modifier, done, streak, rest @ ..] => {
                     let streak: u32 = streak.parse().map_err(|_| err())?;

@@ -75,16 +75,28 @@ impl FrontEnd {
             return;
         }
         let day = same.map_or(day, |d| d.day);
-        let open: Vec<_> = self.songs.iter().filter(|s| eligible(s)).collect();
+        let mut open: Vec<_> = self.songs.iter().filter(|s| eligible(s)).collect();
         if open.is_empty() {
             return;
         }
         let h = mix(day);
-        let mut i = (h % open.len() as u64) as usize;
-        // Never the same song two days running.
-        if open.len() > 1 && old.is_some_and(|d| d.song == open[i].id) {
-            i = (i + 1) % open.len();
+        // Count offers, even across skipped dates. A legacy save starts
+        // with its current song. New unlocks join the pool immediately.
+        let drawn = &mut self.profile.drawn;
+        drawn.retain(|id| open.iter().any(|s| s.id == id));
+        if let Some(last) = old.filter(|d| open.iter().any(|s| s.id == d.song)) {
+            drawn.insert(last.song.clone());
         }
+        if open.iter().all(|s| drawn.contains(s.id)) {
+            drawn.clear();
+            // Even across rotations, avoid back-to-back repeats.
+            if let Some(last) = old.filter(|d| open.iter().any(|s| s.id != d.song)) {
+                open.retain(|s| last.song != s.id);
+            }
+        } else {
+            open.retain(|s| !drawn.contains(s.id));
+        }
+        let i = (h % open.len() as u64) as usize;
         let modifier = daily_modifier(&self.profile, open[i], (h >> 32) as usize);
         let done = same.is_some_and(|d| d.done);
         let yesterday = old.filter(|d| d.done && d.day != 0 && d.day == day - 1);
@@ -159,6 +171,44 @@ impl FrontEnd {
 mod tests {
     use super::super::tests::Driver;
     use super::*;
+
+    #[test]
+    fn a_new_unlock_joins_the_rotation_without_changing_today() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\ndaily 100 glasswork 0 1 4\ndrawn ember-relay\ndrawn retired\n").unwrap();
+        d.fe.set_day(100);
+        for level in [Difficulty::Easy, Difficulty::Normal] {
+            progress::record_result(&mut d.fe.profile, &d.fe.songs, &crate::progress::tests::run(1, level, Grade::A, 900, false));
+        }
+        d.fe.set_day(100);
+        assert_eq!(d.fe.profile.daily.as_ref().unwrap().song, "glasswork");
+        d.fe.set_day(101);
+        assert_eq!(d.fe.profile.daily.as_ref().unwrap().song, "lantern-drift");
+        assert!(!d.fe.profile.drawn.contains("retired"));
+    }
+
+    #[test]
+    fn daily_deals_every_open_song_before_repeating_across_reloads() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse("pulsefire-profile 1\ndaily 100 glasswork 0 1 4\n").unwrap();
+        d.fe.set_day(100);
+        for song in &mut d.fe.songs {
+            song.unlock_stars = 0;
+        }
+        let mut last = String::new();
+        for round in 0..10 {
+            let mut seen = std::collections::BTreeSet::new();
+            for i in 0..4 {
+                let day = 100 + 3 * (4 * round + i);
+                d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+                d.fe.set_day(day);
+                let pick = d.fe.profile.daily.as_ref().unwrap();
+                assert_ne!(pick.song, last);
+                assert!(seen.insert(pick.song.clone()), "repeat on day {day}");
+                last.clone_from(&pick.song);
+            }
+        }
+    }
 
     #[test]
     fn daily_leaves_headroom_on_an_unplayed_song() {
