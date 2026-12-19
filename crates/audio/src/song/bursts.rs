@@ -25,6 +25,8 @@ fn left_side(n: &Note) -> Option<bool> {
 }
 
 pub(super) fn steer(mut notes: &mut [Note]) {
+    // Mines count from before the burst as well as after it.
+    let mines: Vec<Note> = notes.iter().filter(|n| n.kind == NoteKind::Mine).copied().collect();
     while let Some((head, following)) = notes.split_first_mut() {
         notes = following;
         let Shape::Burst { n, step, dir } = head.shape else { continue };
@@ -56,7 +58,13 @@ pub(super) fn steer(mut notes: &mut [Note]) {
                 continue;
             }
             // Don't run over another head or mine arriving within a beat.
-            let near = |c, r| (1..=n).any(|k| distance_sq(pip(k), cell(c, r)) < 25);
+            let within = |c, r, sq| (1..=n).any(|k| distance_sq(pip(k), cell(c, r)) < sq);
+            let near = |c, r| within(c, r, 25);
+            // A mine needs three quarters of a cell: a wide shot sets it off.
+            // Two beats are at least half a second in every song.
+            if mines.iter().any(|m| m.tick + 2 * BEAT >= head.tick && m.tick <= end + 2 * BEAT && within(m.col, m.row, 57)) {
+                continue;
+            }
             if notes
                 .iter()
                 .take_while(|a| a.tick <= end + BEAT)
