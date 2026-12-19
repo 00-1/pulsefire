@@ -1274,85 +1274,28 @@ impl FrontEnd {
         self.pointer[1 - pointing] = None;
         self.aim_reward_preview(t);
 
-        // Trigger presses, with auto-repeat for +/- buttons.
-        for h in 0..2 {
-            if input.trigger_down[h] && self.calibration_running() {
-                // Taps go to the calibration session, not the buttons.
-                continue;
-            }
-            if input.trigger_down[h] {
-                self.repeat[h] = None;
-                if input.rays[h].is_some() {
-                    self.active = Some(h);
-                }
-                if let Some(i) = self.hover[h] {
-                    let b = &self.layout.buttons[i];
-                    let act = b.act;
-                    if b.enabled {
-                        self.focus = Some(i);
-                        if matches!(act, Act::Dec(_) | Act::Inc(_)) {
-                            self.repeat[h] = Some((act, t + REPEAT_DELAY));
-                        }
-                        if matches!(act, Act::ClearPlayer(_)) {
-                            self.start_hold(act, Some(h), cmds);
-                        } else {
-                            self.activate(act, Some(hand_of(h)), Some(i), cmds);
-                        }
-                    } else {
-                        cmds.push(Command::Feedback { hand: Some(hand_of(h)), kind: Feedback::Denied, source: self.button_source(Some(i)) });
-                    }
-                }
-            } else if let Some((act, next)) = self.repeat[h] {
-                let still = self.hover[h].map(|i| self.layout.buttons[i].act) == Some(act);
-                if !input.trigger_held[h] || !still {
-                    self.repeat[h] = None;
-                } else if t >= next {
-                    self.repeat[h] = Some((act, next + REPEAT_EVERY));
-                    self.activate_quiet(act, cmds);
-                }
-            }
-        }
-
-        // Stick focus navigation and confirm / back buttons.
+        // Consume the stick edge even when a press wins this frame. A held
+        // stick must not move focus on the screen we are about to open.
         let [sx, sy] = input.stick;
         let mag = sx.abs().max(sy.abs());
+        let navigate = mag > 0.6 && self.stick_armed;
         if mag < 0.3 {
             self.stick_armed = true;
-        } else if mag > 0.6 && self.stick_armed {
+        } else if navigate {
             self.stick_armed = false;
-            let (dx, dy) = if sx.abs() > sy.abs() { (sx.signum(), 0.0) } else { (0.0, sy.signum()) };
-            let next = match self.focus {
-                None => self.default_focus(),
-                Some(f) => self.layout.neighbour(f, dx, dy).or(Some(f)),
-            };
-            if next != self.focus {
-                self.focus = next;
-                if !input.confirm {
-                    cmds.push(Command::Feedback { hand: None, kind: Feedback::Hover, source: self.button_source(next) });
-                }
-            }
         }
-        if self.screen == Screen::Records && !self.dirty {
-            self.inspect_record(previous_laser, previous_focus);
-        }
-        if input.confirm {
-            match self.focus.or_else(|| self.default_focus()) {
-                Some(i) if self.layout.buttons[i].enabled => {
-                    self.focus = Some(i);
-                    let act = self.layout.buttons[i].act;
-                    if matches!(act, Act::ClearPlayer(_)) {
-                        self.start_hold(act, None, cmds);
-                    } else {
-                        self.activate(act, None, Some(i), cmds);
-                    }
-                }
-                _ => cmds.push(Command::Feedback { hand: None, kind: Feedback::Denied, source: self.button_source(self.focus) }),
-            }
-        }
-        self.run_hold(input, cmds);
+
+        // Resolve one press against the visible panel. Back wins, then a
+        // trigger on a button (visible laser first), then A/X. Never use
+        // the old panel again after an action changes screens.
         if input.back {
             let act = match self.screen {
-                Screen::SongSelect | Screen::Settings | Screen::Tour | Screen::Records | Screen::Rewards | Screen::Players => Some(Act::Back),
+                Screen::SongSelect
+                | Screen::Settings
+                | Screen::Tour
+                | Screen::Records
+                | Screen::Rewards
+                | Screen::Players => Some(Act::Back),
                 Screen::Paused => Some(Act::Resume),
                 // B/Y must not throw away a tour with songs left.
                 Screen::Results if self.tour_active() => None,
@@ -1363,9 +1306,93 @@ impl FrontEnd {
                 Screen::Title | Screen::Playing => None,
             };
             if let Some(a) = act {
+                self.cancel_holds();
                 self.activate(a, None, None, cmds);
+                return;
             }
         }
+        let hands = [pointing, 1 - pointing];
+        if !self.calibration_running() {
+            if let Some(h) = hands
+                .into_iter()
+                .find(|&h| input.trigger_down[h] && self.hover[h].is_some())
+            {
+                self.active = Some(h);
+                self.press(self.hover[h], Some(h), cmds);
+                self.run_hold(input, cmds);
+                return;
+            }
+            // A pull off the panel can still switch the laser.
+            if let Some(h) = hands
+                .into_iter()
+                .find(|&h| input.trigger_down[h] && input.rays[h].is_some())
+            {
+                self.active = Some(h);
+            }
+        }
+        if input.confirm {
+            self.press(self.focus.or_else(|| self.default_focus()), None, cmds);
+            self.run_hold(input, cmds);
+            return;
+        }
+
+        for h in 0..2 {
+            if let Some((act, next)) = self.repeat[h] {
+                let still = self.hover[h].map(|i| self.layout.buttons[i].act) == Some(act);
+                if !input.trigger_held[h] || !still {
+                    self.repeat[h] = None;
+                } else if t >= next {
+                    self.repeat[h] = Some((act, next + REPEAT_EVERY));
+                    self.activate_quiet(act, cmds);
+                }
+            }
+        }
+        if navigate {
+            let (dx, dy) = if sx.abs() > sy.abs() {
+                (sx.signum(), 0.0)
+            } else {
+                (0.0, sy.signum())
+            };
+            let next = match self.focus {
+                None => self.default_focus(),
+                Some(f) => self.layout.neighbour(f, dx, dy).or(Some(f)),
+            };
+            if next != self.focus {
+                self.focus = next;
+                cmds.push(Command::Feedback {
+                    hand: None,
+                    kind: Feedback::Hover,
+                    source: self.button_source(next),
+                });
+            }
+        }
+        if self.screen == Screen::Records && !self.dirty {
+            self.inspect_record(previous_laser, previous_focus);
+        }
+        self.run_hold(input, cmds);
+    }
+
+    fn press(&mut self, target: Option<usize>, trigger: Option<usize>, cmds: &mut Vec<Command>) {
+        self.cancel_holds();
+        let hand = trigger.map(hand_of);
+        let Some(i) = target.filter(|&i| self.layout.buttons[i].enabled) else {
+            cmds.push(Command::Feedback {
+                hand,
+                kind: Feedback::Denied,
+                source: self.button_source(target),
+            });
+            return;
+        };
+        self.focus = Some(i);
+        let act = self.layout.buttons[i].act;
+        if matches!(act, Act::ClearPlayer(_)) {
+            self.start_hold(act, trigger, cmds);
+            return;
+        }
+        if let (Some(h), Act::Dec(_) | Act::Inc(_)) = (trigger, act) {
+            self.repeat[h] = Some((act, self.t + REPEAT_DELAY));
+        }
+        self.activate(act, hand, Some(i), cmds);
     }
 
     fn default_focus(&self) -> Option<usize> {
@@ -3502,6 +3529,38 @@ mod tests {
         assert_eq!(d.fe.screen(), Screen::Title);
         assert!(d.cmds.contains(&Command::Calibration(CalCommand::Stop)));
         assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 0);
+    }
+
+    #[test]
+    fn simultaneous_presses_commit_only_the_visible_choice() {
+        let mut d = Driver::new();
+        let rays = [Some(d.ray_at(Act::Tutorial)), Some(d.ray_at(Act::Play))];
+        d.frame(MenuInput {
+            rays,
+            trigger_down: [true; 2],
+            confirm: true,
+            ..Default::default()
+        });
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+        assert!(matches!(d.take().as_slice(), [Command::Preview(Some(_))]));
+        d.frame(MenuInput::default());
+        let mods = Some(d.ray_at(Act::Mods));
+        d.frame(MenuInput {
+            rays: [mods; 2],
+            trigger_down: [true; 2],
+            ..Default::default()
+        });
+        assert_eq!(d.fe.chosen_modifier(), Modifier::None.next());
+        d.frame(MenuInput::default());
+        let start = Some(d.ray_at(Act::Start));
+        d.frame(MenuInput {
+            rays: [start; 2],
+            trigger_down: [true; 2],
+            back: true,
+            ..Default::default()
+        });
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert!(matches!(d.take().as_slice(), [Command::Preview(None)]));
     }
 
     #[test]
