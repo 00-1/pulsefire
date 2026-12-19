@@ -1,10 +1,10 @@
 //! Parallax Engine's railway. The signal clears as the ring closes.
 //! The locomotive's coupling rods run a quarter turn apart.
 
-// One lamp in a dark housing. Keep the sides and the arm's pivot
-// shaded so a guard's white aim diamond stands out on either side.
+// One coloured lamp in a dark housing. Keep the hand colour on
+// the caps, clear of a guard's white aim diamond on either side.
 pub(super) const SEMAPHORE: &[&str] = &[
-    "..tt", ".bbb", ".tsb", ".sdd", ".sdh", ".sdd", ".tsb", ".bbb", "..tt",
+    "..bb", ".tbb", ".tsb", ".sdd", ".sdt", ".sdd", ".tsb", ".tbb", "..tb",
 ];
 pub(super) const FLAG: &[&str] = &["sttst", "sttst"];
 
