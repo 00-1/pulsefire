@@ -123,6 +123,8 @@ pub struct Renderer {
     ride_keys: Vec<(u16, bool)>,
     instances: Vec<Buffer>,
     pub last_instances: usize,
+    /// Ride pieces left out of that frame: neither eye could see them.
+    pub last_culled: usize,
     /// Draw the sky and glow passes (off: GPU cost comparison on Quest).
     pub soft: bool,
 }
@@ -205,6 +207,7 @@ impl Renderer {
             ride_keys: Vec::with_capacity(MAX_INSTANCES),
             instances: Vec::with_capacity(frames_in_flight),
             last_instances: 0,
+            last_culled: 0,
             soft: true,
         };
         r.render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
@@ -408,6 +411,7 @@ impl Renderer {
         // The ride's pieces follow the meshes.
         let first_ground = n as u32;
         self.ride_keys.clear();
+        self.last_culled = 0;
         if self.soft && !scene.ground.is_empty() {
             let stereo = crate::ride_cull::Stereo::new(view_proj);
             for g in scene.ground.iter().take(MAX_INSTANCES - n) {
@@ -415,6 +419,8 @@ impl Renderer {
                     dst.add(n).write(g.inst);
                     self.ride_keys.push((g.piece, g.behind));
                     n += 1;
+                } else {
+                    self.last_culled += 1;
                 }
             }
         }
