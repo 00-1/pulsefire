@@ -32,6 +32,12 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 - **Comfort.** The player stands on a platform that never moves: a fixed thing in view. The land passes at a steady 3 m per beat. Reduce motion stops it.
 - **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > COMFORT > BEAT LINES).
 
+## First Light
+
+The moor opens with [two tall abbey arches](../crates/quest/src/terrain/structures/abbey.rs) on the right. Four bars later the left bank comes into view. One arch still stands and the other lies in pieces on the grass. Pale steps trace the openings against the dark stone.
+
+The abbey has no lamps. The same unlit stonework appears in practice and in MIDNIGHT, which uses the moor for every song. Reduce Motion holds the opening view. In the stereo gallery, look for the pair in `normal-approach.png` and the broken wall in `expert-late.png`.
+
 ## Glasswork
 
 The canyon’s glass spires and still water carry through to [four voxel rays](../crates/quest/src/enemies/glass_rays.rs). Look for the skate’s forked tail, the stingray’s dark mask and the manta’s open horns. The crowned ray wears armour and returns as the last drop’s boss.
