@@ -997,7 +997,11 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         let hands = hands_for(&play, frame);
         let mut scene = Scene::default();
         play.build_scene(frame, secs, secs * 2.0, &hands, &mut scene);
-        cam.capture(&scene, &out.join(format!("kinds-{name}.png")));
+        cam.capture_checked(&scene, &out.join(format!("kinds-{name}.png")), |rgba| {
+            if matches!(name, "parallax-engine-mono" | "parallax-engine-still") {
+                railway_aim_points(&play, frame, rgba);
+            }
+        });
     }
 
     // The same stray, 40 ms after the right controller fired. Only the
@@ -1058,6 +1062,40 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         let n = cam.capture(&scene, &out.join(format!("boss-{id}-{name}.png")));
         println!("boss {id} {name}: instances {n}");
     }
+}
+
+/// At ring closure the semaphore used to merge into the white aim
+/// diamond. Sample the centre and just beyond its tip towards the
+/// shield, where the lamp sits. Include the halo in both samples.
+fn railway_aim_points(play: &Play, frame: i64, rgba: &[u8]) {
+    use pulsefire_core::geom::v3;
+    use pulsefire_core::judge::Form;
+
+    let w = EYE as usize;
+    let mut guards = 0;
+    for t in play.judge.targets() {
+        let Form::Guard { side } = t.form else { continue };
+        guards += 1;
+        let radius = play.judge.radius * t.radius_scale;
+        let p = play.judge.position(t, frame);
+        let front = v3(HEAD[0] - p.x, 0., HEAD[2] - p.z).norm();
+        let right = v3(front.z, 0., -front.x);
+        let centre = p + front * (0.30 * radius);
+        let offset = if side == Hand::Left { -0.55 } else { 0.55 };
+        for (eye, view) in eyes().iter().enumerate() {
+            // The weakest channel distinguishes white from a coloured light.
+            let white = |x: f32| {
+                let at = centre + right * (x * radius);
+                let [cx, cy, _, cw] = math::transform(view, [at.x, at.y, at.z]);
+                let pixel = |c: f32| ((c / cw + 1.) * 0.5 * EYE as f32) as usize;
+                let i = ((eye * w + pixel(cy)) * w + pixel(cx)) * 4;
+                *rgba[i..i + 3].iter().min().unwrap()
+            };
+            let (aim, lamp) = (white(0.), white(offset));
+            assert!(aim > 220 && aim - 12 > lamp, "{side:?} guard, eye {eye}: aim {aim}, lamp {lamp}");
+        }
+    }
+    assert_eq!(guards, 2);
 }
 
 /// A mine about to land, in the two purple arenas (nearest its rim's colour),
