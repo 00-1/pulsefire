@@ -19,6 +19,7 @@
 | Logic, menus and a full app with simulated players | `CI` and `Android APK` workflows | How it feels to a person |
 | Every chart cleared by a perfect and a human-like bot | `Android APK`, job `bot-gate` | Whether charts are fun |
 | Pictures from the real Vulkan renderer (software GPU) | `quest-screenshots` artifact | Quest GPU cost, depth, scale |
+| The APK itself on an Android 14 emulator with a scripted OpenXR runtime: launch, a song, pauses, Home and back, results, quit and reopen | `Android emulator` | Meta's runtime, speed (it draws a few frames a second), sound, tracking |
 | The real OpenXR loop on Monado at 20 and 90 Hz | `XR runtime` | Quest runtime behaviour and timing |
 | Loudness and balance of the rendered songs | `sim-out` artifact | Whether they sound good: nobody has listened |
 
@@ -28,14 +29,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 · Claude worker 1 (lw1): **songs open in their own way, build up, and rest in their breaks.**
-  - **Before.** Every song opened on the same pad with one kick a bar, and built up with the same bass and snare roll. On Hard, the targets went from almost none in the intro to nearly as many as the drop in the build, and some breaks were busier than the drop (Tin Carousel: 5.2 targets a second against 4.6).
-  - **Openings and build-ups** (`intro`, `pulse`, `build_bass`, `climb`, `roll` in `audio/src/song.rs`). Each song has its own opening figure on its lead voice, build-up bass, climbing plucks and snare roll. The kick and bass stop for the last beat before a drop that follows a build, when the lights go down.
-  - **Charts changed on Normal, Hard and Expert; Easy is almost the same.** Hard now climbs from intro to build to verse or drop in most songs. Breaks on Normal and Hard are calmer than the drops in every song, which a test now checks. On Hard most breaks have about half the targets they had.
-  - **Levels.** Every song is within 0.2 LU of -15 LUFS after new trims for five of them.
-  - **CI's** table of targets by section now covers intros and builds.
-  - **Verified in CI** at 901fc9e on the branch: [Android](https://github.com/00-1/pulsefire/actions/runs/50443540960) (host tests, bot gate, soak, screenshots, APK), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50443541029) (all four sessions) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50443544399). The merge on main (79a3dff) passed the same jobs ([Android](https://github.com/00-1/pulsefire/actions/runs/50444238975), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50444239067), [workspace](https://github.com/00-1/pulsefire/actions/runs/50444239019)).
-  - **Not checked:** nobody has listened to it (pass F1). It was written by rule and checked for key, chord tones and level; a script found no semitone clashes in the new openings. Nothing has run on a headset.
 - 2026-12-19 04:40 · Astra [poll4 research](docs/research/astra-20261219-0440.md) (d8dd378). A4 shows trigger p50/p99 from the last retained perf report at 0.1 ms precision. Its rolling window of up to 600 presses can include menus and earlier songs. Compare the same first song after fresh launches.
   - Synthetic logs passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50444614825). No headset measurements or changes to polling or sound.
 - 2026-12-19 05:00 · Astra [review](docs/reviews/astra-20261219-0500.md) through feec6b5. Undertow and Salt Radio now release sustained bass on the last beat before a drop. A4 reports missing frame intervals and preserves logged trigger-to-sync readings rounded to zero. Mixed refresh rates remain open.
@@ -69,3 +62,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - The [desktop comparison](https://github.com/00-1/pulsefire/actions/runs/50463478918/job/155708572961) (6a5b4b1) alternates 24 pairs against the previous shaders. At 92427ac, median stereo draw time on lavapipe went from 77.65 to 78.04 ms in the arena and 80.46 to 80.63 ms at peak. [Repeat](https://github.com/00-1/pulsefire/actions/runs/50463511522/job/155708259886) differences were +0.28 and +0.04 ms. Vertex and fragment invocation counts matched exactly.
   - [Android](https://github.com/00-1/pulsefire/actions/runs/50463478918) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50463514446) passed at 92427ac, [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50463843935) at 1ada80c. The simulated soak measured 25 µs p99 for game logic, with zero steady-play allocations. No headset test. Check shimmer, hand cues and GPU timing on Quest.
   - Terrain and sky are lw4's. With both held fixed on [w4-look2](https://github.com/00-1/pulsefire/actions/runs/50463378361/job/155708349230), scene and glow cost 1.10 and 0.80 ms less. Switching all four shaders together in [lw4's separate arena test](https://github.com/00-1/pulsefire/actions/runs/50464123589/job/155710177212) at 9e83d92 increased median draw time from 78.15 to 94.45 ms. The full pass still needs optimisation on the software GPU.
+- 2026-12-19 · Claude worker 5 (lw5): **the APK runs on Android in CI, and a run that is about to fail says so.**
+  - **APK in an emulator** (`tools/android_emulator.py`, `tools/stub_xr`, [how](docs/ARCHITECTURE.md)). Until now the APK had only been built, never started. The same code, built for x86_64, now starts on Android 14, opens its AAudio stream, plays a song, pauses for six kinds of interruption, saves and quits. Pictures and the log are in the `emulator-session` artifact.
+  - **Fixed on the way:** settings changed just before leaving were lost; a save still being written could be cut off at exit; the audio stream stayed open after Home; the app could wait for ever for the runtime to end the session (it now gives it 0.6 s: Android kills a closed app after one second).
+  - **Danger** (`quest/src/danger.rs`, GAME_DESIGN §8). Under 25% life the music closes in, under 20% each beat is felt in both hands, and the fail has a sound and a rumble of its own. Coming back rings a chime. Not with NO FAIL, in lessons or in section practice.
+  - **Feel.** A twin's first half breaks at once, a hold ends with a ring and a burst or breaks with a thud, and losing a combo of 25 or more is felt.
+  - **Verified in CI:** @@RUNS@@
+  - **Not checked:** how any of it feels or sounds (pass C18), and all of it on a headset. The stub runtime is written from the OpenXR specification, so it cannot show how Meta's runtime behaves. It has no foveation.

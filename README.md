@@ -52,6 +52,6 @@ This is a debug key for sideloading, not a store release key.
 | `crates/quest` | The app: OpenXR, Vulkan, AAudio, gameplay |
 | `crates/sim` | Headless renders and mix reports |
 
-`cargo test` runs the portable crates and `cargo test --manifest-path crates/quest/Cargo.toml` the app's host tests. The APK is built by [the Android workflow](.github/workflows/android.yml). `tools/xr_desktop.sh` runs the app's real OpenXR loop on Linux against Monado with a scripted player, under the Khronos validation layers ([workflow](.github/workflows/xr-runtime.yml)). `python3 tools/make_icon.py` redraws the icon and splash.
+`cargo test` runs the portable crates and `cargo test --manifest-path crates/quest/Cargo.toml` the app's host tests. The APK is built by [the Android workflow](.github/workflows/android.yml). `tools/xr_desktop.sh` runs the app's real OpenXR loop on Linux against Monado with a scripted player, under the Khronos validation layers ([workflow](.github/workflows/xr-runtime.yml)). `tools/android_emulator.py` plays the APK on an Android emulator ([workflow](.github/workflows/android-emulator.yml)). `python3 tools/make_icon.py` redraws the icon and splash.
 
 More: [brief](BRIEF.md), [design](docs/GAME_DESIGN.md), [architecture](docs/ARCHITECTURE.md), [headset test session](docs/OWNER_HEADSET_PASS.md), [tasks](TASKS.md).
