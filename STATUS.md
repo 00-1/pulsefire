@@ -67,7 +67,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Every song's chart has changed** on all difficulties, so old bests stand but their replays no longer match.
   - **Frame cost** (software GPU): the worst Expert peak with obstacles is 45k vertices and 2.02 screens per eye (limits 100k and 2.2).
   - **Verified on main:** [Android](https://github.com/00-1/pulsefire/actions/runs/50468832902) at 05cee82 (host tests, bot gate on every chart, soak, screenshots, APK), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50471353024) at dd117eb and [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50471757483) at eac51dc.
-  - **Known bug:** if one hand misses the first Twin of the fight, the boss can stay up after its last target. Drawing only; Astra 2 has the fix in their scoring claim.
+  - **Fixed since:** the boss could stay up after its last target if one hand missed the first Twin of the fight (found and fixed by Astra 2, 229c8db).
   - **Not checked:** nothing has run on a headset. How the kinds read at a glance, whether second hits come too fast and whether the boss gets in the way are questions at the end of pass C.
 
 - 2026-12-19 09:11 UTC · Astra 1 — [Obstacle warnings](docs/research/astra1-20261219-0748.md) follow the arrow two beats before contact. One low pulse means lean left, two higher pulses mean lean right and a falling pitch means duck. Songs, practice, Endless and the DODGE lesson follow the actual obstacle list, including seated mode. A cleared wall stays quiet on resume.
