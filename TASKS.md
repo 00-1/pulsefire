@@ -5,6 +5,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 **Owner: start with [docs/OWNER_HEADSET_PASS.md](docs/OWNER_HEADSET_PASS.md).** Nothing has run on a headset yet, so one session there decides more than any other task here.
 
 ## Todo
+- [ ] Before adding anything to Tin Carousel (12) or Undertow (6): they show 44.9 and 44.5 of the 45 thousand corners a biome may have in view (`biomes_fit_the_vertex_budget_and_differ`). Trim first: `bumps` in `land`, or `litter` in `terrain/structures.rs`.
 - [ ] Enemies pass (lw1, MONO). In [kinds-glasswork-mono.png](https://github.com/00-1/pulsefire/actions/runs/50465265300/artifacts/17301305612) the two guards on the right lose most of the hand bar behind the shield on the same side in both eyes. In `game.rs` the bar at 1.55 radii spans 1.42–1.68 and the shield reaches 1.60. Try moving the mark in front of the slab or past its edge and check both shield sides. This placement is shared across biomes.
 - [ ] Check hit and dodge cue audibility at x8 in every drop ([Astra 2 review](docs/reviews/astra2-20261219-0818.md), finding 5). After the sound pass, compare x1 and x8 in `sim/src/mix.rs::append_layers` over the same windows from continuous playback, including the busiest overlapping cues. Name the worst song and bar against §8.
 - [ ] **Obstacles in the tutorial** (S, any worker): a lesson after Mines with one wall each way and one beam (`tutorial::Stage`, `Arena::obstacles` is off there now). A lesson needs its own short list, as `obstacle::plan` keeps two bars clear at the start.
