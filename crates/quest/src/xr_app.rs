@@ -865,6 +865,9 @@ unsafe fn run_vulkan(
             }
         }
         if lc.take_pause() {
+            if let Some(p) = &poller {
+                lock(&p.state.shared).suspend();
+            }
             recentre.interrupted();
             let mut host = XrHost { audio: audio.as_ref(), fake: &mut fake, session: &session, hands: &hands, pcm: &mut pcm, early: &mut early, slots: &slots, refresh_ext: avail.fb_display_refresh_rate };
             game.suspend(&mut host);

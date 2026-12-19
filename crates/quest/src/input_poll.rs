@@ -150,6 +150,12 @@ impl Shared {
         self.period_ns = period_ns;
     }
 
+    /// Stop polling before the main thread blocks in xrWaitFrame.
+    /// Invalidate queued presses and reads already inside xrSyncActions.
+    pub fn suspend(&mut self) {
+        self.configure(Config::default(), true, 0, 0);
+    }
+
     /// Publish pause/finish immediately, including to a sync already in flight.
     pub fn set_click(&mut self, enabled: bool) {
         self.cfg.click = enabled;
@@ -440,6 +446,21 @@ mod tests {
         s.apply(e, edge(true, 1014 * MS), 1015 * MS, 50, |_| true);
         assert_eq!(s.take().release[0], Some(1012 * MS));
         assert!(s.take().press[0].is_some());
+    }
+
+    #[test]
+    fn suspend_silences_the_wait_and_discards_reads_across_resume() {
+        let mut s = armed();
+        let (_, old) = s.start();
+        s.suspend();
+        assert!(!s.start().0.live);
+        s.apply(old, edge(true, 1001 * MS), 1002 * MS, 50, |_| panic!("paused click"));
+        s.configure(cfg(), false, 1008 * MS, 8 * MS);
+        s.apply(old, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("late click"));
+        assert_eq!(s.take(), FrameInput::default());
+        let (_, fresh) = s.start();
+        s.apply(fresh, edge(true, 1011 * MS), 1012 * MS, 50, |_| panic!("held"));
+        assert_eq!(s.take().press, [None; 2]);
     }
 
     #[test]
