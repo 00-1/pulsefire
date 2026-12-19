@@ -2104,17 +2104,7 @@ impl Play {
                     continue;
                 }
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                let kick = spring_release((t - self.last_shot[h]) as f32);
-                blaster(scene, hp, h, self.view.hands[h], GunLook { flash, kick, charge, sight });
-                // Muzzle flash on every shot, hit or not.
-                let muzzle = (1.0 - (t - self.last_shot[h]) / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
-                if t >= self.last_shot[h] {
-                    let gun = recoiled(hp, kick);
-                    glow(scene, head, barrel_tip(&gun), MUZZLE_M, self.view.hands[h], 0.8 * muzzle * muzzle, false);
-                    if t - self.last_shot[h] < STAR_SECS {
-                        muzzle_star(scene, &gun, self.view.hands[h]);
-                    }
-                }
+                fired_blaster(scene, head, hp, h, self.view.hands[h], t - self.last_shot[h], GunLook { flash, charge, sight, ..GunLook::default() });
             }
         }
 
@@ -2385,6 +2375,13 @@ impl Play {
 /// where no menu panel is up and the player must aim (tutorial step 1's
 /// SHOOT target); menus leave it off.
 pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&PulseTrack>)>, hands: &[HandPose; 2], view: &View, sights: bool) {
+    menu_scene(scene, [0.0; 3], t, beat, hands, view, sights, [None; 2]);
+}
+
+/// [`ambient_scene`] with guns that have been fired: `shots` holds each
+/// hand's latest, `head` is where its muzzle flash is seen from.
+#[allow(clippy::too_many_arguments)]
+pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, Option<&PulseTrack>)>, hands: &[HandPose; 2], view: &View, sights: bool, shots: [Option<f64>; 2]) {
     let reduce_motion = view.reduce_motion;
     let b = if reduce_motion { 0.0 } else { beat.map_or(t * 0.5, |(b, _)| b) };
     let pulse = match beat {
@@ -2405,7 +2402,11 @@ pub fn ambient_scene(scene: &mut Scene, t: f64, beat: Option<(f64, Option<&Pulse
     let sight = if sights { SIGHT_ALPHA } else { 0.0 };
     for (h, hp) in hands.iter().enumerate() {
         if hp.valid {
-            blaster(scene, hp, h, view.hands[h], GunLook { sight, ..GunLook::default() });
+            let look = GunLook { sight, ..GunLook::default() };
+            match shots[h].filter(|_| !reduce_motion) {
+                Some(t0) => fired_blaster(scene, head, hp, h, view.hands[h], t - t0, look),
+                None => blaster(scene, hp, h, view.hands[h], look),
+            }
         }
     }
 }
@@ -2803,6 +2804,21 @@ fn muzzle_star(scene: &mut Scene, gun: &HandPose, c: [f32; 3]) {
     for roll in [0.785, -0.785] {
         let rot = math::quat_mul(gun.rot, math::quat_axis_angle([0.0, 0.0, 1.0], roll));
         scene.push(MeshId::Cube, barrel_tip(gun), [STAR_M, 0.006, 0.006], rot, [0.5 + 0.5 * c[0], 0.5 + 0.5 * c[1], 0.5 + 0.5 * c[2], 1.0]);
+    }
+}
+
+/// The gun `since` seconds after a shot: recoil, and a muzzle flash whether
+/// or not it hit.
+fn fired_blaster(scene: &mut Scene, head: [f32; 3], hp: &HandPose, hand: usize, c: [f32; 3], since: f64, look: GunLook) {
+    let kick = spring_release(since as f32);
+    blaster(scene, hp, hand, c, GunLook { kick, ..look });
+    if since >= 0.0 {
+        let gun = recoiled(hp, kick);
+        let muzzle = (1.0 - since / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
+        glow(scene, head, barrel_tip(&gun), MUZZLE_M, c, 0.8 * muzzle * muzzle, false);
+        if since < STAR_SECS {
+            muzzle_star(scene, &gun, c);
+        }
     }
 }
 
