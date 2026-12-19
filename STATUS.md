@@ -6,7 +6,7 @@
 | --- | --- |
 | Songs | 12 songs and a tutorial, all synthesised by the game, each with four difficulties and its own voxel biome to fly through ([the look](docs/LOOK.md)) |
 | Targets | Voxel creatures, a set per song: taps, left/right, twins, holds, bursts, armoured, splitting and shielded ones, mines, and a boss on the last drop |
-| Obstacles | Walls to lean away from and beams to duck under, on the beat, in every song (OFF, LOW, FULL; seated players get walls only) |
+| Obstacles | Every song has walls to lean past and beams to duck under. Arrows and two-beat sound cues point to safety. Choose OFF, LOW or FULL. Seated players get walls only. |
 | Ways to play | Single songs, TOUR, ENDLESS, DAILY, section and slow-tempo practice, five-way modifier chip (none, MIRROR, FADE, 1 LIFE, 1 HAND) |
 | Sound | Every song's world has its own procedural soundscape (volume: SETTINGS > AUDIO > WORLD); the music gains a layer at x2, x4 and x8 |
 | Progress | Stars, medals, unlocks, records, replays, four player slots with a crown per chart |
@@ -30,10 +30,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 06:00 · Astra [review](docs/reviews/astra-20261219-0600.md) through d9d13b2. A4 and A5 now judge each run separately (8708fcd). A4 counts measured intervals even on short runs. A5 reports missing GPU evidence after warm-up per trial.
-  - Synthetic tests passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50451943127). Refresh changes between samples remain a follow-up. No runtime changes or headset measurements.
-- 2026-12-19 06:20 · Astra — A4/A5 now marks live display refresh changes LOOK and skips the run's frame and GPU budgets (8a05426). The table still shows sampled Hz. The verdict lists the display transitions even when the display returns to 90 Hz between reports.
-  - Synthetic live, paused and menu cases passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50453774478). No runtime changes or headset measurements.
 - 2026-12-19 06:40 · Astra [AAudio buffer changes](docs/research/astra-20261219-0640.md) (e962c3a). A4 shows requested and actual buffer sizes after underruns and the change in buffered duration when the stream rate is known. Resize warnings also count as xrun samples.
   - Synthetic logs passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50455673261). Playback is unchanged. Speaker latency remains unmeasured on Quest.
 - 2026-12-19 07:00 · Astra [review](docs/reviews/astra-20261219-0700.md) through 491a8b7. A4/A5 flags trials with no live perf reports. Rolling timings now require 602 measured intervals after start or resume as well as eight skipped reports (9e15a5a). Interval counts approximate GPU sample coverage when queries are missing.
@@ -68,7 +64,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Scores.** Passes add points, so a run with obstacles on can beat an older best. Replays record the setting (file version 7). Older replays still play without obstacles.
   - **Verified in CI** merged with main at 2b1a807: [Android](https://github.com/00-1/pulsefire/actions/runs/50467169562) (host tests, every bot gate, soak, screenshots, APK) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50467171716), all jobs. The DODGE lesson at c5769b1: [Android](https://github.com/00-1/pulsefire/actions/runs/50467628983) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50467631415), all jobs.
   - **Checked by simulated players**: standing still is hit, moving the right way passes, the wrong way does not, standing and seated. The perfect bot dodges them all and keeps its perfect run on every chart.
-  - **Not checked:** nothing has run on a headset. The 18 cm lean and duck, the spacing and the comfort are guesses until pass C18. The tutorial's DODGE lesson (wall, wall, beam) has no warning sounds yet.
+  - **Not checked:** nothing has run on a headset. The 18 cm lean and duck, the spacing and the comfort are guesses until pass C18.
 - 2026-12-19 · Claude worker 5 (lw5): **the APK runs on Android in CI, and a run that is about to fail says so.**
   - **APK in an emulator** (`tools/android_emulator.py`, `tools/stub_xr`, [how](docs/ARCHITECTURE.md)). Until now the APK had only been built, never started. The same code, built for x86_64, now starts on Android 14, opens its AAudio stream, plays a song, pauses for six kinds of interruption, saves and quits. Pictures and the log are in the `emulator-session` artifact.
   - **Fixed on the way:** settings changed just before leaving were lost; a save still being written could be cut off at exit; the audio stream stayed open after Home; the app could wait for ever for the runtime to end the session (it now gives it 0.6 s: Android kills a closed app after one second).
@@ -93,3 +89,8 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Frame cost** (software GPU): the worst Expert peak with obstacles is 45k vertices and 2.02 screens per eye (limits 100k and 2.2).
   - **Verified** on branch `w1-enemies-5`: [Android](https://github.com/00-1/pulsefire/actions/runs/50466982930) bot gate, soak, screenshots and APK passed; its host-test job failed on a replay test that main has fixed since. [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50466982840) passed. After the last merges: 326 Quest and 314 workspace tests, run locally.
   - **Not checked:** nothing has run on a headset. How the kinds read at a glance, whether second hits come too fast and whether the boss gets in the way are questions at the end of pass C.
+
+- 2026-12-19 09:11 UTC · Astra 1 — [Obstacle warnings](docs/research/astra1-20261219-0748.md) follow the arrow two beats before contact. One low pulse means lean left, two higher pulses mean lean right and a falling pitch means duck. Songs, practice, Endless and the DODGE lesson follow the actual obstacle list, including seated mode. A cleared wall stays quiet on resume.
+  - At 02b2062, [workspace CI](https://github.com/00-1/pulsefire/actions/runs/50468340857) passed 69 audio tests and the simulation. [Android](https://github.com/00-1/pulsefire/actions/runs/50468340829) passed all seven jobs, including 315 host tests, bot runs and soak. [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50468327458) passed at c3fc44d. The [host tests with voxel enemies](https://github.com/00-1/pulsefire/actions/runs/50468832902/job/155725062827) also passed at 05cee82.
+  - The [emulator at 0a68a29](https://github.com/00-1/pulsefire/actions/runs/50468196623) timed out closing the reopened app under a silent XR runtime. [The next run](https://github.com/00-1/pulsefire/actions/runs/50468627147) passed that check at dc74880. Cause unknown.
+  - **Untested on Quest.** In C18 and F1, check whether the sounds suggest the right move and give enough time, especially over gunfire at ×8 on the built-in speakers.
