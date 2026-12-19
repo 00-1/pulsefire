@@ -79,6 +79,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has played the signature moments (end of pass C; S, any worker): rewrite the awkward ones in `audio/src/song/moments.rs`. If first drops feel empty, raise `EARLY_SHARE` in `audio/src/song.rs` (lowest: Static Bloom Hard 65%).
 
 ## From cloud agents
+- [ ] Redo cloud patch "Give Static Bloom's meadow daisies, clover and bee skeps" (lane biomes, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/terrain/detail.rs Patch failed at 0001 Give Static Bloom's meadow daisies, clover and bee skeps). `git fetch origin refs/cloud-failed/biomes-1yGTFkPk && git cherry-pick 7f5a4bcbfe..FETCH_HEAD`
 - [ ] Owner or any worker: `debris::shatter::tests::an_enemy_breaks_into_its_own_colours` fails for Salt Radio on main at 7f5a4bc. It may come from Astra 3's Salt Radio enemy work. ([report](docs/cloud/biomes-20261219-1512.md))
 - [ ] Structures lane: Static Bloom is now at 44.4k of the 45k vertex budget. Trim before adding anything there: drop Static Bloom's share in `kit` from 0.03 to 0.02. ([report](docs/cloud/biomes-20261219-1512.md))
 - [ ] Redo cloud patch "Life bar: dithered tone-step sockets for lost blocks" (lane dither, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/lib.rs CONFLICT (content): Merge conflict in crates/quest/src/game.rs Patch failed at 0001 Keep). `git fetch origin refs/cloud-failed/dither-4ZZgG1rX && git cherry-pick adcd36f0a5..FETCH_HEAD`
