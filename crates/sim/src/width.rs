@@ -52,7 +52,7 @@ fn db(x: f64) -> f64 {
 
 /// Appends the report. Returns one message per part outside the limits.
 pub fn append(report: &mut String) -> Vec<String> {
-    report.push_str("\n## Stereo picture\n\nFirst 8 bars of the first verse, the first drop, and that drop at x8. Lean: how much louder the right ear is, dB. Width: side against middle, dB. CI fails outside the limits in `width.rs`.\n\n| Song | Part |");
+    report.push_str("\n## Stereo picture\n\nFirst 8 bars of the first verse, the first drop, that drop at x8, and in Overdrive. Lean: how much louder the right ear is, dB. Width: side against middle, dB. CI fails outside the limits in `width.rs`.\n\n| Song | Part |");
     for what in ["Lean", "Width"] {
         BANDS.iter().for_each(|b| write!(report, " {what} {b} |").unwrap());
     }
@@ -62,7 +62,7 @@ pub fn append(report: &mut String) -> Vec<String> {
         let song = Song::generate(spec);
         let events: Arc<[_]> = Arc::from(pulsefire_audio::heat::schedule(&song, RATE));
         let at = |b: usize| song.tempo.tick_to_frame(b as u64 * 4 * PPQ as u64, RATE);
-        let parts = [("verse", Section::Verse, 0), ("drop", Section::Drop, 0), ("drop x8", Section::Drop, 3)].map(|(name, section, heat)| {
+        let parts = [("verse", Section::Verse, 0), ("drop", Section::Drop, 0), ("drop x8", Section::Drop, 3), ("Overdrive", Section::Drop, pulsefire_audio::heat::OVERDRIVE)].map(|(name, section, heat)| {
             let bar = song.bar_sections.iter().position(|s| *s == section).unwrap_or(0);
             let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
             mixer.load(events.clone(), at(bar));

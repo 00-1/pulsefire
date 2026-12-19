@@ -85,6 +85,7 @@ struct GapPoll {
     held: [bool; 2],
     releases: [Option<i64>; 2],
     shots: std::ops::Range<usize>,
+    confirm: Option<i64>,
 }
 
 /// A start or resume whose audio never anchors (stalled stream, frozen
@@ -1385,6 +1386,7 @@ impl App {
                         held: input.held,
                         releases: input.releases,
                         shots: start..r.gap.shots.len(),
+                        confirm: input.confirm.filter(|_| r.end_t.is_none()),
                     });
                 }
                 if r.gap.last_drawn.is_some() && r.end_t.is_none() {
@@ -1400,7 +1402,8 @@ impl App {
                 // the viewer's trigger calibration. Play::watch keeps each
                 // edge's own timestamp and the recording's order.
                 let now = if r.watch.is_some() { display } else { presented - input_off };
-                let polls = pass::Polls { input, head, armed, input_off, visual_off };
+                let confirm = input.confirm.filter(|_| r.end_t.is_none());
+                let polls = pass::Polls { input, head, armed, input_off, visual_off, confirm };
                 if let Some(l) = &mut r.section {
                     // The deck wrapped back to the count-in: a fresh pass starts.
                     if now < r.last_frame - (l.loop_end - l.loop_start) / 2 {
@@ -1443,10 +1446,6 @@ impl App {
                 if let Some(w) = &mut r.watch {
                     r.play.watch(&w.inputs, &mut w.next, now, input.t, &mut self.cues);
                 } else {
-                    // At the judge's frame, after every shot up to it.
-                    if r.end_t.is_none() && input.confirm.is_some_and(|ns| ns > armed) {
-                        r.play.press_overdrive(now);
-                    }
                     polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Current(r.section.as_ref()), &mut self.cues);
                     r.gap.polls.clear();
                     r.gap.shots.clear();
@@ -2829,6 +2828,7 @@ mod tests {
     mod bosses;
     mod effects;
     mod beats;
+    mod spending;
     mod splits;
     mod timing;
     mod watch_clock;
