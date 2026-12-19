@@ -73,7 +73,7 @@ impl MeshSet {
         for (id, tris) in [
             (MeshId::Cube, cube()),
             // Five across: four made a plus sign, too near the X of a mine.
-            (MeshId::Gem, voxels(5, 0.37, |[x, y, z]| x * x + y * y + z * z <= 24)),
+            (MeshId::Gem, gem()),
             (MeshId::Ring, ring(32, RING_INNER)),
             (MeshId::Spike, voxels(5, 0.4, |[x, y, z]| x.abs() + y.abs() + z.abs() <= 4)),
             (MeshId::Tile, quad([-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.5, 0.5, 0.0], [-0.5, 0.5, 0.0]).to_vec()),
@@ -164,6 +164,29 @@ fn cube() -> Vec<Tri> {
     v.extend(quad(p(-1., -1., 1.), p(1., -1., 1.), p(1., 1., 1.), p(-1., 1., 1.))); // +Z
     v.extend(quad(p(1., -1., -1.), p(-1., -1., -1.), p(-1., 1., -1.), p(1., 1., -1.))); // -Z
     v
+}
+
+/// Each view along an axis sees a raised 3x3 square and four 3x1
+/// shoulders. The shader projects local position onto each flat face,
+/// so the cell boundaries need no vertices. Coordinates in half cells.
+fn gem() -> Vec<Tri> {
+    let mut out = Vec::with_capacity(60);
+    for axis in 0..3 {
+        for sign in [-1., 1.] {
+            let point = |x: f32, y: f32, z: f32| {
+                let mut p = [sign * x, y, sign * z];
+                p.rotate_left(axis);
+                p.map(|v| v * (0.37 * 0.5))
+            };
+            let mut face = |l, r, b, t, z| out.extend(quad(point(l, b, z), point(r, b, z), point(r, t, z), point(l, t, z)));
+            face(-3., 3., -3., 3., 5.);
+            for (lo, hi) in [(-5., -3.), (3., 5.)] {
+                face(lo, hi, -3., 3., 3.);
+                face(-3., 3., lo, hi, 3.);
+            }
+        }
+    }
+    out
 }
 
 /// The visible faces of the cells of an n x n x n grid that `inside` accepts,
@@ -270,14 +293,43 @@ mod tests {
             used.len()
         };
         assert_eq!((of(MeshId::Tile), of(MeshId::Cube)), (4, 24));
+        assert!(of(MeshId::Gem) <= 120);
         assert!(of(MeshId::Ring) <= 2 * 33 * 2, "two rims per side, including the seam");
+    }
+
+    #[test]
+    fn gem_preserves_every_exposed_cell() {
+        let cells = voxels(5, 0.37, |[x, y, z]| x * x + y * y + z * z <= 24);
+        assert_eq!(cells.len() * 3, 6 * 21 * 6, "21 cells seen from each side");
+        let merged = gem();
+        let mut covered = [false; 126];
+        for pair in merged.chunks_exact(2) {
+            let [a, b, c] = pair[0];
+            let d = pair[1][2];
+            assert_eq!(pair, quad(a, b, c, d));
+            assert_eq!(d, [0, 1, 2].map(|k| if a[k] == b[k] { c[k] } else { a[k] }));
+            let n = face_normal(pair[0]);
+            let mut count = 0;
+            for (i, cell) in cells.chunks_exact(2).enumerate() {
+                if n == face_normal(cell[0]) && cell.iter().flatten().all(|p| {
+                    (0..3).all(|k| (a[k].min(c[k])..=a[k].max(c[k])).contains(&p[k]))
+                }) {
+                    assert!(!covered[i]);
+                    covered[i] = true;
+                    count += 1;
+                }
+            }
+            let area = crate::math::cross(sub(b, a), sub(d, a)).map(f32::abs).iter().sum::<f32>();
+            assert!((area - count as f32 * 0.37 * 0.37).abs() < 1e-5);
+        }
+        assert!(covered.into_iter().all(|x| x));
     }
 
     #[test]
     fn meshes_have_outward_normals_and_ranges() {
         let m = MeshSet::build();
         assert_eq!(m.ranges[MeshId::Cube as usize].1, 36);
-        assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 21 * 6, "21 cells seen from each side");
+        assert_eq!(m.ranges[MeshId::Gem as usize].1, 6 * 5 * 6, "five rectangles per side");
         assert_eq!(m.ranges[MeshId::Spike as usize].1, 6 * 13 * 6);
         let total: u32 = m.ranges.iter().map(|r| r.1).sum();
         let biomes: u32 = m.ground.iter().map(|p| p.all).sum();
