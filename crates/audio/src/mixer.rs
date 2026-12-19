@@ -3,7 +3,7 @@
 use crate::ambience::Ambience;
 use crate::queue::SfxQueue;
 use crate::speaker::SpeakerStage;
-use crate::synth::{midi_to_hz, Instr, Patch, Sfx, Voice, SFX_TAIL_SECS};
+use crate::synth::{midi_to_hz, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -147,6 +147,18 @@ pub struct FrameEvent {
     pub gate: f32,
     pub pan: f32,
     pub var: f32,
+}
+
+impl FrameEvent {
+    /// Pan towards the opening, keeping the cue audible in both channels.
+    pub fn obstacle(frame: i64, cue: ObstacleCue) -> Self {
+        let pan = match cue {
+            ObstacleCue::Left => -0.6,
+            ObstacleCue::Right => 0.6,
+            ObstacleCue::Duck => 0.0,
+        };
+        Self { frame, patch: Patch::Sfx(Sfx::Obstacle(cue)), freq: 0.0, vel: 0.75, gate: 0.0, pan, var: 0.0 }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -467,23 +479,22 @@ impl Mixer {
         self.music[slot].start(e.patch, e.freq, e.vel, e.gate, e.pan, e.var, self.serial);
     }
 
+    /// Scheduled and immediate feedback share the same eight voices. Drop
+    /// a cosmetic sound first, counting both steals and outright drops.
+    fn sfx_slot(&mut self, sfx: Sfx) -> Option<usize> {
+        if let Some(i) = self.sfx.iter().position(|v| !v.active) {
+            return Some(i);
+        }
+        self.stats.sfx_dropped_voices += 1;
+        self.queue.count_voice_drop();
+        if sfx.cosmetic() { None } else { self.oldest_cosmetic_sfx() }
+    }
+
     fn drain_sfx(&mut self) {
         // Concurrent refills cannot extend callback work indefinitely.
         for _ in 0..crate::queue::CAPACITY {
             let Some(c) = self.queue.pop() else { break };
-            // GAME_DESIGN §8: when every voice is busy, cosmetic voices are
-            // dropped (and counted) before feedback voices.
-            let free = self.sfx.iter().position(|v| !v.active);
-            let slot = match free {
-                Some(i) => Some(i),
-                None if !c.sfx.cosmetic() => self.oldest_cosmetic_sfx(),
-                None => None,
-            };
-            if free.is_none() {
-                self.stats.sfx_dropped_voices += 1;
-                self.queue.count_voice_drop();
-            }
-            let Some(slot) = slot else { continue };
+            let Some(slot) = self.sfx_slot(c.sfx) else { continue };
             self.serial += 1;
             let var = (c.variant.wrapping_mul(2_654_435_761) >> 8) as f32 / (1u32 << 24) as f32;
             let freq = match c.sfx {
@@ -551,6 +562,8 @@ impl Mixer {
         let split_low = self.speaker.active();
         let frames = (out.len() / 2) as i64;
         let mut pos = 0i64;
+        let first_frame = self.frame;
+        let mut warnings = None;
         if self.playing {
             while pos < frames {
                 let block_end = self.frame + (frames - pos);
@@ -610,8 +623,17 @@ impl Mixer {
                     if e.frame > self.frame {
                         break;
                     }
+                    if matches!(e.patch, Patch::Sfx(Sfx::Obstacle(_))) {
+                        // The deck can pause or seek before the next block.
+                        // Never arm a warning until its first sample is due.
+                        if e.frame == block_end {
+                            break;
+                        }
+                        warnings.get_or_insert(self.next);
+                    } else {
+                        self.start_music(e);
+                    }
                     self.next += 1;
-                    self.start_music(e);
                 }
             }
             self.filter.process(out, self.dt);
@@ -621,6 +643,39 @@ impl Mixer {
         // The world goes on while the music is paused, and no cut touches it.
         let (bed, level) = self.controls.ambience();
         self.ambience.render_add(out, bed, level * music_target);
+        // A warning belongs to the exact song sample but uses SFX volume,
+        // high-pass and voice limits. Only split the SFX bus on those blocks.
+        let mut start = 0;
+        if let Some(first) = warnings {
+            for i in first..self.next {
+                let e = self.events[i];
+                let Patch::Sfx(sfx @ Sfx::Obstacle(_)) = e.patch else { continue };
+                // A stop/section fade or the fail low-pass sweep can play
+                // past a pending warning. No more movement is required.
+                if self.fade.is_some_and(|(from, _)| e.frame >= from) || self.filter.target < LOWPASS_OPEN_HZ {
+                    continue;
+                }
+                let at = 2 * (e.frame - first_frame).max(0) as usize;
+                if start < at {
+                    self.render_sfx(&mut out[start..at], sfx_target);
+                    start = at;
+                }
+                if let Some(slot) = self.sfx_slot(sfx) {
+                    // This deterministic whistle needs no random seed. Leave
+                    // the serial used for instrument timbres unchanged.
+                    self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
+                    self.sfx[slot].cap_len(self.sfx_tail);
+                }
+            }
+        }
+        self.render_sfx(&mut out[start..], sfx_target);
+        self.stream += frames;
+        for s in out.iter_mut() {
+            *s = soft_clip(*s);
+        }
+    }
+
+    fn render_sfx(&mut self, out: &mut [f32], sfx_target: f32) {
         // Feedback rides on top, unaffected by pause and the music filter.
         // A faded voice can leave the biquad ringing. Feed it silence in
         // subsequent callbacks, for at most 20 ms (960 frames at 48 kHz).
@@ -660,10 +715,6 @@ impl Mixer {
             self.gains[1] = sfx_target;
             self.drain_frames = 0;
             self.sfx_hp.reset();
-        }
-        self.stream += frames;
-        for s in out.iter_mut() {
-            *s = soft_clip(*s);
         }
     }
 }
@@ -744,6 +795,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn obstacle_cues_point_to_the_opening_and_remain_distinct_in_mono() {
+        use ObstacleCue::*;
+        for cue in [Left, Right, Duck] {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            m.set_delay(0.75 * 60.0 / 174.0); // Shortest tail in the catalogue.
+            m.load(Arc::from([FrameEvent::obstacle(0, cue)]), 0);
+            m.set_playing(true);
+            let out = render_all(&mut m, 4_800, 192);
+            let energy = |ch| out.chunks_exact(2).map(|f| f[ch] * f[ch]).sum::<f32>();
+            let ratio = energy(0) / energy(1);
+            let range = match cue {
+                Left => 8.0..12.0,
+                Right => 0.08..0.13,
+                Duck => 0.99..1.01,
+            };
+            assert!(range.contains(&ratio), "{cue:?} L/R energy ratio {ratio}");
+            let mono: Vec<_> = out.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5).collect();
+            let crossings = |ms: usize| mono[ms * 48..(ms + 24) * 48].windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+            let (early, late) = (crossings(9), crossings(52));
+            match cue {
+                Left => assert!((12..=15).contains(&early) && late > early),
+                Right => assert!((26..=29).contains(&early) && late > early),
+                Duck => assert!(early > late * 3 / 2),
+            }
+            let level = |ms: usize| mono[(ms - 3) * 48..(ms + 3) * 48].iter().map(|s| s * s).sum::<f32>();
+            let weaker = level(22).min(level(64));
+            assert!(weaker > 0.1, "both halves audible for {cue:?}");
+            assert_eq!(level(43) < weaker * 0.1, cue == Right, "only Right has two pulses");
+        }
+    }
+
+    #[test]
+    fn scheduled_warnings_follow_the_song_clock_and_sfx_controls() {
+        let render = |block, mute, fade| {
+            let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+            m.controls().set_music_volume(0.0);
+            m.controls().set_sfx_volume(if mute { 0.0 } else { 1.0 });
+            m.load(Arc::from([FrameEvent::obstacle(960, ObstacleCue::Left), FrameEvent::obstacle(6137, ObstacleCue::Duck)]), -192);
+            m.set_music_fade(fade);
+            m.set_playing(true);
+            render_all(&mut m, 11_520, block)
+        };
+        let reference = render(192, false, None);
+        // The rounded attack starts at zero. First nonzero sample one frame later.
+        assert_eq!(onset(&reference), 1153);
+        assert_eq!(onset(&reference[2 * 6000..]), 330);
+        for block in [37, 480, 4096, 11_520] {
+            let other = render(block, false, None);
+            assert!(reference.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-6), "block {block}");
+        }
+        assert!(render(192, true, None).iter().all(|&s| s == 0.0));
+        assert!(render(192, false, Some((900, 7000))).iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn stop_at_the_warning_boundary_cancels_the_cue() {
+        let mut m = Mixer::new(48_000, Arc::new(SfxQueue::new()));
+        m.load(Arc::from([FrameEvent::obstacle(192, ObstacleCue::Right)]), 0);
+        m.set_playing(true);
+        m.render(&mut [0.0; 384]);
+        m.controls().set_music_lowpass(150.0, 1500.0); // Fail sweep.
+        assert!(render_all(&mut m, 4800, 192).iter().all(|&s| s == 0.0));
+        m.controls().open(100.0);
+        m.seek(0);
+        assert_eq!(onset(&render_all(&mut m, 4800, 192)), 193);
     }
 
     #[test]
