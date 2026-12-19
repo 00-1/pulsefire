@@ -18,7 +18,9 @@ adb install -r pf/pulsefire-debug.apk
 
 It appears in the library under Unknown Sources. Start with CALIBRATE.
 
-**Before playing**, clear space to lean and duck. Follow the white arrow on red walls and beams. In SETTINGS → COMFORT, SEATED keeps side leans only. Set OBSTACLES to OFF to play without dodging.
+**Before playing**, clear room to lean and duck. In SETTINGS → COMFORT, choose SEATED for shorter leans and no ducks. OBSTACLES → LOW spaces hazards farther apart in songs. OFF removes them and skips the DODGE lesson.
+
+**DODGE** with your head. The blocks change with the scenery. Look for the red edge and follow the white arrow into the opening. Two beats before contact, one low pulse means lean left, two higher pulses mean lean right and a falling tone means duck.
 
 Choose TUTORIAL for two controllers. For one, set SETTINGS → INPUT → DOMINANT HAND and choose **1 HAND L** or **1 HAND R** on the title. For songs, select **1 HAND** separately with MOD.
 
