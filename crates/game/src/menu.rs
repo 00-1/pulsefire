@@ -388,6 +388,8 @@ pub struct FrontEnd {
     can_save: [bool; players::PLAYERS],
     /// Audio output last reported by the host.
     host_route: Option<AudioRoute>,
+    /// None until the host reports a date, zero while its clock is unavailable.
+    host_day: Option<u32>,
     /// Per song, per difficulty (`Difficulty as usize`), once the host has
     /// prepared the charts.
     chart_stats: Vec<Option<[[ChartStats; 4]; 2]>>,
@@ -663,6 +665,7 @@ impl FrontEnd {
             slots: Vec::new(),
             can_save: [true; players::PLAYERS],
             host_route: None,
+            host_day: None,
             chart_stats: vec![None; n_songs],
             replay_return: Screen::Results,
             cal_return: Screen::Title,

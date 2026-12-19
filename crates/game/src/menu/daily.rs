@@ -56,6 +56,8 @@ impl FrontEnd {
     /// The pick is made once per day from the songs unlocked then, so an
     /// unlock later in the day does not change it.
     pub fn set_day(&mut self, day: u32) {
+        self.dirty |= (self.host_day == Some(0)) != (day == 0);
+        self.host_day = Some(day);
         // A pick whose song this build does not have is made again.
         let old = self.profile.daily.as_ref().filter(|d| self.songs.iter().any(|s| s.id == d.song));
         // One day back (a flight west) keeps the newer day: no day counts twice.
@@ -79,9 +81,14 @@ impl FrontEnd {
         self.dirty = true;
     }
 
+    // Keep the saved streak intact while the host cannot date a clear.
+    fn active_daily(&self) -> Option<&Daily> {
+        self.profile.daily.as_ref().filter(|_| self.host_day != Some(0))
+    }
+
     /// Open song select on the day's song with its modifier chosen.
     pub(super) fn open_daily(&mut self, cmds: &mut Vec<Command>) {
-        let Some((song, modifier)) = self.profile.daily.as_ref().and_then(|d| Some((self.songs.iter().position(|s| s.id == d.song)?, d.modifier))) else { return };
+        let Some((song, modifier)) = self.active_daily().and_then(|d| Some((self.songs.iter().position(|s| s.id == d.song)?, d.modifier))) else { return };
         self.song = song;
         self.modifier = modifier;
         self.no_fail = false;
@@ -94,7 +101,8 @@ impl FrontEnd {
     /// The streak after a run that completed the day, else None.
     pub(super) fn daily_song_finished(&mut self, r: &RunResult) -> Option<u32> {
         let id = self.songs[r.song].id;
-        let d = self.profile.daily.as_mut().filter(|d| !d.done && completes(d, id, r))?;
+        self.active_daily().filter(|d| !d.done && completes(d, id, r))?;
+        let d = self.profile.daily.as_mut()?;
         d.done = true;
         d.streak = d.streak.saturating_add(1);
         d.best = d.best.max(d.streak);
@@ -103,7 +111,7 @@ impl FrontEnd {
 
     /// Title: DAILY beside TOUR, with the streak (gold with a tick once done).
     pub(super) fn daily_title(&self, l: &mut Layout<Act>, row: Rect) {
-        let Some(d) = &self.profile.daily else {
+        let Some(d) = self.active_daily() else {
             l.chip(Act::Tour, row, Icon::Tour, "TOUR", true, ButtonLook::Normal);
             return;
         };
@@ -123,7 +131,7 @@ impl FrontEnd {
     /// Song select: a mark by the song counter on the day's song. Lit while
     /// the chosen settings would complete the day, gold once it is done.
     pub(super) fn daily_mark(&self, l: &mut Layout<Act>) {
-        let Some(d) = self.profile.daily.as_ref().filter(|d| d.song == self.songs[self.song].id) else { return };
+        let Some(d) = self.active_daily().filter(|d| d.song == self.songs[self.song].id) else { return };
         let counts = self.modifier == d.modifier && !self.no_fail && self.speed_pct == 100 && self.section == 0 && !self.profile.settings.flag(Key::Assist);
         let c = match (d.done, counts) {
             (true, _) => ui::GOLD,
@@ -190,5 +198,27 @@ mod tests {
         for (i, m) in Modifier::ALL.into_iter().enumerate() {
             assert_eq!(daily_modifier(p, song, i), m);
         }
+    }
+
+    #[test]
+    fn unknown_clock_suspends_a_saved_pick_without_erasing_it() {
+        let mut d = Driver::new();
+        d.fe.set_day(20000);
+        d.frame(MenuInput::default());
+        let pick = d.fe.profile.daily.clone().unwrap();
+        let song = d.fe.songs.iter().position(|s| s.id == pick.song).unwrap();
+        let r = RunResult { modifier: pick.modifier, ..crate::progress::tests::run(song, Difficulty::Easy, Grade::B, 900, false) };
+        d.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+        d.fe.set_day(0);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::Daily).is_none());
+        d.fe.open_daily(&mut Vec::new());
+        assert_eq!(d.fe.screen(), Screen::Title);
+        assert_eq!(d.fe.daily_song_finished(&r), None);
+        d.fe.set_day(20000);
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.profile.daily, Some(pick));
+        d.click(Act::Daily);
+        assert_eq!(d.fe.daily_song_finished(&r), Some(1));
     }
 }

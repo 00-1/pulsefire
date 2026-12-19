@@ -118,6 +118,9 @@ impl FrontEnd {
         fe.audio_fault = self.audio_fault;
         fe.hand_lost = self.hand_lost;
         fe.host_route = self.host_route;
+        if let Some(day) = self.host_day {
+            fe.set_day(day);
+        }
         fe.t = self.t;
         fe.stick_armed = self.stick_armed;
         *self = fe;
