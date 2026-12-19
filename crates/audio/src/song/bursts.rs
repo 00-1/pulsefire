@@ -1,4 +1,4 @@
-//! Route each burst toward the next shot on its starting side, once
+//! Route each burst or splitter toward the next shot on its starting side, once
 //! holds, twins and mines have settled. All costs use tenths of a cell
 //! so ties (including mirrored phrases) resolve identically across CPUs.
 
@@ -29,7 +29,9 @@ pub(super) fn steer(mut notes: &mut [Note]) {
     let mines: Vec<Note> = notes.iter().filter(|n| n.kind == NoteKind::Mine).copied().collect();
     while let Some((head, following)) = notes.split_first_mut() {
         notes = following;
-        let Shape::Burst { n, step, dir } = head.shape else { continue };
+        if !matches!(head.shape, Shape::Burst { .. } | Shape::Split { .. }) {
+            continue;
+        }
         let Some(left) = left_side(head) else { continue };
         let end = head.end_tick();
         let next = notes.iter().take_while(|a| a.tick <= end + 2 * BEAT).find_map(|a| match a.shape {
@@ -40,6 +42,14 @@ pub(super) fn steer(mut notes: &mut [Note]) {
         });
         let Some(goal) = next else { continue };
 
+        let (n, step, dir) = match head.shape {
+            Shape::Split { step, dir } => {
+                steer_split(head, step, dir, goal, notes, &mines);
+                continue;
+            }
+            Shape::Burst { n, step, dir } => (n, step, dir),
+            _ => continue,
+        };
         // Try the original inward sweep first. A 3-4-5 diagonal travels
         // exactly as far as the horizontal or vertical half-cell step.
         let (x, y) = cell(head.col, head.row);
@@ -65,11 +75,7 @@ pub(super) fn steer(mut notes: &mut [Note]) {
             if mines.iter().any(|m| m.tick + 2 * BEAT >= head.tick && m.tick <= end + 2 * BEAT && within(m.col, m.row, 57)) {
                 continue;
             }
-            if notes
-                .iter()
-                .take_while(|a| a.tick <= end + BEAT)
-                .any(|a| near(a.col, a.row) || matches!(a.shape, Shape::Twin { col2, row2 } if near(col2, row2)))
-            {
+            if crowded(notes, end, near) {
                 continue;
             }
             head.shape = Shape::Burst { n, step, dir: (dx as f32 / 10.0, dy as f32 / 10.0) };
@@ -78,11 +84,78 @@ pub(super) fn steer(mut notes: &mut [Note]) {
     }
 }
 
+fn crowded(notes: &[Note], end: u64, near: impl Fn(u8, f32) -> bool) -> bool {
+    notes.iter().take_while(|a| a.tick <= end + BEAT).any(|a| {
+        near(a.col, a.row) || matches!(a.shape, Shape::Twin { col2, row2 } if near(col2, row2))
+    })
+}
+
+// Both shards wait in view. Keep a clear left/right split and the
+// two-cell span. Change their order or tilt only for a shorter exit.
+fn steer_split(
+    head: &mut Note,
+    step: u64,
+    dir: (f32, f32),
+    goal: (i32, i32),
+    notes: &[Note],
+    mines: &[Note],
+) {
+    let (x, y) = cell(head.col, head.row);
+    let end = head.end_tick();
+    let sign = if dir.0 > 0.0 { 1 } else { -1 };
+    let mut best = distance_sq((x - (dir.0 * 10.0) as i32, y - (dir.1 * 10.0) as i32), goal);
+    for (dx, dy) in [(10, 0), (-10, 0), (8, 6), (8, -6), (-8, 6), (-8, -6)] {
+        let dx = dx * sign;
+        let shards = [(x + dx, y + dy), (x - dx, y - dy)];
+        let cost = distance_sq(shards[1], goal);
+        if cost >= best || shards.iter().any(|&(_, v)| !(10..=40).contains(&v)) {
+            continue;
+        }
+        let near = |c, r, sq| shards.iter().any(|&p| distance_sq(p, cell(c, r)) < sq);
+        if crowded(notes, end, |c, r| near(c, r, 25)) {
+            continue;
+        }
+        let shape = Shape::Split {
+            step,
+            dir: (dx as f32 / 10.0, dy as f32 / 10.0),
+        };
+        let candidate = Note { shape, ..*head };
+        if mines.iter().any(|m| {
+            m.tick + 2 * BEAT >= head.tick
+                && m.tick <= end + 2 * BEAT
+                && (super::in_the_way(m, &candidate) || near(m.col, m.row, 57))
+        }) {
+            continue;
+        }
+        head.shape = shape;
+        best = cost;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::song::{cell_sweep_deg, Song, CATALOGUE};
     use pulsefire_core::chart::Difficulty;
+
+    #[test]
+    fn splitter_leads_into_the_next_twin_unless_the_other_shard_is_blocked() {
+        let split = Note { shape: Shape::Split { step: BEAT / 2, dir: (-1.0, 0.0) }, ..Note::tap(1, BEAT, NoteKind::Left, 3, 2.0) };
+        let twin = |row2| Note { shape: Shape::Twin { col2: 4, row2 }, ..Note::tap(2, 3 * BEAT, NoteKind::Any, 1, 3.5) };
+        let mut clear = [split, twin(3.0)];
+        steer(&mut clear);
+        assert_eq!(clear[0].pip_cell(2), (2.2, 2.6));
+
+        // The same tilt puts the first shard on the right partner or
+        // beside a mine. Swap the horizontal order instead.
+        let mine = Note::tap(3, BEAT / 2, NoteKind::Mine, 4, 1.0);
+        let mut blocked = [split, twin(1.5)];
+        let mut mined = [mine, split, twin(3.0)];
+        steer(&mut blocked);
+        steer(&mut mined);
+        assert_eq!(blocked[0].pip_cell(2), (2.0, 2.0));
+        assert_eq!(mined[1], blocked[0]);
+    }
 
     #[test]
     fn burst_exits_shorten_returns_and_mirror_with_the_music() {

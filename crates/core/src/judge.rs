@@ -111,7 +111,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Recorded rays still judge as in rules 25.
 /// * 27: time moving manual PULL releases on controller samples.
 ///   Recorded song frames still judge as in rules 26.
-pub const RULES: u16 = 27;
+/// * 28: generated splitter exits follow the next shot. Recorded rays
+///   still judge as in rules 27 on charts with matching hashes.
+pub const RULES: u16 = 28;
 pub(crate) const DODGE_SYNC_RULES: u16 = 18;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
