@@ -910,6 +910,12 @@ impl FrontEnd {
             return;
         }
         let first = self.profile.route.is_none();
+        // A review (including CHECK) measures the old output. Leave as on
+        // Back before restoring offsets, keeping only already accepted edits.
+        if !first && self.screen == Screen::Calibrate && self.cal.as_ref().is_some_and(|c| !matches!(c.step, Step::Done)) {
+            self.leave_calibration(cmds);
+            self.settings_dirty = false; // saved below with the new route
+        }
         let live = (self.profile.settings.get(Key::InputOffset), self.profile.settings.get(Key::VisualOffset));
         if !(self.route_prompt && self.route_guess == Some(live)) {
             self.profile.store_route_offsets();
@@ -1407,6 +1413,15 @@ impl FrontEnd {
         }
     }
 
+    fn leave_calibration(&mut self, cmds: &mut Vec<Command>) {
+        // Leaving CHECK keeps steps 1-2 even when they matched the inherited offsets.
+        if self.cal.as_ref().is_some_and(|c| matches!(c.step, Step::VerifyIntro | Step::Verifying | Step::VerifyReview { .. })) {
+            self.calibration_done();
+        }
+        self.go(self.cal_return, cmds); // stops any active stream
+        self.cal = None;
+    }
+
     /// The offsets now belong to the current audio route.
     fn calibration_done(&mut self) {
         self.profile.store_route_offsets();
@@ -1559,23 +1574,14 @@ impl FrontEnd {
             }
             Act::Back => {
                 if self.screen == Screen::Calibrate {
-                    if self.calibration_running() || self.verifying() {
-                        cmds.push(Command::Calibration(CalCommand::Stop));
-                    }
-                    // Backing out of the check (step 3) keeps the offsets
-                    // steps 1-2 set, as SKIP does: they now belong to this
-                    // output, so NEW AUDIO clears.
-                    if self.cal.as_ref().is_some_and(|c| matches!(c.step, Step::VerifyIntro | Step::Verifying | Step::VerifyReview { .. })) {
-                        self.calibration_done();
-                    }
-                    self.cal = None;
+                    self.leave_calibration(cmds);
                     self.flush_settings(cmds);
+                    return;
                 }
                 if matches!(self.screen, Screen::Settings | Screen::Rewards) {
                     self.flush_settings(cmds);
                 }
-                let to = if self.screen == Screen::Calibrate { self.cal_return } else { Screen::Title };
-                self.go(to, cmds);
+                self.go(Screen::Title, cmds);
             }
             Act::Resume => {
                 cmds.push(Command::Resume);
@@ -3062,6 +3068,49 @@ mod tests {
         d.click(Act::CalSkip);
         d.click(Act::CalSkip);
         assert!(d.fe.layout().find(Act::CalDone).is_some());
+    }
+
+    #[test]
+    fn changing_output_cannot_transfer_a_calibration_review() {
+        use AudioRoute::{Bluetooth, BuiltIn};
+        for stage in 0..=7 {
+            let mut d = Driver::new();
+            d.fe.set_calibration_enabled(true, 48_000);
+            d.fe.profile.settings.set(Key::InputOffset, 18);
+            d.fe.set_audio_route(Some(BuiltIn), &mut d.cmds);
+            d.fe.set_audio_route(Some(Bluetooth), &mut d.cmds);
+            d.click(Act::Calibrate);
+            d.click(Act::CalStart);
+            for step in 0..stage {
+                match step {
+                    0 => run_step(&mut d, 200, 2),
+                    1 | 4 => d.click(Act::CalAccept),
+                    2 | 5 => d.click(Act::CalStart),
+                    3 => run_step(&mut d, 30, 2),
+                    _ => d.fe.verify_finished(VerifyResult { errors_ms: vec![8.0; 8], misses: 0 }, &mut d.cmds),
+                }
+            }
+            d.cmds.clear();
+            d.fe.set_audio_route(None, &mut d.cmds);
+            d.fe.set_audio_route(Some(Bluetooth), &mut d.cmds);
+            assert!(d.cmds.is_empty());
+            assert_eq!(d.fe.screen(), Screen::Calibrate);
+
+            d.fe.set_audio_route(Some(BuiltIn), &mut d.cmds);
+            assert_eq!(d.fe.screen(), Screen::Title, "stage {stage}");
+            let stops = d.cmds.iter().filter(|c| **c == Command::Calibration(CalCommand::Stop)).count();
+            assert_eq!(stops, usize::from(matches!(stage, 0 | 3 | 6)));
+            assert_eq!(d.cmds.iter().filter(|c| **c == Command::SaveProfile).count(), 1);
+            let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
+            assert_eq!(p.settings.get(Key::InputOffset), 18);
+            assert_eq!(p.settings.get(Key::VisualOffset), 0);
+            let expected = match stage {
+                0 | 1 => None,
+                2..=4 => Some((200, 0)),
+                _ => Some((200, -170)),
+            };
+            assert_eq!(p.route_offsets(Bluetooth), expected);
+        }
     }
 
     #[test]
