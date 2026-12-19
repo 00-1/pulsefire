@@ -3651,6 +3651,61 @@ mod tests {
         assert_eq!(r.last_frame, -COUNT_IN_BEATS * beat);
     }
 
+    fn moving_hold_chart() -> pulsefire_core::chart::Chart {
+        pulsefire_core::chart::Chart::parse(
+            "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 3840 1 R d2 dur=960 path=d2>f2\n"
+        ).unwrap()
+    }
+
+    #[test]
+    fn regrip_waits_for_the_display_to_reach_the_hold() {
+        use pulsefire_core::judge::InputKind;
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let chart = moving_hold_chart();
+        rig.app.run.as_mut().unwrap().play = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let hold = &rig.app.run.as_ref().unwrap().play.judge.holds()[0];
+        let pause_at = hold.start + i64::from(RATE) / 2;
+        for _ in 0..900 {
+            let (shots, aim) = rig.bot();
+            rig.step(&shots, aim, false);
+            if rig.app.run.as_ref().unwrap().last_frame >= pause_at {
+                break;
+            }
+        }
+        let r = rig.app.run.as_ref().unwrap();
+        assert!(r.play.judge.active_hold(Hand::Right).is_some());
+        let at = r.last_frame;
+        rig.app.pause(&mut rig.host);
+        rig.app.fe.profile.settings.set(Key::VisualOffset, -250);
+        rig.held = [false; 2];
+        rig.press(Act::Resume);
+        let start = rig.app.run.as_ref().unwrap().play.replay.inputs.len();
+        // Regrip during the count-in, then follow the displayed cursor
+        // precisely from re-entry. Before that the hand is off target.
+        rig.held[1] = true;
+        for _ in 0..360 {
+            let r = rig.app.run.as_ref().unwrap();
+            let shown = r.last_frame + 533 - i64::from(RATE) / 4;
+            let aim = if shown < at {
+                [1.0, 0.0, 0.0]
+            } else {
+                let j = &r.play.judge;
+                let c = j.hold_cursor(&j.holds()[0], shown);
+                [c.x - 0.2, c.y - 1.3, c.z + 0.3]
+            };
+            rig.step(&[], Some(aim), false);
+        }
+        let play = &rig.app.run.as_ref().unwrap().play;
+        assert_eq!(play.score.holds_broken, 0);
+        assert_eq!(play.score.ticks_held as usize, play.judge.holds()[0].ticks.len());
+        let (back, _) = play.replay.play_back(&chart).unwrap();
+        assert_eq!(back.score, play.score.score);
+        assert!(play.replay.inputs[start..].iter().any(|i| i.kind == InputKind::Aim && i.frame >= at));
+    }
+
     #[test]
     fn pause_freezes_and_resume_rewinds_into_a_count_in() {
         let mut rig = Rig::new();
@@ -4240,9 +4295,7 @@ mod tests {
             rig.app.fe.profile.settings.set(Key::InputOffset, offset);
             rig.press(Act::Play);
             rig.press(Act::Start);
-            let chart = pulsefire_core::chart::Chart::parse(
-                "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 3840 1 R d2 dur=960 path=d2>f2\n"
-            ).unwrap();
+            let chart = moving_hold_chart();
             rig.app.run.as_mut().unwrap().play = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
             for _ in 0..360 {
                 rig.step(&[], None, false);

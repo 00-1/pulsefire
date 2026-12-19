@@ -114,7 +114,10 @@ impl Play {
                     self.pending.push(Input { frame, hand, kind: InputKind::Release, ray });
                 }
                 None => {
-                    if held[h] && active && hp.valid {
+                    // A delayed display can still show the count-in after
+                    // trigger re-entry. Backdating this ray would replace
+                    // pending pre-pause aim and could start a break there.
+                    if held[h] && active && hp.valid && aim_frame >= self.regrip_until[h] {
                         self.aims[h].push(aim_frame, ray);
                     }
                     self.aims[h].drain_to(due, hand, InputKind::Aim, &mut self.pending);

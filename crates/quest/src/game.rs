@@ -3560,6 +3560,39 @@ mod tests {
             assert_eq!(p.score.holds_broken, u32::from(f == from));
             assert_eq!(p.score.stray, 1);
         }
+        assert!(p.outcomes().iter().any(|o| o.part == Part::Break && o.frame == from));
+        // Another pause after the break has two free hands, even when
+        // the new count-in crosses the previous pause point.
+        p.resume_holds(from + 1);
+        p.shoot(head, Hand::Right, pose, 0.0, &mut cues);
+        p.update(head, 0.0, &mut cues);
+        assert_eq!(p.score.stray, 2);
+    }
+
+    #[test]
+    fn regrip_keeps_pending_aim_only_on_its_own_side_of_pause() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let mut cues = Vec::new();
+        let head = p.judge.targets()[0].frame;
+        let pose = aim_at(&p, 0, head);
+        p.shoot(head, Hand::Right, pose, 0.0, &mut cues);
+        p.update(head, 0.0, &mut cues);
+        let from = head + 6000;
+        let mut poll = |p: &mut Play, now, shown| {
+            p.hold_input(now, shown, [false, true], &[pose; 2], [None; 2]);
+            p.update(now, 0.0, &mut cues);
+        };
+        poll(&mut p, from - 500, from - 100);
+        poll(&mut p, from, from + 100);
+        p.resume_holds(from);
+        // Changed visual offset on resume. Neither the old prediction
+        // nor a new sample aimed back into the count-in should survive.
+        poll(&mut p, from, from - 200);
+        poll(&mut p, from + 500, from + 200);
+        poll(&mut p, from + 4000, from + 3700);
+        let aims: Vec<_> = p.replay.inputs.iter().filter(|i| i.kind == InputKind::Aim).map(|i| i.frame).collect();
+        assert_eq!(aims, [from - 100, from + 200]);
     }
 
     /// A release edge delivered after judgement already settled past it

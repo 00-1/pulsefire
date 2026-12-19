@@ -79,7 +79,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   and their replays still judge as in rules 9.
 /// * 11: generated burst paths steer toward the next shot. Chart hashes
 ///   guard the new pip positions. Identical charts still judge as in rules 10.
-pub const RULES: u16 = 11;
+/// * 12: ignore count-in aim on delayed displays after regripping.
+///   Recorded inputs still judge as in rules 11.
+pub const RULES: u16 = 12;
 /// Newest rules a v1-v4 replay (no rules field) can have been recorded
 /// under: those formats predate rules 3.
 pub const RULES_LEGACY_MAX: u16 = 2;
