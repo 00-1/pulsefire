@@ -148,7 +148,7 @@ pub fn row(song: &Song, c: &Chart) -> String {
 }
 
 /// Title and head of the section table, for [`section_row`]s.
-pub const SECTION_HEADER: &str = "\n## Charts by section\n\nTargets per second (a burst counts once), then holds.\n\n| song | difficulty | verse | break | drop | verse holds | break holds | drop holds |\n|---|---|---:|---:|---:|---:|---:|---:|\n";
+pub const SECTION_HEADER: &str = "\n## Charts by section\n\nTargets per second (every pip of a burst counts), then holds.\n\n| song | difficulty | verse | break | drop | verse holds | break holds | drop holds |\n|---|---|---:|---:|---:|---:|---:|---:|\n";
 
 /// One chart's line of the section table.
 pub fn section_row(song: &Song, c: &Chart) -> String {
@@ -163,7 +163,10 @@ pub fn section_row(song: &Song, c: &Chart) -> String {
     for n in c.notes.iter().filter(|n| n.kind != NoteKind::Mine) {
         let s = song.bar_sections.get((n.tick / BAR) as usize);
         if let Some(k) = s.and_then(|s| KINDS.iter().position(|x| x == s)) {
-            count[k] += 1;
+            count[k] += match n.shape {
+                Shape::Burst { n, .. } => 1 + usize::from(n),
+                _ => 1,
+            };
             holds[k] += usize::from(matches!(n.shape, Shape::Hold { .. }));
         }
     }

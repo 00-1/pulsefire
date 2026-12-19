@@ -1264,6 +1264,20 @@ impl Song {
         out
     }
 
+    /// Holds allowed by the end of each bar's section: `max` shared out by
+    /// the bars gone by, so verses cannot use up the drops' holds. What a
+    /// section leaves over, the next ones may use.
+    fn hold_budget(&self, max: usize) -> Vec<usize> {
+        let total = self.bars.max(1) as usize;
+        let mut out = Vec::with_capacity(total + 1);
+        for run in self.bar_sections.chunk_by(|a, b| a == b) {
+            let end = out.len() + run.len();
+            out.resize(end, (max * end + total / 2) / total);
+        }
+        out.push(max);
+        out
+    }
+
     /// Turn suitable taps into holds, bursts and twins. Every shape is kept
     /// physically playable: a hold's hand has no coloured notes from its
     /// head until half a beat after its end, holds never overlap, and
@@ -1272,9 +1286,10 @@ impl Song {
         let sr = ShapeRules::for_difficulty(diff);
         // Holds.
         let mut holds: Vec<(u64, u64)> = Vec::new();
+        let budget = self.hold_budget(sr.max_holds);
         for i in 0..notes.len() {
-            if holds.len() >= sr.max_holds {
-                break;
+            if holds.len() >= budget[((notes[i].tick / BAR) as usize).min(budget.len() - 1)] {
+                continue;
             }
             let (Src { ev, key, hand }, tick) = (srcs[i], notes[i].tick);
             if !matches!(ev.instr, Instr::Pad | Instr::Lead | Instr::Bell | Instr::Pulse) || ev.len < BEAT || unit(hash3(seed, key, 6)) >= sr.hold_chance {
@@ -1738,6 +1753,28 @@ mod tests {
         assert!(totals[0][0] > 0 && totals[0][1] == 0 && totals[0][2] == 0, "{totals:?}");
         for d in 1..4 {
             assert!(totals[d].iter().all(|&n| n > 0), "{totals:?}");
+        }
+    }
+
+    #[test]
+    fn holds_are_shared_between_verses_and_drops() {
+        for spec in CATALOGUE.into_iter().filter(|s| !s.tutorial) {
+            let song = Song::generate(spec);
+            let budget = song.hold_budget(10);
+            assert_eq!(budget.len(), song.bars as usize + 1);
+            assert!(budget.windows(2).all(|w| w[0] <= w[1]) && budget.last() == Some(&10), "{}: {budget:?}", spec.id);
+        }
+        // Long notes in both: the verse must leave some for the drops.
+        for id in ["glasswork", "lantern-drift", "undertow", "second-wind"] {
+            let song = Song::generate(find(id).unwrap());
+            for d in [Difficulty::Normal, Difficulty::Hard] {
+                let c = song.chart(d);
+                let count = |s: Section| {
+                    let held = c.notes.iter().filter(|n| matches!(n.shape, Shape::Hold { .. }));
+                    held.filter(|n| song.bar_sections.get((n.tick / BAR) as usize) == Some(&s)).count()
+                };
+                assert!(count(Verse) > 0 && count(Drop) >= count(Verse), "{id} {d:?}: {} in verses, {} in drops", count(Verse), count(Drop));
+            }
         }
     }
 
