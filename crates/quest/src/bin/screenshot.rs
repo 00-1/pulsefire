@@ -889,30 +889,39 @@ fn peak_keeps_first_maximum_even_after_scene_reuse() {
 /// Edge pixels may differ, where both sides of a thin block share a sample.
 /// Rings are left out: their two faces lie in one plane, so with nothing
 /// culled the far one, lit from behind, is drawn over the near one.
-fn culling_shows_nothing(cam: &mut Camera, scene: &mut Scene, name: &str) {
+/// Says what is wrong, and then leaves `culling-<name>-all.png` and
+/// `culling-<name>-culled.png` to find it with.
+fn culling_shows_nothing(cam: &mut Camera, scene: &mut Scene, name: &str, out: &Path) -> Option<String> {
     const RING: usize = pulsefire::mesh::MeshId::Ring as usize;
     let rings = std::mem::take(&mut scene.lists[RING]);
     let mut all = Vec::new();
-    // Pixels are read back only for a picture; nobody needs to keep these.
-    let path = std::env::temp_dir().join("culling.png");
+    // Pixels are read back only for a picture.
+    let [with, without] = ["all", "culled"].map(|k| out.join(format!("culling-{name}-{k}.png")));
     cam.renderer.swap_both_sides().expect("cull off");
-    let before = cam.draw(scene, Some(&path), |pixels| all.extend_from_slice(pixels));
+    let before = cam.draw(scene, Some(&with), |pixels| all.extend_from_slice(pixels));
     cam.renderer.swap_both_sides().expect("cull on");
     let mut differ = 0;
-    let after = cam.draw(scene, Some(&path), |pixels| {
+    let after = cam.draw(scene, Some(&without), |pixels| {
         assert!(!pixels.is_empty());
         assert_eq!(all.len(), pixels.len());
         differ = all.chunks_exact(4).zip(pixels.chunks_exact(4)).filter(|(a, b)| (0..3).any(|k| a[k].abs_diff(b[k]) > 12)).count();
     });
     scene.lists[RING] = rings;
     println!("{name} culled: {differ} of {} pixels differ, invocations {before:?} to {after:?}", all.len() / 4);
-    assert!(differ * 2_000 < all.len() / 4, "{name}: culling changes {differ} pixels");
+    if differ * 2_000 >= all.len() / 4 {
+        return Some(format!("{name}: culling changes {differ} pixels"));
+    }
+    for p in [with, without] {
+        let _ = std::fs::remove_file(p);
+    }
+    None
 }
 
 /// Every song's arena in its own palette and scenery, mid-chart just after a
 /// hit, as `arena-<song>.png`.
 fn arena_gallery(cam: &mut Camera, out: &Path) {
     let profile = Profile::default();
+    let mut holes = Vec::new();
     for spec in pulsefire_audio::song::CATALOGUE {
         let song = Song::generate(spec);
         let pulses = pulsefire::game::PulseTrack::from_song(&song);
@@ -927,7 +936,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         play.build_scene_with(frame, t, beat, Some(&pulses), true, &hands, &mut scene);
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
-        culling_shows_nothing(cam, &mut scene, spec.id);
+        holes.extend(culling_shows_nothing(cam, &mut scene, spec.id, out));
         if spec.id == "tin-carousel" {
             dither::compare(cam, &scene, out, "arena-tin-carousel");
         }
@@ -956,6 +965,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
             cam.capture(&scene, &out.join(format!("{name}.png")));
         }
     }
+    assert!(holes.is_empty(), "{holes:?}");
 }
 
 /// Every species near enough to judge its drawing, just before its beat:
