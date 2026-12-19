@@ -34,7 +34,26 @@ export VK_LOADER_DRIVERS_SELECT='lvp*'
 XRT_COMPOSITOR_NULL=1 P_OVERRIDE_ACTIVE_CONFIG=remote XRT_NO_STDIN=1 \
     "${MONADO_SERVICE:-$PREFIX/bin/monado-service}" > "$OUT/monado.log" 2>&1 < /dev/null &
 SERVICE=$!
-trap 'kill $SERVICE 2>/dev/null; wait $SERVICE 2>/dev/null' EXIT
+# The short modes share a runner and Monado's controller port. Leave
+# time for log upload and the next mode even if shutdown wedges.
+finish() {
+    result=$?
+    if kill "$SERVICE" 2>/dev/null; then
+        ticks=0
+        while [ "$ticks" -lt 50 ]; do
+            kill -0 "$SERVICE" 2>/dev/null || break
+            ticks=$((ticks + 1))
+            sleep 0.1
+        done
+        if [ "$ticks" -eq 50 ] && kill -KILL "$SERVICE" 2>/dev/null; then
+            echo "FAILED: Monado ignored shutdown for 5s"
+            result=1
+        fi
+    fi
+    wait "$SERVICE" 2>/dev/null
+    exit "$result"
+}
+trap finish EXIT
 i=0
 while [ ! -S "$OUT/run/monado_comp_ipc" ]; do
     i=$((i + 1))
