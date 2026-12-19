@@ -21,11 +21,19 @@ fn mix(day: u32) -> u64 {
 /// Start within reach on this song. A B shows some margin for a
 /// modifier, but a single miss ends 1 LIFE, so look for an FC there.
 fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
-    let ready = |&d: &Difficulty| {
-        progress::difficulty_unlocked(p, song, d)
-            && p.record(song.id, d).is_some_and(|r| !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo))
-    };
-    Difficulty::ALL.into_iter().rev().find(ready).unwrap_or(Difficulty::Easy)
+    let ready = |r: &crate::profile::Record| !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo);
+    if p.records.iter().any(|(id, _)| id == song.id) {
+        return Difficulty::ALL.into_iter().rev()
+            .find(|&d| progress::difficulty_unlocked(p, song, d) && p.record(song.id, d).is_some_and(ready))
+            .unwrap_or(Difficulty::Easy);
+    }
+    // On an unfamiliar song leave one level of headroom.
+    for pair in Difficulty::ALL.windows(2).rev() {
+        if p.records.iter().any(|(_, r)| r.difficulty == pair[1] && ready(r)) {
+            return pair[0];
+        }
+    }
+    Difficulty::Easy
 }
 
 /// Keep plain days. On modifier days draw evenly from medals still
@@ -130,6 +138,18 @@ impl FrontEnd {
 mod tests {
     use super::super::tests::Driver;
     use super::*;
+
+    #[test]
+    fn daily_leaves_headroom_on_an_unplayed_song() {
+        let mut d = Driver::new();
+        let p = &mut d.fe.profile;
+        let songs = &d.fe.songs;
+        progress::record_result(p, songs, &crate::progress::tests::run(1, Difficulty::Hard, Grade::A, 900, false));
+        assert_eq!(daily_level(p, &songs[2], Modifier::Mirror), Difficulty::Normal);
+        assert_eq!(daily_level(p, &songs[2], Modifier::OneLife), Difficulty::Easy);
+        progress::record_result(p, songs, &crate::progress::tests::run(2, Difficulty::Normal, Grade::F, 100, false));
+        assert_eq!(daily_level(p, &songs[2], Modifier::Mirror), Difficulty::Easy);
+    }
 
     #[test]
     fn daily_opens_at_a_proven_level_from_an_old_save() {

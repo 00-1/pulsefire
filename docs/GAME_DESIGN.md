@@ -351,6 +351,7 @@ ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops 
 DAILY on the title (beside TOUR; every title entry but PLAY is a cell of one two-column grid, `TITLE_ROWS_Y` in `menu.rs`) opens song select on the day's song with the day's modifier chosen (`game/src/menu/daily.rs`).
 
 * The pick is made once per local day from the songs unlocked then: never the same song two days running, and the modifier may be none.
+* On modifier days, DAILY prefers missing medals at the suggested difficulties. Song select suggests the highest open level with an unassisted B or better without No-Fail (also an FC for 1 LIFE). On an unplayed song it starts one level below the best such level elsewhere. Easy is the fallback. The suggestion can change with new records while the day's song and modifier stay fixed.
 * A clear of that song with that modifier on any difficulty completes the day: full tempo, no No-Fail, no aim assist. It can be retried freely.
 * Completed days in a row make a streak, shown on the button (gold icon and a tick once today is done). Missing a day resets it.
 * A calendar mark by the song counter is lit while the chosen settings would count, gold once done.
