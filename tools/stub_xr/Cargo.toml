@@ -1,0 +1,25 @@
+[package]
+name = "stub-xr"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "A scripted stand-in for the Quest's OpenXR runtime, for the Android emulator in CI"
+publish = false
+
+# On its own: only the emulator job builds it.
+[workspace]
+
+[lib]
+name = "stubxr"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+openxr-sys = { version = "0.15", default-features = false }
+ash = { version = "0.38", default-features = false, features = ["std"] }
+libc = "0.2"
+
+[dev-dependencies]
+openxr = { version = "0.23", default-features = false }
+
+[profile.release]
+panic = "abort"

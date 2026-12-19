@@ -1,10 +1,11 @@
 name: Android emulator
-# The real APK code (NativeActivity, JNI, AAudio, saves) on an Android 14
-# emulator, as an x86_64 build. No headset: see tools/android_emulator.sh for
+# The real APK code (NativeActivity, JNI, AAudio, saves, lifecycle, the Quest's
+# OpenXR extensions) on an Android 14 emulator, as an x86_64 build, with a
+# scripted OpenXR runtime (tools/stub_xr). See tools/android_emulator.py for
 # what this can and cannot show.
 on:
   push:
-    paths: ["crates/**", "android/**", "tools/android_emulator.sh", ".github/workflows/android-emulator.yml"]
+    paths: ["crates/**", "android/**", "tools/stub_xr/**", "tools/android_emulator.py", ".github/workflows/android-emulator.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,18 +21,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: x86_64-linux-android }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: crates/quest, shared-key: emulator }
+        with: { workspaces: "crates/quest\ntools/stub_xr", shared-key: emulator }
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-ndk }
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: "8.14.3" }
+      - name: Test the stub runtime
+        run: cargo test --manifest-path tools/stub_xr/Cargo.toml
       - name: Build the APK for x86_64
         env: { PULSEFIRE_ABI: x86_64 }
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ANDROID_NDK_VERSION="$(basename "$ANDROID_NDK_LATEST_HOME")"
           (cd crates/quest && cargo ndk -t x86_64 --platform 32 -o ../../android/app/src/main/jniLibs build --release --features fault-injection)
+          # Only this job's APK carries the stub runtime.
+          (cd tools/stub_xr && cargo ndk -t x86_64 --platform 32 -o ../../android/app/src/main/jniLibs build --release)
           gradle -p android --no-daemon assembleDebug
       - name: Allow KVM
         run: |
@@ -47,7 +52,7 @@ jobs:
           ram-size: 4096M
           disable-animations: true
           emulator-options: -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -camera-back none -camera-front none
-          script: tools/android_emulator.sh android/app/build/outputs/apk/debug/app-debug.apk emulator-out
+          script: tools/android_emulator.py android/app/build/outputs/apk/debug/app-debug.apk emulator-out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
