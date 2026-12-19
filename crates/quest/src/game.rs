@@ -5411,7 +5411,8 @@ mod tests {
         let near = |i: &Instance| (0..3).all(|c| (i.pos[c] - at[c]).abs() < 1e-5);
         let (mut levels, mut last_r) = (Vec::new(), 0.0);
         for s in 0..40 {
-            let k = s as f32 / 40.0;
+            // Between the steps: on one, the clock's rounding picks the side.
+            let k = (s as f32 + 0.5) / 40.0;
             let mut sc = Scene::default();
             let t = 1.0 + secs as f64 * f64::from(k);
             p.fx_scene(t, false, &Grades::new(&p, t, p.judge.arena.head), &mut sc);
