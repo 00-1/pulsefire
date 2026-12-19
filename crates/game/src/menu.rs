@@ -461,6 +461,17 @@ fn modifier_look(m: Modifier) -> (Icon, &'static str) {
         Modifier::OneHand => (Icon::OneHand, "1 HAND"),
     }
 }
+
+/// A timing offset in ms, centred at `y`: its icon and the signed number.
+fn offset_mark(l: &mut Layout<Act>, icon: Icon, ms: i32, y: f32) {
+    let text = format!("{ms:+}");
+    let side = crate::icon::SIZE as f32 * ui::BODY_PX;
+    let gap = 0.03;
+    let x = -(side + gap + crate::font::text_width(&text) as f32 * ui::BODY_PX) / 2.0;
+    l.icon(icon, x, y + ui::BODY_PX, ui::BODY_PX, ui::GOLD);
+    l.label(text, x + side + gap, y, ui::BODY_PX, Align::Left, ui::GOLD);
+}
+
 const LEVEL_ROW_Y: f32 = 0.045;
 /// Stars that bring the whole of song select.
 const SIMPLE_STARS: u32 = 3;
@@ -1283,7 +1294,8 @@ impl FrontEnd {
                 if matches!(self.screen, Screen::Settings | Screen::Rewards | Screen::Welcome) {
                     self.flush_settings(cmds);
                 }
-                self.go(Screen::Title, cmds);
+                // REWARDS opens from RECORDS.
+                self.go(if self.screen == Screen::Rewards { Screen::Records } else { Screen::Title }, cmds);
             }
             Act::Resume => {
                 cmds.push(Command::Resume);
@@ -1548,16 +1560,13 @@ impl FrontEnd {
         // they are the first song card and SETTINGS > AUDIO.
         let row = |y: f32| Rect::new(0.0, y, TITLE_GRID_W, TITLE_ROW_H);
         l.icon_button(Act::Play, Rect::new(0.0, 0.11, TITLE_GRID_W, 0.12), Icon::Play, "PLAY", true, ButtonLook::Primary);
-        // A new player has nothing in the first two rows yet.
-        let [setup, last] = if self.early() {
-            [TITLE_ROWS_Y[0], TITLE_ROWS_Y[1]]
-        } else {
-            self.daily_title(&mut l, row(TITLE_ROWS_Y[0]));
-            let [left, right] = title_cells(row(TITLE_ROWS_Y[1]));
-            l.chip(Act::Records, left, Icon::Records, "RECORDS", true, ButtonLook::Normal);
-            l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
-            [TITLE_ROWS_Y[2], TITLE_ROWS_Y[3]]
-        };
+        // A new player has no TOUR, DAILY or RECORDS yet. REWARDS is in RECORDS.
+        let early = self.early();
+        let mut rows = TITLE_ROWS_Y.into_iter().map(row);
+        let mut next = || rows.next().expect("four rows at most");
+        if !early {
+            self.daily_title(&mut l, next());
+        }
         let solo = self.profile.settings.flag(Key::OneHand);
         let mut todo = Vec::with_capacity(2);
         if has_tut && (!self.guided || !self.profile.tutorial_done) {
@@ -1569,13 +1578,23 @@ impl FrontEnd {
         if self.calibration_enabled && (!self.guided || !self.profile.calibrated || self.route_prompt()) {
             todo.push((Act::Calibrate, Icon::Pulse, "CALIBRATE", !self.audio_off(), self.calibration_look()));
         }
-        let both = title_cells(row(setup));
-        for (i, &(act, icon, text, on, look)) in todo.iter().enumerate() {
-            let cell = if todo.len() == 1 { row(setup) } else { both[i] };
-            l.chip(act, cell, icon, text, on, look);
+        if !todo.is_empty() {
+            let wide = next();
+            let both = title_cells(wide);
+            for (i, &(act, icon, text, on, look)) in todo.iter().enumerate() {
+                let cell = if todo.len() == 1 { wide } else { both[i] };
+                l.chip(act, cell, icon, text, on, look);
+            }
         }
-        let mut settings = row(if todo.is_empty() { setup } else { last });
-        if !self.slots.is_empty() {
+        let mut settings = next();
+        if !early {
+            let [left, right] = title_cells(settings);
+            l.chip(Act::Records, left, Icon::Records, "RECORDS", true, ButtonLook::Normal);
+            settings = right;
+            if !self.slots.is_empty() {
+                self.player_title(&mut l, next());
+            }
+        } else if !self.slots.is_empty() {
             let [left, right] = title_cells(settings);
             self.player_title(&mut l, right);
             settings = left;
@@ -2167,14 +2186,15 @@ impl FrontEnd {
                             l.icon(Icon::Check, -(crate::icon::SIZE as f32) * px / 2.0, -0.07, px, ui::ACCENT);
                             return l;
                         }
-                        let proposal = if audio {
-                            format!("INPUT OFFSET {:+} MS", Key::InputOffset.clamp_value(r.median_ms.round() as i32))
+                        let (icon, ms) = if audio {
+                            (Icon::Press, Key::InputOffset.clamp_value(r.median_ms.round() as i32))
                         } else {
                             let v = pulsefire_core::calibration::visual_offset_ms(r.median_ms, s.get(Key::InputOffset) as f32);
-                            format!("VISUAL OFFSET {:+} MS", Key::VisualOffset.clamp_value(v.round() as i32))
+                            (Icon::Eye, Key::VisualOffset.clamp_value(v.round() as i32))
                         };
-                        let proposal = if guide { String::new() } else { proposal };
-                        l.label(proposal, 0.0, -0.07, ui::BODY_PX, Align::Centre, ui::GOLD);
+                        if !guide {
+                            offset_mark(&mut l, icon, ms, -0.07);
+                        }
                         l.icon_button(Act::CalAccept, Rect::new(-0.17, -0.24, 0.32, 0.1), Icon::Check, "ACCEPT", true, ButtonLook::Primary);
                         l.icon_button(Act::CalRetry, Rect::new(0.17, -0.24, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
                     }
@@ -2234,8 +2254,8 @@ impl FrontEnd {
             }
             Step::Done => {
                 head(&mut l, "CALIBRATED");
-                l.label(format!("INPUT  {:+} MS", s.get(Key::InputOffset)), 0.0, 0.22, ui::BODY_PX, Align::Centre, ui::TEXT);
-                l.label(format!("VISUAL {:+} MS", s.get(Key::VisualOffset)), 0.0, 0.14, ui::BODY_PX, Align::Centre, ui::TEXT);
+                offset_mark(&mut l, Icon::Press, s.get(Key::InputOffset), 0.22);
+                offset_mark(&mut l, Icon::Eye, s.get(Key::VisualOffset), 0.12);
                 l.icon_button(Act::CalDone, Rect::new(0.0, -0.15, 0.5, 0.11), Icon::Check, "DONE", true, ButtonLook::Primary);
             }
         }
@@ -2567,8 +2587,8 @@ mod tests {
             for (name, delay, want) in [("INPUT", click, input), ("VISUAL", flash, visual)] {
                 d.click(Act::CalStart);
                 run_step(&mut d, delay, 0);
-                let label = format!("{name} OFFSET {want:+} MS");
-                assert!(d.fe.layout().labels.iter().any(|l| l.text == label), "{label}");
+                let label = format!("{want:+}");
+                assert!(d.fe.layout().labels.iter().any(|l| l.text == label && l.colour == ui::GOLD), "{name} {label}");
                 d.click(Act::CalAccept);
                 if name == "INPUT" {
                     assert_eq!(i64::from(d.fe.profile.settings.get(Key::VisualOffset)), -input);
@@ -4686,6 +4706,7 @@ mod tests {
                 assert!(w <= 2.0 * b.rect.hw && 7.0 * b.content().text.1 < 2.0 * b.rect.hh, "{what}: '{}' too big", b.text);
             }
         };
+        d.click(Act::Records);
         d.click(Act::Rewards);
         fits(d.fe.layout(), "nothing earned");
         let enabled = |d: &Driver, a| d.fe.layout().buttons[d.fe.layout().find(a).unwrap()].enabled;
@@ -4727,13 +4748,14 @@ mod tests {
             assert_eq!(d.fe.profile.settings.get(k), n as i32 - 1);
         }
         d.frame(MenuInput { back: true, ..Default::default() });
-        assert_eq!(d.fe.screen(), Screen::Title);
+        assert_eq!(d.fe.screen(), Screen::Records);
         assert!(d.take().contains(&Command::SaveProfile));
     }
 
     #[test]
     fn stick_previews_locked_rewards_without_equipping_or_fighting_a_resting_laser() {
         let mut d = Driver::new();
+        d.click(Act::Records);
         d.click(Act::Rewards);
         let rays = [None, Some(d.ray_at(Act::Equip(Key::Shell, 2)))];
         let rest = MenuInput { rays, ..Default::default() };
@@ -4768,6 +4790,7 @@ mod tests {
     fn rewards_preview_follows_the_pointer_and_arenas_wait() {
         let mut d = Driver::new();
         assert_eq!(d.fe.reward_preview(), None);
+        d.click(Act::Records);
         d.click(Act::Rewards);
         let show = |d: &Driver| d.fe.reward_preview().map(|r| (r.tracer, r.shell, r.arena)).unwrap();
         (0..60).for_each(|_| d.frame(MenuInput::default()));

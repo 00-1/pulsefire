@@ -111,6 +111,7 @@ fn a_left_only_streak_crosses_midnight_and_unlocks_cobalt() {
     let mut d = launch(p, 20808);
     let daily = d.app.fe.profile.daily.as_ref().unwrap();
     assert_eq!((daily.streak, daily.best), (0, 7));
+    d.press(Act::Records);
     d.press(Act::Rewards);
     d.press(Act::Equip(Key::TracerColour, TRACER_STREAK as u8));
     assert_eq!(

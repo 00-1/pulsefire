@@ -148,6 +148,7 @@ fn seated_left_only_tour_banks_each_song_and_unlocks_mint_on_the_last() {
     let mut next = Driver::new(saved);
     next.seat_player(true);
     next.idle(10);
+    next.press(Act::Records);
     next.press(Act::Rewards);
     next.idle(S);
     next.press(Act::Equip(Key::TracerColour, TRACER_TOUR as u8));

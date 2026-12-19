@@ -351,7 +351,10 @@ fn main() {
     s.fe.profile.career.secs = 15_000;
     s.shot("24-records", None);
     s.shot("24-records-best", Some(Act::Record(3, Difficulty::Hard)));
+    s.click(Act::RecordFilter);
+    s.shot("24-records-missions", Some(Act::Record(1, Difficulty::Normal)));
     s.click(Act::Back);
+    s.click(Act::Records);
     s.click(Act::Rewards);
     s.shot("25-rewards", Some(Act::Equip(pulsefire_game::Key::TracerColour, 2)));
     s.frame(MenuInput { stick: [1., 0.], ..Default::default() });
@@ -363,6 +366,7 @@ fn main() {
     // Back on a calibrated output: the prompt would sit where the crown goes.
     let cmds = &mut s.cmds;
     s.fe.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::BuiltIn), cmds);
+    s.click(Act::Back);
     s.click(Act::Back);
     s.shot("26-title-players", Some(Act::Players));
     s.click(Act::Players);

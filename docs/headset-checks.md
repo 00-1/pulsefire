@@ -2,6 +2,7 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] Owner on headset (title and goals, after a few clears): can you find the rewards without being told (RECORDS, then the gift)? In RECORDS press MOD once: do the three goals at the bottom make sense when you point at a chart?
 - [ ] **C · Hit feel (2bbdf40).** On Hard, do Perfects land harder than Greats now that neither shows a word? Is the 30 ms hang before the shards fly a punch or a stutter? Are the thinner tracers (6 mm) steady or do they shimmer? Does the last shot through armour feel like the big one?
 - [ ] **C · Bullseyes.** A shot through the middle of a target adds a white spark, a high glint and half the points again. Do you notice it without being told, and does it make you aim for the middle? Does the glint get tiring in a drop? Results show the share under the aim plots: 40–70% would make it a skill. Code: `BULLSEYE` in `core/src/judge.rs` (changes scores, so bump `RULES`), `BULLSEYE_SPARK` in `quest/src/game.rs`, `Sfx::Bullseye` in `audio/src/synth.rs`.
 - [ ] **A1 · First launch (2bbdf40).** Tap the clicks steadily: the panel should show a tick and go on to the lessons by itself. Does it feel rushed? After the lessons the title should hold only PLAY, SETTINGS and the player button.

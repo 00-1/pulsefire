@@ -324,6 +324,7 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.press(Act::QuitSong);
     d.idle(S / 2);
     d.press(Act::Back);
+    d.press(Act::Records);
     d.press(Act::Rewards);
     d.idle(S / 2);
     cam.app(&d, out, "app-rewards", Screen::Rewards);
@@ -338,6 +339,7 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.point(Act::Equip(Key::Arena, 1));
     d.idle(S / 2);
     cam.app(&d, out, "app-rewards-arena", Screen::Rewards);
+    d.press(Act::Back);
     d.press(Act::Back);
     // PLAYERS: a second player with the first's progress.
     let mut slots = [(); pulsefire_game::menu::players::PLAYERS].map(|_| pulsefire_game::Profile::default());

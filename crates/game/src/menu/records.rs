@@ -105,7 +105,8 @@ impl FrontEnd {
         if (self.show_crowns || self.show_missions || bit != 0) && p.settings.flag(Key::Assist) {
             l.label("AA", 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::WARN);
         } else {
-            l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
+            // What the stars have opened.
+            l.chip(Act::Rewards, Rect::new(0.675, 0.44, 0.21, 0.085), Icon::Gift, format!("*{}", p.total_stars()), true, ButtonLook::Normal);
         }
         let cell_x = |i: usize| CELL_X + CELL_PITCH * i as f32;
         for i in 0..4 {
@@ -180,7 +181,7 @@ impl FrontEnd {
             let total = rows.len() * Difficulty::ALL.len();
             l.label(format!("{earned}/{total}"), -0.76, 0.47, ui::BODY_PX, Align::Left, ui::GOLD);
         }
-        let (icon, name) = if self.show_missions { (Icon::Spark, "MISSIONS") } else { modifier_look(self.record_filter) };
+        let (icon, name) = if self.show_missions { (Icon::Spark, "GOALS") } else { modifier_look(self.record_filter) };
         let look = if bit == 0 && !self.show_missions { ButtonLook::Normal } else { ButtonLook::Selected };
         l.chip(Act::RecordFilter, Rect::new(-0.22, 0.44, 0.35, 0.085), icon, name, true, look);
         l.icon_button(Act::Back, Rect::new(-0.62, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);

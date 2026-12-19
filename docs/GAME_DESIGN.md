@@ -402,7 +402,7 @@ Each chart has three goals, shown as an icon and a number (`game/src/missions.rs
 
 ### Rewards
 
-REWARDS on the title shows every tracer colour, shell and arena in three columns (`game/src/menu/rewards.rs`). Open ones are buttons that put them on (the same settings as SETTINGS > VISUAL). Locked ones show what they ask for: stars, medals, a whole tour, DAILY days in a row, or a full combo. The counts so far are along the top. Beside the panel a target in the pointed-at shell is shot over and over with the pointed-at tracer, locked or not, starting over at each new row (`quest/src/reward_preview.rs`); resting the pointer on an arena for 0.35 s shows the world in it.
+REWARDS, the gift beside the stars in RECORDS, shows every tracer colour, shell and arena in three columns (`game/src/menu/rewards.rs`). Open ones are buttons that put them on (the same settings as SETTINGS > VISUAL). Locked ones show what they ask for: stars, medals, a whole tour, DAILY days in a row, or a full combo. The counts so far are along the top. Beside the panel a target in the pointed-at shell is shot over and over with the pointed-at tracer, locked or not, starting over at each new row (`quest/src/reward_preview.rs`); resting the pointer on an arena for 0.35 s shows the world in it.
 
 ### Records
 
@@ -497,7 +497,7 @@ A profile nobody has played on opens a guide instead of the title (`game/src/men
 3. **The first lessons**: PULSE, HOLD, TOUGH (armour only), DODGE and a short MIX, all that Easy charts use. The [other lessons](#lessons-before-a-chart) come later.
 4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
 
-TOUR, DAILY, RECORDS and REWARDS join the title after a first clear. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
+TOUR, DAILY and RECORDS join the title after a first clear; REWARDS is inside RECORDS. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
 
 ### Calibration flow
 

@@ -340,9 +340,20 @@ mod tests {
         }
     }
 
+    /// LOW for a new player, seated or not.
+    #[test]
+    fn a_new_player_starts_with_few_obstacles() {
+        use pulsefire_core::obstacle::Level;
+        for seated in [false, true] {
+            let mut d = guided();
+            d.click(Act::Posture(seated));
+            assert_eq!((d.fe.profile.settings.flag(Key::Seated), d.fe.profile.settings.obstacles()), (seated, Level::Low));
+        }
+    }
+
     #[test]
     fn the_title_grows_after_a_first_clear() {
-        let extras = [Act::Tour, Act::Records, Act::Rewards];
+        let extras = [Act::Tour, Act::Records];
         let mut d = guided();
         d.fe.set_players(0, Default::default());
         d.fe.set_day(20_805);
@@ -373,6 +384,18 @@ mod tests {
             d.frame(MenuInput::default());
             assert!(extras.iter().all(|&a| d.fe.layout().find(a).is_some() == there), "{grade:?}");
         }
+        // With everything there: PLAY and five more, REWARDS inside RECORDS.
+        d.fe.set_day(20_805);
+        d.frame(MenuInput::default());
+        assert_no_collisions(d.fe.layout(), "the whole title");
+        let all = [Act::Play, Act::Tour, Act::Daily, Act::Records, Act::Players, Act::Settings];
+        assert_eq!(d.fe.layout().buttons.iter().map(|b| b.act).collect::<Vec<_>>(), all);
+        d.click(Act::Records);
+        d.click(Act::Rewards);
+        d.click(Act::Back);
+        assert_eq!(d.fe.screen(), Screen::Records);
+        d.click(Act::Back);
+        assert_eq!(d.fe.screen(), Screen::Title);
     }
 
     #[test]
