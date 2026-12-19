@@ -226,7 +226,7 @@ const EMBER_RELAY: Style = Style {
     // Opens on a message passed along over a double heartbeat.
     intro: &[(0, 0, 2), (3, 0, 1), (4, 4, 4), (10, 2, 2)],
     pulse: &[0, 3],
-    build_bass: &[(0, 0, 2), (3, 0, 1), (4, 0, 2), (7, 0, 1), (8, 0, 2), (11, 0, 1), (12, 0, 2), (15, 0, 1)],
+    build_bass: &[(0, 0, 2), (3, 0, 1), (4, 0, 2), (6, 0, 2), (8, 0, 2), (11, 0, 1), (12, 0, 2), (14, 0, 2)],
     climb: &[(2, 0, 2), (6, 1, 2), (10, 2, 2), (14, 1, 2)],
     roll: &[0, 3, 4, 7, 8, 10, 11, 12, 14, 15],
 };
@@ -599,15 +599,15 @@ const MUSIC_TRIM_DB: [(&str, f32); 13] = [
     ("glasswork", -1.7),
     ("ember-relay", -1.3),
     ("static-bloom", -1.6),
-    ("lantern-drift", -1.1),
-    ("copper-circuit", -1.3),
-    ("undertow", -1.8),
+    ("lantern-drift", -1.3),
+    ("copper-circuit", -1.5),
+    ("undertow", -2.1),
     ("parallax-engine", -2.0),
-    ("moth-parade", -1.5),
+    ("moth-parade", -1.9),
     ("salt-radio", -2.1),
     ("second-wind", -1.5),
     ("night-courier", -2.7),
-    ("tin-carousel", -2.4),
+    ("tin-carousel", -2.8),
 ];
 
 impl SongSpec {
@@ -855,7 +855,7 @@ impl Song {
                 let second_half = 2 * bar_in_sec >= sec_len;
                 if second_half {
                     for &st in style.pulse.iter().filter(|&&st| st != 0) {
-                        push(t0 + st * S16, Instr::Kick, 0, 0.6, S16, sec, 1);
+                        push(t0 + st * S16, Instr::Kick, 0, 0.6, S16, sec, u8::from(st % 2 == 0));
                     }
                 }
                 // The song's own opening figure. It steps back when the hint
@@ -869,7 +869,8 @@ impl Song {
                     while d < hook_lo {
                         d += 7;
                     }
-                    let sal = if st % 8 == 0 { 2 } else { 1 };
+                    // Its 16ths are for Expert: Hard opens easier than it goes on.
+                    let sal = if st % 8 == 0 { 2 } else { u8::from(st % 2 == 0) };
                     push(t0 + u64::from(st) * S16, lead, spec.scale.note(lead_root, d), level, u64::from(len) * S16, sec, sal);
                 }
                 // The second half of a long intro hints at the hook.
