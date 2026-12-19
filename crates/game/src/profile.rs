@@ -729,15 +729,15 @@ impl Profile {
             let f: Vec<&str> = l.split_whitespace().collect();
             match f.as_slice() {
                 ["set", name, v, ..] => {
-                    let v: i32 = v.parse().map_err(|_| err())?;
+                    let value = || v.parse::<i32>().map_err(|_| err());
                     match Key::from_name(name) {
                         // Hand-edited values snap to the screen's steps.
                         Some(k) => {
-                            p.settings.set(k, k.snap(v));
+                            p.settings.set(k, k.snap(value()?));
                         }
                         // Older builds' on/off toggle: OFF carries over as 0 %.
                         None if *name == "hit_sounds" => {
-                            if v == 0 {
+                            if value()? == 0 {
                                 p.settings.set(Key::HitVolume, 0);
                             }
                         }
@@ -751,9 +751,10 @@ impl Profile {
                 ["route", r, ..] => p.route = AudioRoute::from_key(r),
                 ["offsets", r, i, v, ..] => {
                     let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| x.clamp(k.range().0, k.range().1));
-                    let (i, v) = (clamp(Key::InputOffset, i).ok_or_else(err)?, clamp(Key::VisualOffset, v).ok_or_else(err)?);
                     match AudioRoute::from_key(r) {
                         Some(r) => {
+                            let i = clamp(Key::InputOffset, i).ok_or_else(err)?;
+                            let v = clamp(Key::VisualOffset, v).ok_or_else(err)?;
                             if !p.route_offsets.iter().any(|e| e.0 == r) {
                                 p.route_offsets.push((r, i, v));
                             }
@@ -1134,6 +1135,19 @@ mod tests {
         assert_eq!(Profile::parse(&q.to_text()).unwrap().extra.len(), 3, "no duplication over saves");
         // Too few fields on a known kind is still corruption.
         assert_eq!(Profile::parse("pulsefire-profile 1\nbest glasswork hard 0 1 2 S 1 0 4"), Err(ProfileError::Syntax { line: 2 }));
+    }
+
+    #[test]
+    fn only_known_profile_fields_require_integers() {
+        for line in ["set theme neon", "offsets laser auto -2.5", "set seed 4294967295"] {
+            let p = Profile::parse(&format!("pulsefire-profile 1\ntutorial 1\n{line}\n")).unwrap();
+            assert!(p.tutorial_done);
+            assert_eq!(p.extra, [line]);
+            assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
+        }
+        for line in ["set music_pct loud", "set hit_sounds off", "offsets wired auto 0"] {
+            assert_eq!(Profile::parse(&format!("pulsefire-profile 1\n{line}")), Err(ProfileError::Syntax { line: 2 }));
+        }
     }
 
     #[test]
