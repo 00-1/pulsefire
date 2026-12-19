@@ -53,6 +53,7 @@ pub struct Raw {
     pub grip: Option<Sample>,
     /// Pressed since the last sync.
     pub confirm: bool,
+    pub confirm_down: bool,
     pub back: bool,
     pub menu: bool,
     pub stick: [f32; 2],
@@ -80,6 +81,7 @@ pub struct FrameInput {
     /// Raw XrTime.
     pub release: [Option<i64>; 2],
     pub held: [bool; 2],
+    pub confirm_held: bool,
     pub confirm: bool,
     pub back: bool,
     pub menu: bool,
@@ -117,6 +119,7 @@ pub struct Shared {
     epoch: u32,
     hands: [HandState; 2],
     buttons: FrameInput,
+    confirm: crate::lifecycle::ConfirmHold,
     last_sync_xr: Option<i64>,
     frame_ns: i64,
     period_ns: i64,
@@ -136,6 +139,7 @@ impl Shared {
                 h.held = false;
             }
             self.buttons = FrameInput::default();
+            self.confirm = Default::default();
             self.last_sync_xr = None;
         }
         self.cfg = cfg;
@@ -206,6 +210,7 @@ impl Shared {
                     hand.events.push_back(Event::Release(edge));
                 }
             }
+            self.confirm.sync(h, r.confirm, r.confirm_down);
             self.buttons.confirm |= r.confirm;
             self.buttons.back |= r.back;
             self.buttons.menu |= r.menu;
@@ -223,6 +228,7 @@ impl Shared {
     /// before its release; its edge time is kept, so it is judged the same.
     pub fn take(&mut self) -> FrameInput {
         let mut out = self.buttons;
+        out.confirm_held = self.confirm.held();
         self.buttons = FrameInput { stick: out.stick, ..FrameInput::default() };
         for (h, hand) in self.hands.iter_mut().enumerate() {
             if let Some(&Event::Press(p)) = hand.events.front() {
@@ -402,6 +408,34 @@ mod tests {
         s.configure(Config { live: false, ..cfg() }, false, 1008 * MS, 8 * MS);
         let (_, e) = s.start();
         s.apply(e, edge(true, 1009 * MS), 1010 * MS, 50, |_| panic!("not live"));
+        assert_eq!(s.take(), FrameInput::default());
+    }
+
+    #[test]
+    fn confirm_hold_breaks_even_if_the_controller_returns_between_frames() {
+        let mut s = armed();
+        let (_, e) = s.start();
+        let mut raw = [Raw::default(); 2];
+        raw[0].confirm = true;
+        raw[0].confirm_down = true;
+        raw[1].confirm_down = true; // already held before focus
+        s.apply(e, raw, 1001 * MS, 10, |_| false);
+        let f = s.take();
+        assert!(f.confirm && f.confirm_held);
+        assert!(s.take().confirm_held, "no intervening sync");
+
+        raw[0].confirm = false;
+        raw[0].confirm_down = false;
+        s.apply(e, raw, 1002 * MS, 10, |_| false);
+        raw[0].confirm_down = true;
+        s.apply(e, raw, 1003 * MS, 10, |_| false);
+        assert!(!s.take().confirm_held);
+
+        raw[1].confirm = true;
+        s.apply(e, raw, 1004 * MS, 10, |_| false);
+        assert!(s.take().confirm_held);
+        s.configure(cfg(), true, 1005 * MS, 8 * MS);
+        s.apply(e, raw, 1006 * MS, 10, |_| false);
         assert_eq!(s.take(), FrameInput::default());
     }
 

@@ -190,6 +190,7 @@ struct Hands {
     /// Require a release before a press counts after focus is regained.
     gates: [Trigger; 2],
     menu_gates: [MenuGates; 2],
+    confirm_hold: crate::lifecycle::ConfirmHold,
     readers: [FireReader; 2],
     /// Fire mode and point the gates were last fed with; a change resets them.
     fire: (FireMode, Option<f32>),
@@ -200,6 +201,7 @@ impl Hands {
     fn reset_gates(&mut self) {
         self.gates = Default::default();
         self.menu_gates = Default::default();
+        self.confirm_hold = Default::default();
         self.readers = Default::default();
     }
 }
@@ -248,6 +250,7 @@ impl InputPoller {
                     [r.trigger, r.grip] = fire_buttons(&mut readers[h], [&trigger, &squeeze], &pulls, &session, paths[h], (cfg.fire, cfg.point), sync_xr)?;
                     let actions = [&confirm, &back, &menu];
                     [r.confirm, r.back, r.menu] = menu_gates[h].sync(actions.map(|a| button_sample(a, &session, paths[h]).ok().flatten()));
+                    r.confirm_down = menu_gates[h].confirm_down();
                     r.stick = match stick.state(&session, paths[h]) {
                         Ok(v) if v.is_active => [v.current_state.x, v.current_state.y],
                         _ => [0.0; 2],
@@ -1026,6 +1029,7 @@ unsafe fn run_vulkan(
                 releases[h] = got.release[h].map(|r| r + off);
             }
             held = got.held;
+            confirm_held = got.confirm_held;
             (confirm, back, menu, stick) = (got.confirm, got.back, got.menu, got.stick);
             game.perf.clamped += got.clamped;
         } else if live {
@@ -1055,6 +1059,7 @@ unsafe fn run_vulkan(
                 releases[h] = e.release.map(|r| r + off);
                 let actions = [&hands.confirm, &hands.back, &hands.menu];
                 let pressed = hands.menu_gates[h].sync(actions.map(|a| button_sample(a, &session, hands.paths[h]).ok().flatten()));
+                hands.confirm_hold.sync(h, pressed[0], hands.menu_gates[h].confirm_down());
                 confirm |= pressed[0];
                 back |= pressed[1];
                 menu |= pressed[2];
@@ -1064,15 +1069,13 @@ unsafe fn run_vulkan(
                     }
                 }
             }
+            confirm_held = hands.confirm_hold.held();
             last_sync_xr = sync_xr;
         } else {
             // No sync this frame: the next one starts a fresh interval.
             last_sync_xr = None;
         }
         if live {
-            // State of the last sync, whichever thread made it.
-            let down = |h: usize| hands.confirm.state(&session, hands.paths[h]).is_ok_and(|s| s.is_active && s.current_state);
-            confirm_held = down(0) || down(1);
             if game.fe.wants_pull() {
                 let depth = |h: usize, i: usize| hands.pulls[i].state(&session, hands.paths[h]).ok().filter(|s| s.is_active).map(|s| s.current_state);
                 game.fe.set_pull([0, 1].map(|h| fire.depth(depth(h, 0), depth(h, 1))));
@@ -1600,7 +1603,7 @@ fn make_hands(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Res
         .iter()
         .map(|&path| aim.create_space(session, path, xr::Posef::IDENTITY).map_err(xe("aim space")))
         .collect::<Res<Vec<_>>>()?;
-    Ok(Hands { set, trigger, squeeze, pulls, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default(), menu_gates: Default::default(), readers: Default::default(), fire: (FireMode::Trigger, None) })
+    Ok(Hands { set, trigger, squeeze, pulls, haptic, aim, aim_spaces, menu, confirm, back, stick, paths, gates: Default::default(), menu_gates: Default::default(), confirm_hold: Default::default(), readers: Default::default(), fire: (FireMode::Trigger, None) })
 }
 
 /// Ask for sustained-high CPU and GPU clocks (XR_EXT_performance_settings):

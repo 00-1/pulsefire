@@ -61,7 +61,30 @@ enum HeadTracking {
 #[derive(Default)]
 pub struct MenuGates([crate::trigger::Trigger; 3]);
 
+/// A/X share one menu action. Only a fresh press can start a slot
+/// deletion, and only that same hand can keep its timer running.
+#[derive(Default)]
+pub struct ConfirmHold(Option<usize>);
+
+impl ConfirmHold {
+    pub fn sync(&mut self, hand: usize, pressed: bool, down: bool) {
+        if pressed {
+            self.0 = Some(hand);
+        } else if !down && self.0 == Some(hand) {
+            self.0 = None;
+        }
+    }
+
+    pub fn held(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 impl MenuGates {
+    pub fn confirm_down(&self) -> bool {
+        self.0[0].down()
+    }
+
     pub fn sync(&mut self, samples: [Option<crate::trigger::Sample>; 3]) -> [bool; 3] {
         std::array::from_fn(|i| self.0[i].sync(samples[i]).is_some())
     }
