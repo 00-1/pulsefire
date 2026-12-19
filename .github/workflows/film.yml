@@ -4,6 +4,7 @@ name: Film
 # 64, 8 bars). A push to film.rs draws a short small clip as a check.
 on:
   push:
+    branches-ignore: ['try/**']
     paths: [crates/quest/src/bin/screenshot/film.rs, tools/film_facts.sh, .github/workflows/film.yml]
   workflow_dispatch:
     inputs:
