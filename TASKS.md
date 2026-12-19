@@ -45,6 +45,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## From cloud agents
+- [ ] Owner: the cloud `dither` lane overlaps lw4 (land and sky) and Astra 3 (targets, glow and the shared `dither.glsl`). Pause or redefine it until lw4's 5208d01 lands. ([report](docs/cloud/dither-20261219-0751.md))
 - [ ] Audio: fix `onepole` coefficient to `1 - exp(-2π·fc·dt)` (synth.rs:168); hoist constant-cutoff coefficients. Test: Hat spectrum energy above 14 kHz falls ≥ 10 dB relative to the 6–12 kHz band vs current. ([report](docs/research/cloud-20261218-1314.md))
 - [ ] Audio: Karplus-Strong tuning (synth.rs:376-390): length `fs/f − 0.5` with an all-pass fractional delay; test pitch within 5 cents at 220, 660, 1318.5, 2349.3 and 3136 Hz. Lower arp/pluck roots from `root+36` to `root+24` (song.rs:325,332,342). ([report](docs/research/cloud-20261218-1314.md))
 - [ ] Audio: click fixes. (a) 4 ms end fade before `len` for every voice and a kick-to-kick 3 ms choke (synth.rs:217,291+). (b) Stateful `env` for Bass/Reese so `retrigger` (synth.rs:274-283) doesn't drop to zero. (c) Master filter never bypasses with zeroed state (mixer.rs:75-79). (d) 3 ms fade on stolen voices (mixer.rs:300-307). Test: max |Δsample| at kick end, retrigger and filter open < 0.01. ([report](docs/research/cloud-20261218-1314.md))
