@@ -106,6 +106,9 @@ pub struct RunResult {
     pub sections: Vec<SectionAcc>,
     /// Where the shots landed against their targets.
     pub aim: AimPlot,
+    /// The song's boss: `Some(true)` if it burst, `Some(false)` if it got
+    /// away, None if the run never decided it.
+    pub boss: Option<bool>,
 }
 
 /// Accuracy in one section of a run.
@@ -149,6 +152,7 @@ impl RunResult {
             modifier: Modifier::None,
             sections: Vec::new(),
             aim: AimPlot::default(),
+            boss: None,
         }
     }
     pub fn cleared(&self) -> bool {
@@ -438,6 +442,7 @@ pub(crate) mod tests {
             modifier: Modifier::None,
             sections: Vec::new(),
             aim: AimPlot::default(),
+            boss: None,
         }
     }
 

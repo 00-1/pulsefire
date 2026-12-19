@@ -1444,6 +1444,7 @@ impl App {
                 result.assist = r.play.judge.arena.assist;
                 result.sections = r.play.section_accuracy();
                 result.aim = r.play.aim;
+                result.boss = r.play.boss_outcome();
                 finished = Some(result);
             }
         }

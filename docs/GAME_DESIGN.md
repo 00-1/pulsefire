@@ -54,7 +54,7 @@ A thin **progress line** under the life bar fills until the last note. Tutorial,
 
 **Enemies** (2026-12-19, Claude worker 1; `quest/src/enemies.rs`). Every target is a voxel creature or machine. Each biome has three common species and a heavy one. [Glasswork’s four rays](LOOK.md#glasswork) live only in its glass canyon. The body is in the hand's colour, or near white for either hand; wings, legs and gears are in a second colour that is never close to a hand's. They face the player and move on the beat, but the body never leaves the judged point. What tells the kinds apart is the same everywhere: the body colour, the side bar, the ring, steel for armour and shields, and the X of a mine. Shells from REWARDS are worn on top: a ring, four cubes, or a crystal.
 
-**Boss** (`quest/src/boss.rs`). For the last eight bars of a song's last drop the heavy species rises, giant, behind the targets. They come out of it and are on their own lines after 40% of the approach. They are the chart's notes, with the usual score; armoured, splitting and shielded ones are 1.6 times as likely there. Each hit wears down the plates around it. With 60% of them it bursts on its last note, otherwise it sinks away. With Reduce Motion the boss brightens and dims in place, loses plates without flashing and leaves targets on their own lines from spawn. It has no part in the score. Practising that drop brings the boss back on every loop and on resume, at the chosen tempo. The tutorial has no boss.
+**Boss** (`quest/src/boss.rs`). For the last eight bars of a song's last drop the heavy species rises, giant, behind the targets. They come out of it and are on their own lines after 40% of the approach. They are the chart's notes, with the usual score; armoured, splitting and shielded ones are 1.6 times as likely there. Each hit wears down the plates around it. With 60% of them it bursts on its last note, otherwise it sinks away. With Reduce Motion the boss brightens and dims in place, loses plates without flashing and leaves targets on their own lines from spawn. It has no part in the score, but results show how the fight ended (Results screen, below) and the `run end` log line ends with `boss=burst` or `boss=fled`. Practising that drop brings the boss back on every loop and on resume, at the chosen tempo. The tutorial has no boss.
 
 ### Obstacles
 
@@ -547,6 +547,7 @@ The results screen shows:
 
 * the grade letter (animated in on the downbeat of an outro loop), score and accuracy;
 * max combo, FC or Perfect Run badge, and counts per grade plus strays and mines;
+* after the badges, the boss: a gold horned head if it burst, a dim one if it got away, nothing if the run never decided it (a fail before its last note);
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error, and a suggested offset nudge if |mean| > 12 ms;
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined;
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
