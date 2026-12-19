@@ -805,6 +805,9 @@ impl Mixer {
             };
             started = true;
             self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, c.pan, var, self.serial);
+            if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
+                self.sfx[slot].set_impact(c.variant);
+            }
             // The mine crunch, accents and the fail keep their own §8 lengths.
             if !matches!(c.sfx, Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise) {
                 self.sfx[slot].cap_len(self.sfx_tail);
@@ -1571,6 +1574,44 @@ mod tests {
 
     fn sfx(sfx: Sfx, variant: u32) -> SfxCmd {
         SfxCmd { sfx, pan: 0.0, gain: 1.0, variant }
+    }
+
+    #[test]
+    fn multi_hit_resonances_follow_the_note_and_leave_room_for_the_next_hit() {
+        use crate::synth::Impact::*;
+        for rate in [44_100, 48_000, 96_000] {
+            let play = |impact: crate::synth::Impact, block| {
+                let q = Arc::new(SfxQueue::new());
+                let mut m = Mixer::new(rate, q.clone());
+                let variant = impact.variant(Sfx::tuned_variant(81, 7));
+                q.push(SfxCmd { gain: 0.7, ..sfx(Sfx::HitPerfect, variant) });
+                render_all(&mut m, rate as usize / 7, block)
+            };
+            let [plain, plate, core, shard] = [Plain, Plate, Core, Shard].map(|i| play(i, 192));
+            let energy = |x: &[f32], ms| x[2 * (rate as usize * ms / 1000)..].iter().map(|s| s * s).sum::<f32>();
+            let power = |x: &[f32], hz: f32| {
+                let mut z = [0.0; 2];
+                for (i, f) in x.chunks_exact(2).take(rate as usize / 50).enumerate() {
+                    let (s, c) = (std::f32::consts::TAU * hz * i as f32 / rate as f32).sin_cos();
+                    z[0] += f[0] * s;
+                    z[1] += f[0] * c;
+                }
+                z[0] * z[0] + z[1] * z[1]
+            };
+            for (i, x, ms) in [(Plate, &plate, 70), (Core, &core, 120), (Shard, &shard, 45)] {
+                let alt = play(i, 127);
+                let end = 2 * (rate as usize * ms / 1000);
+                assert!(x[..end] == alt[..end]);
+                // Only the high-pass drain after release can differ.
+                assert!(x.iter().zip(alt).all(|(a, b)| (a - b).abs() < 1e-7));
+                assert!(power(x, 880.0) > 0.4 * power(&plain, 880.0));
+                assert!(x.iter().all(|s| s.abs() < 0.5));
+            }
+            assert!(power(&core, 440.0) > 10.0 * power(&plain, 440.0));
+            assert!(power(&shard, 3520.0) > 10.0 * power(&plain, 3520.0));
+            assert!(energy(&shard, 55) < 1e-6 && energy(&plate, 55) > 0.01);
+            assert!(energy(&plate, 80) < 1e-6 && energy(&core, 80) > 0.01);
+        }
     }
 
     #[test]

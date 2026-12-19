@@ -117,6 +117,25 @@ pub enum Sfx {
     BossRise,
 }
 
+/// Graded hits reserve two bits below the MIDI byte for the surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Impact {
+    Plain,
+    Plate,
+    Core,
+    Shard,
+}
+
+impl Impact {
+    pub fn variant(self, seed: u32) -> u32 {
+        (seed & !(3 << 22)) | (self as u32) << 22
+    }
+
+    pub fn from_variant(seed: u32) -> Self {
+        [Self::Plain, Self::Plate, Self::Core, Self::Shard][(seed >> 22 & 3) as usize]
+    }
+}
+
 /// Marks an [`Sfx`] variant that carries a note ([`Sfx::tuned_variant`]).
 const TUNED: u32 = 1 << 31;
 
@@ -203,6 +222,7 @@ pub struct Voice {
     pub serial: u64,
     /// The song layer it belongs to (`heat`), 0 for the song itself.
     pub layer: u8,
+    impact: Impact,
     t: f32,
     riser_resume: f32,
     /// Gate length (seconds) for sustained instruments.
@@ -244,6 +264,7 @@ impl Default for Voice {
             active: false,
             serial: 0,
             layer: 0,
+            impact: Impact::Plain,
             t: 0.0,
             riser_resume: -1.0,
             gate: 0.0,
@@ -387,6 +408,7 @@ impl Voice {
             active: true,
             serial,
             layer: 0,
+            impact: Impact::Plain,
             t: 0.0,
             riser_resume: -1.0,
             gate,
@@ -428,6 +450,30 @@ impl Voice {
     /// Shorten the voice to at most `secs` (its tail fade moves with it).
     pub fn cap_len(&mut self, secs: f32) {
         self.len = self.len.min(secs);
+    }
+
+    pub(crate) fn set_impact(&mut self, variant: u32) {
+        self.impact = Impact::from_variant(variant);
+        self.ph[2] = 0.0;
+        match self.impact {
+            Impact::Plate => self.cap_len(0.070),
+            Impact::Shard => self.cap_len(0.045),
+            _ => {}
+        }
+    }
+
+    // Trade part of the grade for a resonance in the same voice. Good
+    // keeps its untuned sweep and uses a fixed reference for the ring.
+    fn strike(&mut self, grade: f32, t: f32, dt: f32) -> f32 {
+        let root = if self.freq > 0.0 { self.freq } else { 880.0 };
+        let (hz, tau) = match self.impact {
+            Impact::Plain => return grade,
+            Impact::Plate => (580.0 + 1000.0 * decay(t, 0.004), 0.014),
+            Impact::Core => (root * 0.5, 0.080),
+            Impact::Shard => (root * 4.0, 0.012),
+        };
+        let ring = sine(adv(&mut self.ph[2], hz.min(0.4 / dt), dt));
+        grade * 0.78 + self.vel * 0.25 * ring * decay(t, tau)
     }
 
     /// Seconds since the voice started.
@@ -643,7 +689,7 @@ impl Voice {
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.16);
                 let b = sine(adv(&mut self.ph[1], f0 * 2.76, dt)) * decay(t, 0.07) * 0.6;
                 let n = self.noise.next() * decay(t, 0.004) * 0.5;
-                (a + b + n) * v * 0.45
+                self.strike((a + b + n) * v * 0.45, t, dt)
             }
             Patch::Sfx(Sfx::HitGreat) => {
                 // A Perfect's lower partial alone, plus a quick falling sine.
@@ -651,13 +697,13 @@ impl Voice {
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.1);
                 let f1 = 500.0 + 700.0 * decay(t, 0.03);
                 let b = sine(adv(&mut self.ph[1], f1, dt)) * decay(t, 0.05) * 0.5;
-                (a + b) * v * 0.42
+                self.strike((a + b) * v * 0.42, t, dt)
             }
             Patch::Sfx(Sfx::HitGood) => {
                 let f = (300.0 + 600.0 * decay(t, 0.05)) * (0.95 + 0.1 * self.var);
                 let s = sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.08);
                 let n = onepole(&mut self.lp, self.noise.next(), 3000.0, dt) * decay(t, 0.04);
-                (s + n) * v * 0.4
+                self.strike((s + n) * v * 0.4, t, dt)
             }
             Patch::Sfx(Sfx::Miss) => {
                 // Soft down-sweep 300 -> 150 Hz with no transient (5 ms

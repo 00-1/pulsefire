@@ -28,7 +28,7 @@ use pulsefire_core::pace::Pace;
 use std::sync::Arc;
 
 use pulsefire_audio::song::HitNotes;
-use pulsefire_audio::synth::Sfx;
+use pulsefire_audio::synth::{Impact, Sfx};
 use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
@@ -1302,6 +1302,7 @@ impl Play {
             Some(a((self.judge.position(&g, o.frame) + self.judge.position(other, o.frame)) * 0.5))
         });
         let kind = target.map(|g| g.kind);
+        let form = target.map_or(Form::Plain, |g| g.form);
         let p = a(o.pos);
         match o.judgement {
             Judgement::Miss => {
@@ -1347,7 +1348,17 @@ impl Play {
             let gain = if o.judgement == Judgement::Miss { 0.35 } else if pip { 0.5 } else { 0.7 };
             // GAME_DESIGN §8: Good plays 4 dB under the other hits.
             let gain = if o.judgement == Judgement::Good { gain * GOOD_DB_GAIN } else { gain };
-            let variant = if matches!(sfx, Sfx::HitPerfect | Sfx::HitGreat) { tuned } else { variant };
+            let impact = match form {
+                Form::Armour { left: 0 } => Impact::Core,
+                Form::Armour { .. } => Impact::Plate,
+                Form::Shard { .. } => Impact::Shard,
+                _ => Impact::Plain,
+            };
+            let variant = match sfx {
+                Sfx::HitPerfect | Sfx::HitGreat => impact.variant(tuned),
+                Sfx::HitGood => impact.variant(variant),
+                _ => variant,
+            };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
@@ -1360,7 +1371,6 @@ impl Play {
             // Good, Great, Perfect in ms. Keep fast runs clipped. Otherwise
             // let plates knock, the exposed core land in full, and the
             // two light shards answer the parent (see haptics::carrier_hz).
-            let form = target.map_or(Form::Plain, |g| g.form);
             let [good, great, perfect] = match form {
                 _ if rapid => [7, 9, 11],
                 Form::Armour { left: 0 } => [24, 29, 34],
@@ -2705,7 +2715,7 @@ mod tests {
     fn multi_hit_pulses_follow_the_actual_plate_or_shard() {
         use pulsefire_core::chart::{Note, Shape};
         let mut chart = Song::generate(find("first-light").unwrap()).chart(Difficulty::Hard);
-        let mut pulses = |shape| {
+        let mut pulses = |shape, impacts: [Impact; 3]| {
             chart.notes = vec![Note { shape, ..Note::tap(1, 960, NoteKind::Any, 2, 2.0) }];
             let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
             [0, 1, 2].map(|i| {
@@ -2714,12 +2724,18 @@ mod tests {
                 p.shoot(frame, Hand::Left, aim_at(&p, i, frame), 0.0, &mut cues);
                 p.update(frame, 0.0, &mut cues);
                 let Cue::Haptic { amplitude, ms, hand: 0 } = *cues.last().unwrap() else { panic!() };
+                let mut hits = cues.iter().filter_map(|c| match c {
+                    Cue::Sfx(cmd) if cmd.sfx.is_hit() => Some(Impact::from_variant(cmd.variant)),
+                    _ => None,
+                });
+                assert_eq!(hits.next(), Some(impacts[i]));
+                assert_eq!(hits.next(), None);
                 (amplitude, ms)
             })
         };
         let light = 0.9 * 0.8;
-        assert_eq!(pulses(Shape::Armour { n: 2, step: 480 }), [(0.9, 28), (light, 28), (0.9, 34)]);
-        assert_eq!(pulses(Shape::Split { step: 480, dir: (1.0, 0.0) }), [(0.9, 25), (light, 19), (light, 19)]);
+        assert_eq!(pulses(Shape::Armour { n: 2, step: 480 }, [Impact::Plate, Impact::Plate, Impact::Core]), [(0.9, 28), (light, 28), (0.9, 34)]);
+        assert_eq!(pulses(Shape::Split { step: 480, dir: (1.0, 0.0) }, [Impact::Plain, Impact::Shard, Impact::Shard]), [(0.9, 25), (light, 19), (light, 19)]);
     }
 
     #[test]
