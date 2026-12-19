@@ -444,7 +444,7 @@ impl Faces {
             // Plates and kiosks.
             5 | 7 | 11 | 12 => {
                 self.block([x, y + h * 0.3, z], [2.0, h * 0.6, 1.2], Mat::Rock);
-                self.block([x, y + h * 0.6 + 0.08, z], [2.0, 0.16, 1.2], if r(5) < lit(0.4) { Mat::Glow } else { Mat::Turf });
+                self.block([x, y + h * 0.6 + 0.08, z], [2.0, 0.16, 1.2], if r(5) < if drop { 0.6 } else { 0.4 } { Mat::Glow } else { Mat::Turf });
             }
             // Bushes and boulders.
             _ => {
@@ -594,6 +594,8 @@ impl Faces {
                 let parts: [(f32, f32); 3] = if pine { [(3.2, 0.45), (2.2, 0.65), (1.1, 0.85)] } else { [(2.4, 0.55), (3.2, 0.72), (1.8, 0.92)] };
                 for (j, (w, u)) in parts.into_iter().enumerate() {
                     let m = if self.drop && j == 2 { Mat::Glow } else if theme == 9 && j > 0 { Mat::Pale } else { Mat::Leaf };
+                    // A lit top is a lamp, not a whole crown: it is level with the targets.
+                    let w = if m == Mat::Glow { 0.9 } else { w };
                     self.block([x, y + h * u, z], [w, h * 0.2, w], m);
                 }
             }
