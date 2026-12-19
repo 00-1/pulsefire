@@ -42,6 +42,8 @@ pub enum Stage {
     Mines,
     /// Walls to lean from and a beam to duck. Left out with OBSTACLES off.
     Dodge,
+    /// Shots coming at the player, to shoot down. Left out with OBSTACLES off.
+    Slug,
     /// Scored mixed run, cannot fail.
     Mix,
 }
@@ -65,16 +67,18 @@ pub enum Demo {
     ToughShots,
     /// The first mine takes a ghost shot that fizzles with an X.
     MineShot,
+    /// Ghost shots meet the first slug until the player brings it down.
+    SlugShot,
 }
 
-pub const STAGES: [Stage; 9] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Dodge, Stage::Mix];
+pub const STAGES: [Stage; 10] = [Stage::Pulse, Stage::Colours, Stage::Holds, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Dodge, Stage::Slug, Stage::Mix];
 
 /// The first launch teaches what Easy charts use. [`LATER`] comes just
 /// before the first chart that needs it.
 /// Its TOUGH has armour only; splitters and shields come later.
 pub const FIRST: [Stage; 5] = [Stage::Pulse, Stage::Holds, Stage::Tough, Stage::Dodge, Stage::Mix];
 /// In the order they are taught.
-pub const LATER: [Stage; 5] = [Stage::Colours, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines];
+pub const LATER: [Stage; 6] = [Stage::Colours, Stage::Twins, Stage::Bursts, Stage::Tough, Stage::Mines, Stage::Slug];
 
 /// A set of [`LATER`] stages as `Profile::untaught` keeps it: bit n is
 /// `LATER[n]`. Saved, so only ever append to `LATER`.
@@ -82,7 +86,8 @@ pub fn later_bits(stages: impl IntoIterator<Item = Stage>) -> u8 {
     stages.into_iter().filter_map(|s| LATER.iter().position(|&l| l == s)).fold(0, |m, i| m | 1 << i)
 }
 
-/// The [`LATER`] stages `chart` takes for granted.
+/// The [`LATER`] stages `chart`'s notes take for granted. Slugs are not among
+/// them: the run's obstacles say whether any come.
 pub fn needs(chart: &Chart) -> u8 {
     later_bits(chart.notes.iter().flat_map(|n| {
         let hand = matches!(n.kind, NoteKind::Left | NoteKind::Right).then_some(Stage::Colours);
@@ -109,6 +114,7 @@ impl Stage {
             Stage::Tough => "TOUGH",
             Stage::Mines => "MINE",
             Stage::Dodge => "DODGE",
+            Stage::Slug => "SLUG",
             Stage::Mix => "MIX",
         }
     }
@@ -121,6 +127,7 @@ impl Stage {
             Stage::Bursts => Some(Demo::BurstSweep),
             Stage::Tough => Some(Demo::ToughShots),
             Stage::Mines => Some(Demo::MineShot),
+            Stage::Slug => Some(Demo::SlugShot),
             _ => None,
         }
     }
@@ -136,7 +143,7 @@ impl Stage {
 }
 
 // Practice track: First Light's sound, long enough for the worst case
-// (eight stages x three tries plus the mixed run, with gaps).
+// (nine stages x three tries plus the mixed run, with gaps).
 const PRACTICE: &[(Section, u32)] = &[
     (Section::Intro, 2),
     (Section::Build, 2),
@@ -162,10 +169,13 @@ const PRACTICE: &[(Section, u32)] = &[
     (Section::Drop, 8),
     (Section::Verse, 8),
     (Section::Drop, 8),
+    (Section::Break, 4),
+    (Section::Verse, 8),
+    (Section::Drop, 8),
     (Section::Outro, 4),
 ];
 
-/// The tutorial's music: First Light's voices and tempo, 160 bars long.
+/// The tutorial's music: First Light's voices and tempo, 180 bars long.
 pub fn practice_spec() -> SongSpec {
     let tut = CATALOGUE.iter().find(|s| s.tutorial).copied().unwrap_or(CATALOGUE[0]);
     SongSpec { id: "first-light-practice", sections: PRACTICE, ..tut }
@@ -319,6 +329,13 @@ fn attempt_notes(stage: Stage, start_bar: u64, drill: HoldDrill, one_hand: bool)
                 d.tap(b, Any, c, 2.0);
             }
         }
+        Stage::Slug => {
+            // One shot before, between and after the slugs, low in the
+            // middle and never while one is in the air.
+            for b in [0.0, 7.0, 14.0] {
+                d.tap(b, Any, 3, 2.0);
+            }
+        }
         Stage::Mix => {
             d.tap(0.0, Any, 3, 2.0);
             d.tap(2.0, L, 2, 2.0);
@@ -439,6 +456,8 @@ pub fn passed(stage: Stage, s: &ScoreState) -> bool {
         // Allow one missed shot on both the five-shot run and the
         // three-shot movement drill. Always require all three crossings.
         Stage::Dodge => s.obstacles_hit == 0 && s.obstacles_passed == 3 && hits >= 2 && s.miss <= 1,
+        // Stepping aside is as good as a shot.
+        Stage::Slug => s.obstacles_hit == 0 && s.obstacles_passed == 2 && hits >= 1,
         _ => ratio(hits, judged),
     }
 }
@@ -475,11 +494,11 @@ pub struct Tutorial {
 }
 
 impl Tutorial {
-    /// `dodge`: with the obstacles lesson (OBSTACLES is not off).
+    /// `dodge`: with the obstacle lessons (OBSTACLES is not off).
     pub fn new(dodge: bool) -> Tutorial {
         let stages = STAGES
             .into_iter()
-            .filter(|&s| dodge || s != Stage::Dodge)
+            .filter(|&s| dodge || !matches!(s, Stage::Dodge | Stage::Slug))
             .collect();
         Tutorial {
             stages,
@@ -673,12 +692,17 @@ impl Tutorial {
     }
 
     /// Obstacles of the attempt starting at `start_bar`, none but in the
-    /// DODGE lesson: a wall each way, then a beam (seated: a wall again).
+    /// DODGE lesson, a wall each way, then a beam (seated: a wall again),
+    /// and the SLUG lesson, one from each side with time to aim.
     pub fn obstacles(&self, start_bar: u64, rate: u32, seated: bool) -> Vec<Obstacle> {
+        let tempo = TempoMap::constant(practice_spec().bpm_milli);
+        if self.stage() == Stage::Slug {
+            let one = |az, beat| Obstacle::slug(az, 12, start_bar * BAR + beat * BEAT, 4 * BEAT, &tempo, rate, seated);
+            return vec![one(14, 6), one(-14, 12)];
+        }
         if self.stage() != Stage::Dodge {
             return Vec::new();
         }
-        let tempo = TempoMap::constant(practice_spec().bpm_milli);
         let last = if seated { Kind::WallLeft } else { Kind::Beam };
         [Kind::WallLeft, Kind::WallRight, last]
             .into_iter()
@@ -1017,7 +1041,11 @@ mod tests {
         for st in STAGES {
             let c = stage_chart(st, 2);
             let mut s = perfect_score(&c);
-            s.obstacles_passed = if st == Stage::Dodge { 3 } else { 0 };
+            s.obstacles_passed = match st {
+                Stage::Dodge => 3,
+                Stage::Slug => 2,
+                _ => 0,
+            };
             assert!(passed(st, &s), "{st:?} perfect");
             if st != Stage::Mix {
                 // Nothing shot: every note (and hold tick) missed.
@@ -1427,7 +1455,7 @@ mod tests {
                         }
                     } else {
                         let mut score = perfect_score(&tut.chart(1));
-                        score.obstacles_passed = 3;
+                        score.obstacles_passed = if tut.stage() == Stage::Slug { 2 } else { 3 };
                         assert_eq!(tut.finish(&score, 0.0), Verdict::Passed);
                     }
                 }
@@ -1506,14 +1534,14 @@ mod tests {
         assert_eq!((t.stage(), t.try_no()), (Stage::Colours, 1));
         for st in &STAGES[1..STAGES.len() - 1] {
             let mut s = perfect_score(&stage_chart(*st, 0));
-            s.obstacles_passed = 3;
+            s.obstacles_passed = if *st == Stage::Slug { 2 } else { 3 };
             assert_eq!(t.finish(&s, 3.0), Verdict::Passed, "{st:?}");
         }
         assert_eq!(t.stage(), Stage::Mix);
         assert!(!t.done());
         assert_eq!(t.finish(&idle, 4.0), Verdict::Done);
         assert!(t.done());
-        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true, true]);
+        assert_eq!(t.results, vec![false, true, true, true, true, true, true, true, true, true]);
     }
 
     #[test]
@@ -1544,8 +1572,32 @@ mod tests {
             seen.push(off.stage());
             off.finish(&perfect_score(&off.chart(1)), 0.0);
         }
-        assert_eq!(seen.len(), STAGES.len() - 1);
-        assert!(!seen.contains(&Stage::Dodge) && seen.last() == Some(&Stage::Mix));
+        assert_eq!(seen.len(), STAGES.len() - 2);
+        assert!(!seen.contains(&Stage::Dodge) && !seen.contains(&Stage::Slug) && seen.last() == Some(&Stage::Mix));
+    }
+
+    #[test]
+    fn slug_lesson_sends_one_from_each_side_with_nothing_else_to_shoot() {
+        let t = Tutorial::warm_up(later_bits([Stage::Slug]), None).unwrap();
+        for seated in [false, true] {
+            let slugs = t.obstacles(4, 48_000, seated);
+            let side = |o: &Obstacle| match o.kind {
+                Kind::Slug { az, .. } => az.signum(),
+                _ => panic!("{o:?}"),
+            };
+            assert_eq!(slugs.iter().map(side).collect::<Vec<_>>(), [1, -1]);
+            let judge = Judge::new(&t.chart(4), 48_000, Arena { seated, ..Arena::default() });
+            for o in &slugs {
+                // Two seconds and more to see it, aim and shoot.
+                assert!(o.frame - o.fired(48_000) > 2 * 48_000);
+                assert!(judge.targets().iter().all(|t| t.frame < o.fired(48_000) || t.frame > o.frame));
+            }
+        }
+        let mut s = perfect_score(&t.chart(4));
+        (s.obstacles_passed, s.obstacles_hit) = (2, 0);
+        assert!(passed(Stage::Slug, &s));
+        (s.obstacles_passed, s.obstacles_hit) = (1, 1);
+        assert!(!passed(Stage::Slug, &s));
     }
 
     #[test]
@@ -1624,7 +1676,7 @@ mod tests {
                 assert!(!passed(Stage::Dodge, &play(&tut, 44, false, 2)));
                 let clear = play(&tut, 44, false, 1);
                 assert_eq!(tut.finish(&clear, 2.0), Verdict::Passed);
-                assert_eq!(tut.stage(), Stage::Mix);
+                assert_eq!(tut.stage(), Stage::Slug);
             }
         }
     }

@@ -22,8 +22,9 @@ fn a_chart_with_something_new_teaches_it_once_and_then_starts() {
     let mut rig = rig();
     rig.press(Act::Start);
     let song = rig.app.fe.selected_song();
-    let new = needs(rig.app.bank.get(song).unwrap().chart(Difficulty::Normal));
-    assert_ne!(new, 0, "Normal asks for more than the first lessons");
+    let slug = later_bits([Stage::Slug]);
+    let new = needs(rig.app.bank.get(song).unwrap().chart(Difficulty::Normal)) | slug;
+    assert_ne!(new, slug, "Normal asks for more than the first lessons");
     let mut seen = Vec::new();
     for _ in 0..90 * 120 {
         let Some(s) = in_lesson(&rig) else { break };
@@ -54,6 +55,25 @@ fn a_player_who_skipped_the_tutorial_is_taught_before_a_harder_chart() {
     rig.app.fe.profile.tutorial_done = false;
     rig.press(Act::Start);
     assert!(in_lesson(&rig).is_some());
+}
+
+/// Slugs depend on the settings, not just the chart.
+#[test]
+fn the_slug_lesson_comes_only_when_slugs_do() {
+    use pulsefire_core::obstacle::Level;
+    for (level, some) in [(Level::Off, false), (Level::Low, true), (Level::Full, true)] {
+        let mut rig = rig();
+        rig.app.fe.profile.settings.set(pulsefire_game::Key::Obstacles, level as i32);
+        assert_eq!(rig.app.fe.profile.settings.obstacles(), level);
+        rig.app.fe.profile.untaught = later_bits([Stage::Slug]);
+        rig.press(Act::Start);
+        assert_eq!(in_lesson(&rig), some.then_some(Stage::Slug), "{level:?}");
+        if some {
+            let r = rig.app.run.as_ref().unwrap();
+            assert_eq!(r.play.judge.obstacles().list().len(), 2);
+            assert_eq!(rig.app.fe.profile.untaught, 0);
+        }
+    }
 }
 
 #[test]
