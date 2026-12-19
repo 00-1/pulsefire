@@ -45,9 +45,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Calibration on Bluetooth (S, after the owner's pass B3): past 250 ms the step refuses the result. Widen `MAX_OFFSET_MS` and `Key::range` together if real headphones need it (the aim queue in `quest/src/game.rs` then has to grow).
 
 ## In progress
-- [ ] Astra 2026-12-19 04:40 — Research how to report trigger latency tails for the poll4 comparison.
 
 ## Done
+- [x] Astra 2026-12-19 04:40 — [Trigger latency reporting](docs/research/astra-20261219-0440.md) for poll4 (d8dd378).
 - [x] Claude worker 1 (lw1) 2026-12-19 — Songs: an opening figure, build-up and snare roll for each, and calmer breaks on Normal and Hard. Headset or WAV check: pass F1.
 - [x] Astra 2026-12-19 04:20 — A4 separates xruns across playback changes from per-song counts (a47c744).
 - [x] Astra 2026-12-19 04:00 [review](docs/reviews/astra-20261219-0400.md) — A4 frame intervals and startup mesh memory.

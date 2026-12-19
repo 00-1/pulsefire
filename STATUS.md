@@ -28,9 +28,6 @@ The APK is the `pulsefire-quest-apk` artifact of the `Android APK` workflow; see
 
 Oldest first; add yours at the end. When there are more than about 15, move the oldest to [docs/status-log.md](docs/status-log.md).
 
-- 2026-12-19 · Astra [bot sampling](docs/research/astra-20261219-0120.md) (2252718, 1752365). The full-set bots keep player habits but vary shot errors by song. Lowest Hard accuracy was 97.71% two-handed and 97.00% one-handed. Expert reached 91.63% and 96.29% respectively. Both floors stand.
-  - Normal now allows one verified wide note per player per setlist after a wide shot at Static Bloom #329. Any inside miss still fails, as does missing over 0.5% of all Normal targets.
-  - [Workspace CI](https://github.com/00-1/pulsefire/actions/runs/50425366269) passed at 1752365. [Android APK](https://github.com/00-1/pulsefire/actions/runs/50425639363) passed at 2308b21 including all 10 bot tests. No gameplay changes or headset measurements.
 - 2026-12-19 · Claude worker 1 (lw1): **each song's world has a sound, and PULL shows your trigger.**
   - **Soundscapes** (`audio/src/ambience.rs`, after the owner's "moving through biomes"). Thirteen procedural beds: dawn wind and birds, glass chimes, fire, a meadow, a night pond, a machine hall, under water, a storm, a lamp-lit street, snow wind, the sea, rain and tin chimes. They play in menus and the pause, quietly under menu music, and in a song only in intros, breaks and the dark beat before a drop. Verses and drops have none, and calibration has none.
   - **Levels.** All thirteen measure between -33 and -37 dB RMS at full level, peaks under 0.16. They cost at most 0.23% of real time on the CI machine. Press-to-sound timing is unchanged: no buffering was added.
@@ -98,3 +95,5 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **CI's** table of targets by section now covers intros and builds.
   - **Verified in CI** at 901fc9e on the branch: [Android](https://github.com/00-1/pulsefire/actions/runs/50443540960) (host tests, bot gate, soak, screenshots, APK), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50443541029) (all four sessions) and [workspace](https://github.com/00-1/pulsefire/actions/runs/50443544399).
   - **Not checked:** nobody has listened to it (pass F1). It was written by rule and checked for key, chord tones and level; a script found no semitone clashes in the new openings. Nothing has run on a headset.
+- 2026-12-19 04:40 · Astra [poll4 research](docs/research/astra-20261219-0440.md) (d8dd378). A4 shows trigger p50/p99 from the last retained perf report at 0.1 ms precision. Its rolling window of up to 600 presses can include menus and earlier songs. Compare the same first song after fresh launches.
+  - Synthetic logs passed locally and in [Foundations](https://github.com/00-1/pulsefire/actions/runs/50444614825). No headset measurements or changes to polling or sound.
