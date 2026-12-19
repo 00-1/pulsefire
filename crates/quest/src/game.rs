@@ -47,6 +47,7 @@ use pulsefire_audio::SfxCmd;
 use pulsefire_core::chart::{Chart, Hand, NoteKind};
 use pulsefire_core::geom::{ray_sphere, Ray, Vec3};
 use pulsefire_core::judge::{Arena, Form, HoldState, Input, InputKind, Judge, Judgement, Outcome, Part, Role, Target, TargetState};
+use pulsefire_core::knobs::{self, Knob};
 use pulsefire_core::obstacle::Tracker;
 use pulsefire_core::replay::{head_at, pose_at, HandSample, PoseSample, Replay};
 use pulsefire_core::score::ScoreState;
@@ -211,9 +212,6 @@ const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 const TRACER_SECS: f64 = 0.09;
 /// Soft halo along a tracer (GAME_DESIGN §8): half width and level.
 const TRACER_HALO_M: f32 = 0.028;
-/// Width of the core, and how long a hit whitens the line.
-const TRACER_CORE_M: f32 = 0.006;
-const TRACER_REWARD_SECS: f64 = 0.04;
 const TRACER_MUZZLE_M: f32 = 0.14;
 const TRACER_HALO: f32 = 0.5;
 /// Halo around a target: radius over the shell's, level at full core glow.
@@ -230,10 +228,7 @@ const GUARD_SHIELD: f32 = deflect::SHIELD_X;
 /// longest wing.
 const SIDE_MARK: f32 = 1.55;
 const MAX_PARTICLES: usize = 512;
-/// A Perfect's shards and ring hang this long before they move.
-const HIT_STOP_SECS: f32 = 0.03;
-/// The small white ring in the middle of a bullseye: size in hit radii.
-const BULLSEYE_SPARK: f32 = 0.7;
+/// The small white ring in the middle of a bullseye.
 const BULLSEYE_SECS: f32 = 0.08;
 const BULLSEYE_COLOUR: [f32; 3] = [0.8, 0.8, 0.78];
 /// GAME_DESIGN §8: Perfect 24 voxels, Great 16, Good 8 (burst 1, 2/3, 1/3).
@@ -251,7 +246,7 @@ const RING_FAINT: f32 = 0.4;
 /// approach of `approach` seconds. On slow approaches it fades in earlier, so
 /// that a beginner has something to time against for over half of the flight.
 pub fn ring_lead(approach: f32) -> f32 {
-    (0.6 * approach).clamp(RING_SECS, 1.0)
+    (knobs::get(Knob::RingLead) * approach).clamp(RING_SECS, 1.0)
 }
 
 /// Ring brightness `to_hit` seconds before the hit, for one that appears at
@@ -300,7 +295,6 @@ const MAX_KICKS: usize = 32;
 /// Blaster recoil on every trigger edge: the barrel slides back this far, and
 /// the drawn gun tips up and back. The aim, its sight and the tracer stay.
 const RECOIL_M: f32 = 0.025;
-const RECOIL_TIP_DEG: f32 = 7.0;
 const RECOIL_PUSH_M: f32 = 0.015;
 /// Star at the muzzle: about two frames, and the length of its arms.
 const STAR_SECS: f64 = 0.025;
@@ -523,7 +517,7 @@ struct Tracer {
 impl Tracer {
     /// 1 while the line rewards a hit, else 0.
     fn reward(&self, t: f64) -> f32 {
-        if self.hit.is_some_and(|h| t - h < TRACER_REWARD_SECS) { 1.0 } else { 0.0 }
+        if self.hit.is_some_and(|h| t - h < f64::from(knobs::get(Knob::TracerReward))) { 1.0 } else { 0.0 }
     }
 }
 
@@ -1517,7 +1511,7 @@ impl Play {
         let form = target.map_or(Form::Plain, |g| g.form);
         let p = a(o.pos);
         // A Perfect holds its breath before the pieces fly. Drawing only.
-        let hold = if o.judgement == Judgement::Perfect && !pip { HIT_STOP_SECS } else { 0.0 };
+        let hold = if o.judgement == Judgement::Perfect && !pip { knobs::get(Knob::HitStop) } else { 0.0 };
         let graded = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
         if graded {
             for tr in self.tracers.iter_mut().filter(|tr| tr.hit.is_none() && (twin.is_some() || o.hand == Some(tr.hand)) && t - tr.t0 < TRACER_SECS) {
@@ -1613,7 +1607,7 @@ impl Play {
         if o.bullseye {
             // A glint on the hit, and a spark that flares while a Perfect's pieces still hang.
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Bullseye, pan, gain: 0.7, variant: tuned }));
-            self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * BULLSEYE_SPARK, secs: BULLSEYE_SECS }, pos: twin.unwrap_or(p), t0: t, colour: BULLSEYE_COLOUR });
+            self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * knobs::get(Knob::BullseyeSpark), secs: BULLSEYE_SECS }, pos: twin.unwrap_or(p), t0: t, colour: BULLSEYE_COLOUR });
         }
         if let (Some(h), true) = (o.hand, burst > 0.0) {
             // GAME_DESIGN §8 haptic table (scaled by the strength setting in the app).
@@ -2431,7 +2425,7 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
         Some((_, Some(track))) if !reduce_motion => Some(&track.show),
         _ => None,
     };
-    let ride = if reduce_motion { 0.0 } else { t * MENU_RIDE };
+    let ride = if reduce_motion { 0.0 } else { t * f64::from(knobs::get(Knob::MenuRide)) };
     arena(scene, view, b, Some(ride), pulse, 0.0, 0.0, track, MENU_HEAT);
     // Menus: no free sights. The menu's pointer laser (one hand at a time) is
     // the only ray, so the idle hand shows no second laser and the pointing
@@ -2532,7 +2526,7 @@ pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32;
     let c = c.map(|v| v + (1.0 - v) * 0.7 * reward);
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let w = TRACER_CORE_M * (1.0 - age).max(0.1);
+    let w = knobs::get(Knob::TracerCore) * (1.0 - age).max(0.1);
     // In tone steps: dim at the hand, full at the target (`tracer_tone`).
     let rot = math::quat_look(d);
     for k in 0..crate::tracer_tone::BLOCKS {
@@ -2639,9 +2633,6 @@ impl PulseTrack {
     }
 }
 
-/// Beats of the ride per second in menus: 1.26 m/s, at most 0.3 of the speed
-/// in any song.
-const MENU_RIDE: f64 = 0.42;
 /// Light beams in menus, where no multiplier lights them: the first two pairs.
 const MENU_HEAT: f32 = 1.0 / 3.0;
 
@@ -2680,7 +2671,9 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let show = &track.map_or_else(Show::default, |t| t.at(beat));
     // Menus show the plain land: its pieces lie at no beat of the preview.
     let drops = track.filter(|_| ride.is_none());
-    let ride = ride.unwrap_or(beat);
+    // In a song the land may lag the music (the RIDE knob): comfort first.
+    let pace = if ride.is_none() { f64::from(knobs::get(Knob::Ride)) } else { 1.0 };
+    let ride = ride.unwrap_or(beat * pace);
     // Each light takes the brighter cue. Never add a hit to a downbeat.
     let kick = music.kick.max(0.5 * hit);
     let pulse = music.backdrop.max(hit);
@@ -2692,7 +2685,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let c = tint(base);
     crate::platform::draw(scene, c, show.level, pulse);
     let sun = tint(view.sun);
-    show::sun(scene, sun, (show::SUN_REST * show.level + show::SUN_FLASH * pulse) * view.sky);
+    show::sun(scene, sun, (knobs::get(Knob::SunRest) * show.level + knobs::get(Knob::SunFlash) * pulse) * view.sky);
     // The song's biome, passing below; its lights flash with the kick.
     let light = show.level * (0.5 + 0.5 * view.sky);
     let lines = if view.grid { 1.0 } else { 0.0 };
@@ -2704,7 +2697,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
             // A glint passes every voxel of water in eight beats.
             color: [(beat / 8.0).rem_euclid(1.0) as f32, view.sky * show.level, lines, 0.0],
         };
-        let piece = if drops.is_some_and(|t| t.in_drop(l.beat)) { l.for_drop() } else { l.piece };
+        let piece = if drops.is_some_and(|t| t.in_drop(l.beat / pace)) { l.for_drop() } else { l.piece };
         scene.ground.push(Ground { piece, behind: l.behind, inst });
     }
     terrain::movers(view.theme, ride, |m| {
@@ -2825,7 +2818,7 @@ struct GunLook {
 /// The gun's drawn pose `kick` into its recoil.
 fn recoiled(hp: &HandPose, kick: f32) -> HandPose {
     let back = math::quat_rotate(hp.rot, [0.0, 0.0, RECOIL_PUSH_M * kick]);
-    HandPose { pos: [hp.pos[0] + back[0], hp.pos[1] + back[1], hp.pos[2] + back[2]], ..hp.tilted(RECOIL_TIP_DEG * kick) }
+    HandPose { pos: [hp.pos[0] + back[0], hp.pos[1] + back[1], hp.pos[2] + back[2]], ..hp.tilted(knobs::get(Knob::RecoilTip) * kick) }
 }
 
 /// Two crossed arms at the muzzle of the recoiled `gun`.
@@ -5541,7 +5534,8 @@ mod tests {
         let (sun0, rim0) = draw(0.0, Some(&track));
         let (sun2, rim2) = draw(2.0, Some(&track));
         let (sun_mid, rim_mid) = draw(1.5, Some(&track));
-        let (rest, full) = (show::SUN_REST, show::SUN_REST + show::SUN_FLASH);
+        let rest = knobs::get(Knob::SunRest);
+        let full = rest + knobs::get(Knob::SunFlash);
         assert!((sun0 - full).abs() < 1e-5 && (rim0 - 1.0).abs() < 1e-5, "{sun0} {rim0}");
         assert!(sun2 < rest + 0.001, "no accent on beat 2: backdrop calm ({sun2})");
         assert!((rim2 - 1.0).abs() < 1e-5, "kick on beat 2: rims flash ({rim2})");

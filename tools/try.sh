@@ -6,7 +6,7 @@
 #
 # Changes to tracked files go along uncommitted; your branch and index are not
 # touched. A new file goes along once `git add -N FILE` has named it. The code
-# travels on a branch try/<folder>-<time>, which is deleted afterwards.
+# travels on a branch try/<folder>-<time>-<pid>, which is deleted afterwards.
 # Interrupt it and the run is cancelled. If GitHub's runners are all taken, the
 # run waits its turn.
 # Files the command leaves in out/ come back as the artifact "out".
@@ -21,7 +21,7 @@ new=$(git ls-files --others --exclude-standard)
 [ -z "$new" ] || printf 'not sent (git add -N to send):\n%s\n' "$new" >&2
 
 tmp=$(mktemp -d)
-branch="try/$(basename "$PWD")-$(date -u +%H%M%S)"
+branch="try/$(basename "$PWD")-$(date -u +%H%M%S)-$$"
 pushed=
 id=
 over=

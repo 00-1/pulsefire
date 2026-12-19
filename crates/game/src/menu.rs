@@ -19,6 +19,7 @@ use crate::{missions, practice};
 use pulsefire_core::calibration::AudioRoute;
 use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::geom::{Ray, Vec3};
+use pulsefire_core::knobs::Knob;
 use pulsefire_core::score::Grade;
 
 mod calibration;
@@ -26,6 +27,7 @@ pub mod daily;
 pub mod endless;
 mod grade;
 mod guide;
+mod lab;
 mod mission_rows;
 mod next;
 pub mod players;
@@ -127,6 +129,12 @@ pub enum Act {
     RetryAudio,
     /// Settings: show page `n` (tabs `1`, `2`, ...).
     Page(u8),
+    /// LAB (`lab.rs`): open or close it, show a page, turn a knob up or
+    /// down, and try it against its default.
+    Lab,
+    LabPage(u8),
+    LabTurn(Knob, bool),
+    LabAb(Knob),
     /// Results: loop the section that went worst.
     Weakest,
     /// Results: the step offered after this run (`next.rs`).
@@ -209,6 +217,8 @@ pub enum Command {
     /// The player asked to reopen the audio output after the host gave up
     /// on it (`AudioFault::Off`). The host answers with `set_audio_fault`.
     RetryAudio,
+    /// LAB turned a knob: for the log.
+    Knob { knob: Knob, from: f32, to: f32 },
 }
 
 /// Why the game has no working audio clock, shown beside the pause menu
@@ -394,6 +404,7 @@ pub struct FrontEnd {
     /// See [`FrontEnd::set_pull`].
     pull: [f32; 2],
     /// Settings page shown (`SETTINGS_ROWS` rows each).
+    lab: Option<lab::Lab>,
     settings_page: usize,
     calibration_enabled: bool,
     /// New players are led through the first launch (`guide.rs`).
@@ -604,6 +615,7 @@ impl FrontEnd {
             visible_keys: Key::ALL.into_iter().filter(|&k| k != Key::Blaster).collect(),
             pull: [0.0; 2],
             settings_page: 0,
+            lab: None,
             calibration_enabled: false,
             guided: false,
             cal_auto: None,
@@ -744,6 +756,7 @@ impl FrontEnd {
         if was == Screen::Results {
             self.drop_tally();
         }
+        self.close_lab();
         // BACK from RECORDS resumes browsing. Picking a chart clears the fallback in open_chart.
         if was == Screen::Tour || (was == Screen::SongSelect && s != Screen::Records) {
             self.resume_expert = false;
@@ -965,6 +978,7 @@ impl FrontEnd {
         // the old panel again after an action changes screens.
         if input.back {
             let act = match self.screen {
+                _ if self.lab_open() => Some(Act::Lab),
                 Screen::SongSelect
                 | Screen::Settings
                 | Screen::Tour
@@ -1052,7 +1066,7 @@ impl FrontEnd {
             self.start_hold(act, trigger, cmds);
             return;
         }
-        if let (Some(h), Act::Dec(_) | Act::Inc(_)) = (trigger, act) {
+        if let (Some(h), Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..)) = (trigger, act) {
             self.repeat[h] = Some((act, self.t + REPEAT_DELAY));
         }
         self.activate(act, hand, Some(i), cmds);
@@ -1544,6 +1558,7 @@ impl FrontEnd {
             Act::Dec(k) => self.change_setting(k, -1, cmds),
             Act::Inc(k) => self.change_setting(k, 1, cmds),
             Act::Toggle(k) => self.change_setting(k, 0, cmds),
+            Act::Lab | Act::LabPage(_) | Act::LabTurn(..) | Act::LabAb(_) => self.lab_act(act, cmds),
         }
     }
 
@@ -1551,6 +1566,7 @@ impl FrontEnd {
 
     fn build_layout(&self) -> Layout<Act> {
         match self.screen {
+            _ if self.lab_open() => self.lab_layout(),
             Screen::Title => self.title_layout(),
             Screen::Welcome => self.welcome_layout(),
             Screen::SongSelect => self.select_layout(),
@@ -1897,6 +1913,7 @@ impl FrontEnd {
             };
             l.label(text, -0.60, y + 0.023, ui::SMALL_PX, Align::Left, col);
         }
+        self.lab_button(&mut l, Rect::new(0.55, -0.53, 0.3, 0.08));
         l.icon_button(Act::Back, Rect::new(0.0, -0.53, 0.6, 0.08), Icon::Back, "BACK", true, ButtonLook::Primary);
         l
     }
@@ -1974,6 +1991,8 @@ impl FrontEnd {
                 l.row_button(Act::FullSong, Rect::new(0.38, -0.24, 0.62, 0.1), Icon::Songs, "FULL X1.00", true, ButtonLook::Normal);
             }
         }
+        let right = 0.5 * l.w;
+        self.lab_button(&mut l, Rect::new(right - 0.12, 0.335, 0.20, 0.07));
         if self.quit_only {
             for button in &mut l.buttons {
                 button.enabled &= button.act == Act::QuitSong;

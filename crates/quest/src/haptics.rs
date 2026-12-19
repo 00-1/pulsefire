@@ -10,6 +10,8 @@
 //! Pure and allocation-free: buffers are fixed arrays, filled on the XR
 //! thread. The host (`xr_app`) owns the runtime calls.
 
+use pulsefire_core::knobs::{self, Knob};
+
 /// Longest one-shot, in samples. 4000 is the runtime's documented maximum;
 /// the longest cue (the fail, 120 ms) needs 240 at 2 kHz and 960 at 8 kHz.
 pub const MAX_SAMPLES: usize = 1024;
@@ -27,10 +29,10 @@ pub const FAIL_MS: u32 = 120;
 /// just ahead of sound passes as together; touch behind it is noticed first
 /// (docs/research/cloud-20261219-1311.md §2).
 const EARLY_NS: i64 = 5_000_000;
-/// Submission to motion. A guess until it is measured on a controller.
-const MOTOR_NS: i64 = 10_000_000;
-/// When to submit a pulse for a beat, before the beat is heard.
-pub const AHEAD_NS: i64 = EARLY_NS + MOTOR_NS;
+/// How long before a beat is heard to submit its pulse.
+pub fn ahead_ns() -> i64 {
+    EARLY_NS + (knobs::get(Knob::MotorMs) * 1e6) as i64
+}
 /// Longest wait inside a buffer: one frame at 72 Hz and some.
 const MAX_WAIT_NS: i64 = 18_000_000;
 const PROBE_NS: i64 = 1_000_000_000;
