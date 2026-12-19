@@ -460,6 +460,8 @@ pub struct Mixer {
     sfx_tail: f32,
     pub sfx_gain: f32,
     pub stats: MixerStats,
+    /// Keeps time and makes no sound (simulated players in tests).
+    silent: bool,
 }
 
 /// Stereo 2nd-order Butterworth high- or low-pass (RBJ biquad, transposed
@@ -623,7 +625,15 @@ impl Mixer {
             sfx_tail: SFX_TAIL_SECS,
             sfx_gain: 0.9,
             stats: MixerStats::default(),
+            silent: false,
         }
+    }
+
+    /// For tests that judge play and not sound: the song clock, the schedule
+    /// and boss entrances go on as ever, but nothing is synthesised, which is
+    /// most of a simulated frame's cost. On-beat hits need a sounding mixer.
+    pub fn set_silent(&mut self, silent: bool) {
+        self.silent = silent;
     }
 
     pub fn rate(&self) -> u32 {
@@ -761,6 +771,11 @@ impl Mixer {
         self.stream - self.frame
     }
     pub fn song_done(&self) -> bool {
+        if self.silent {
+            // No voice tells when the last note has rung out.
+            let end = self.events.last().map_or(0, |e| e.gate_end(self.rate) + 2 * i64::from(self.rate));
+            return self.frame >= end;
+        }
         self.next >= self.events.len() && self.music.iter().all(|v| !v.active)
     }
 
@@ -941,7 +956,28 @@ impl Mixer {
     /// Render interleaved stereo into `out` (len = 2 * frames). Real-time
     /// safe: no allocation, locking or I/O.
     pub fn render(&mut self, out: &mut [f32]) {
+        if self.silent {
+            return self.keep_time(out);
+        }
         self.render_block(out, |_| {});
+    }
+
+    /// `render` for a silent mixer.
+    fn keep_time(&mut self, out: &mut [f32]) {
+        out.fill(0.0);
+        while self.queue.pop().is_some() {}
+        let frames = (out.len() / 2) as i64;
+        if self.playing {
+            self.frame += frames;
+            while let Some(&e) = self.events.get(self.next).filter(|e| e.frame < self.frame) {
+                let muted = self.fade.is_some_and(|(from, _)| e.frame >= from) || self.controls.warnings_muted();
+                if e.scheduled_sfx() == Some(Sfx::BossRise) && !muted {
+                    self.controls.entrances.fetch_add(1, Ordering::Relaxed);
+                }
+                self.next += 1;
+            }
+        }
+        self.stream += frames;
     }
 
     // Tests can publish at a deterministic point without racing the mixer.

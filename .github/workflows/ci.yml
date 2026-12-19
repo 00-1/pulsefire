@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Test workspace
         run: cargo test --workspace
 
@@ -33,6 +34,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       # Only lints that point at faults: style hints come and go with each Rust release.
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::style -A clippy::complexity
 
@@ -44,6 +46,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Simulate (charts, bot playthroughs, WAV renders, mixer timing)
         run: cargo run --release -p pulsefire-sim -- sim-out
       - name: Fingerprint on x86-64
@@ -94,6 +97,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: aarch64-unknown-linux-musl }
       - uses: Swatinem/rust-cache@v2
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Fingerprint on arm64
         run: cargo run --release -p pulsefire-sim --target aarch64-unknown-linux-musl -- fingerprint > arm64.txt
       - uses: actions/upload-artifact@v7

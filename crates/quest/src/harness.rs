@@ -125,6 +125,11 @@ impl BotStyle {
         (ms * RATE as f32 / 1000.0).round() as i64
     }
 
+    /// No target's timing error is larger, song frames.
+    fn most_jitter(&self) -> i64 {
+        ((self.jitter_max_ms + self.bias().2.abs()) * RATE as f32 / 1000.0).ceil() as i64 + 1
+    }
+
     /// `d` turned by the aim error for a target.
     fn aim(&self, d: [f32; 3], id: u32, sub: u8) -> [f32; 3] {
         if self.aim_deg == 0.0 && self.bias_deg == 0.0 {
@@ -392,6 +397,13 @@ impl Driver {
         self.frozen_head.unwrap_or_else(|| shifted(self.head, self.motion()))
     }
 
+    /// No sound is synthesised from here on: most of a frame's cost, and
+    /// nothing a shot is judged by. Perfects are no longer rung on the beat.
+    pub fn silence(&mut self) {
+        self.host.deck.mixer.set_silent(true);
+        self.host.on_beat = false;
+    }
+
     /// Stream frame at the ear now.
     fn presented(&self) -> i64 {
         self.host.deck.mixer.stream_frame() - self.latency
@@ -580,7 +592,13 @@ impl Driver {
                 self.fired_run = (gen, now);
                 // Hands busy this frame: holding, or already shooting.
                 let mut busy = [Hand::Left, Hand::Right].map(|h| j.active_hold(h).is_some());
+                // Working out the error of every target in the song, every
+                // frame, costs more than the game's own frame.
+                let reach = STEP + st.most_jitter();
                 for (i, t) in j.targets().iter().enumerate() {
+                    if (t.frame - now).abs() > reach {
+                        continue;
+                    }
                     let fire = t.frame + st.jitter(t.id, t.sub);
                     if self.fires && fire <= now && fire > now - STEP && !self.fired[i] && j.state(i) == TargetState::Pending && t.kind != NoteKind::Mine {
                         self.fired[i] = true;
@@ -1067,6 +1085,15 @@ mod tests {
         assert_ne!(errors(a).0, errors(b).0);
         assert_ne!(errors(a).1, errors(b).1);
         assert_eq!(a.bias(), b.bias());
+    }
+
+    #[test]
+    fn no_shot_is_later_or_earlier_than_the_bot_looks_for() {
+        for seed in 0..40 {
+            let st = BotStyle { jitter_ms: 30.0, ..BotStyle::human(seed) }.for_song("glasswork");
+            assert!((0..2000).all(|id| st.jitter(id, 0).abs() <= st.most_jitter()), "{seed}");
+        }
+        assert!((0..9).all(|id| BotStyle::default().jitter(id, 0) == 0));
     }
 
     #[test]
