@@ -2,6 +2,7 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] **A1 · Lessons and menus** (`quest/src/game/demo.rs`, `MENU_RIDE` in `quest/src/game.rs`). Do the ghost shots in TWIN, the white bead in BURST and the red X in MINE explain the move without words, or get in the way? Is the land behind the menus calm enough to read against? In a fast burst, does the sky still seem to answer (it now flashes at most three times a second, `GAP` in `game/hit_glow.rs`)?
 - [ ] **A1–A3 · One controller** (`game/src/menu/guide.rs`). Leave the right controller asleep. Can you choose 1 HAND and LEFT, finish the lessons without twins and play Glasswork with no RIGHT LOST? Relaunch on the same player. Check for 1 HAND L on the title and 1 HAND on Glasswork.
 - [ ] **Owner on headset (choreography, end of pass C):** play one song on Easy, Normal and Hard. Do your arms draw shapes with the music, or just poke at targets? On Hard, are the two-beat crossovers fun and clear (cyan to your right, amber to your left)? Can you follow the bends in long beams? Say if your arms tire. The knobs are in `audio/src/song/figures.rs` (`place`, `BENDS`, `DECK`).
 - [ ] **Owner on headset (difficulty, end of pass C):** play Moth Parade and Static Bloom on Hard, then one song at LV 4 and one at LV 6. Is the drop clearly the hardest part, with room to breathe before it? Do the double shots on the beat feel like a punch or a chore? Did the higher LV feel harder?

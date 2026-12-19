@@ -36,7 +36,7 @@ impl FrontEnd {
     /// No song cleared yet: the title leaves out TOUR, DAILY, RECORDS and
     /// REWARDS until one is.
     pub(super) fn early(&self) -> bool {
-        self.guided && self.profile.tours.is_empty() && !self.profile.records.iter().any(|(_, r)| r.grade != Grade::F)
+        self.guided && self.profile.tours.is_empty() && !self.profile.records.iter().any(|(_, r)| r.grade != Grade::F || r.stars > 0)
     }
 
     /// The difficulty played most, the harder of two equals. Easy at first.
@@ -293,6 +293,23 @@ mod tests {
             d.click(Act::Back);
             d.frame(MenuInput::default());
             assert!(extras.iter().all(|&a| d.fe.layout().find(a).is_some() == there), "{grade:?}");
+        }
+    }
+
+    #[test]
+    fn a_clear_on_no_fail_grows_the_title_whatever_came_first() {
+        for order in [[false, true], [true, false]] {
+            let mut d = guided();
+            for no_fail in order {
+                let grade = if no_fail { Grade::B } else { Grade::F };
+                d.fe.song_finished(run(1, Difficulty::Easy, grade, if no_fail { 400 } else { 500 }, no_fail), &mut Vec::new());
+            }
+            assert!(!d.fe.early(), "no-fail first: {}", order[0]);
+            // The same from the save.
+            let mut again = Driver::new();
+            again.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();
+            again.fe.set_guided(true);
+            assert!(!again.fe.early());
         }
     }
 
