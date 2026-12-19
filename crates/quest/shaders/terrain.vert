@@ -7,9 +7,11 @@ layout(push_constant) uniform PC { mat4 view_proj[2]; } pc;
 
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in uint a_face;  // mesh/upload.rs
-layout(location = 2) in vec4 i_pos;   // offset, kick 0..1
-layout(location = 3) in vec4 i_misc;  // glint phase, unused, beat lines, roll
+layout(location = 2) in vec4 i_pos;   // offset, sine of roll
+layout(location = 3) in vec4 i_misc;  // glint phase, cosine of roll, beat lines, unused
 layout(location = 4) in vec4 ramp[8]; // render/palette.rs, shared by the whole ride
+
+layout(location = 12) in vec4 i_light; // local +X, +Y, -X, -Y
 
 layout(location = 0) out vec3 v_dir;
 layout(location = 1) out vec3 v_cell;
@@ -22,8 +24,8 @@ layout(location = 7) flat out float v_inv_h;
 
 void main() {
     // Pieces of land have no roll; sails and wheels do.
-    float s = sin(i_misc.w);
-    float co = cos(i_misc.w);
+    float s = i_pos.w;
+    float co = i_misc.y;
     mat2 roll = mat2(co, s, -s, co);
     vec3 world = vec3(roll * a_pos.xy, a_pos.z) + i_pos.xyz;
     v_dir = world - vec3(0.0, 1.6, 0.0);
@@ -42,8 +44,8 @@ void main() {
 
     vec3 sky = vec3(ramp[0].a, ramp[1].a, ramp[2].a);
     vec3 beat = vec3(ramp[3].a, ramp[4].a, ramp[5].a);
-    // The sky is ahead, so faces towards the player are the dark ones.
-    float face = max(n.y, 0.0) + 0.3 * max(-n.y, 0.0) + 0.62 * abs(n.x) + 0.42 * abs(n.z);
+    // Roll leaves both Z faces alone. Other sides use the local axis and sign.
+    float face = axis.z > 0.5 ? 0.42 : i_light[((a_face & 4u) >> 1) | (a_face & 1u)];
     // Deep places are darker.
     float depth = mix(0.62, 1.0, smoothstep(-9.0, 2.0, world.y));
     v_body = cover < 6 ? ramp[min(cover, 5)].rgb * (face * depth * ramp[6].a) : ramp[6].rgb;

@@ -1568,17 +1568,22 @@ fn grade_landed(d: &mut Driver, fps: usize) {
 fn ride_vertex_math_budget() {
     // Count static SPIR-V math instructions in the actual desktop build.
     // The six-colour ramp used to bring this to 71. Leave room for
-    // different compiler versions and FMA contraction (35 on glslc 2025.2).
+    // different compiler versions and FMA contraction (35 to 23 with piece lighting on glslc 2025.2).
     let module = include_bytes!(concat!(env!("OUT_DIR"), "/terrain.vert.spv"));
     let mut words = module[20..].chunks_exact(4); // skip the five header words
     let mut math = 0;
     while let Some(header) = words.next() {
         let op = u32::from_le_bytes(header.try_into().unwrap());
+        if op & 0xffff == 12 {
+            // OpExtInst operands: type, result, set, GLSL.std.450 instruction.
+            let id = u32::from_le_bytes(words.clone().nth(3).unwrap().try_into().unwrap());
+            assert!(!matches!(id, 13 | 14), "per-vertex Sin or Cos in the ride");
+        }
         // ExtInst, FAdd, FSub, FMul, FDiv, VectorTimesScalar, Dot.
         if matches!(op & 0xffff, 12 | 129 | 131 | 133 | 136 | 142 | 148) {
             math += 1;
         }
         words.by_ref().take((op >> 16) as usize - 1).for_each(drop);
     }
-    assert!((1..=48).contains(&math), "{math} ride vertex math instructions");
+    assert!((1..=32).contains(&math), "{math} ride vertex math instructions");
 }

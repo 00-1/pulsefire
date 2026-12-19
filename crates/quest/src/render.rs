@@ -129,6 +129,8 @@ pub struct Renderer {
     pipelines: [vk::Pipeline; 4],
     #[cfg(feature = "desktop")]
     dither_reference: [vk::Pipeline; 4],
+    #[cfg(feature = "desktop")]
+    reference_active: bool,
     vertices: Buffer,
     /// One per corner: a range of corners is the same range of indices.
     indices: Buffer,
@@ -228,6 +230,8 @@ impl Renderer {
             pipelines: [vk::Pipeline::null(); 4],
             #[cfg(feature = "desktop")]
             dither_reference: [vk::Pipeline::null(); 4],
+            #[cfg(feature = "desktop")]
+            reference_active: false,
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
             bases,
@@ -288,6 +292,7 @@ impl Renderer {
         for (other, pass) in self.dither_reference.iter_mut().zip(passes) {
             std::mem::swap(other, &mut self.pipelines[pass as usize]);
         }
+        self.reference_active = !self.reference_active;
         Ok(())
     }
 
@@ -453,7 +458,11 @@ impl Renderer {
                 } else if seen
                     && stereo.append(&mut self.ride_draws, &mut extra, n as u32, g, self.ground[i], self.blocks.get(i))
                 {
-                    dst.add(n).write(g.inst);
+                    #[cfg(feature = "desktop")]
+                    let reference = self.reference_active;
+                    #[cfg(not(feature = "desktop"))]
+                    let reference = false;
+                    dst.add(n).write(if reference { g.inst } else { palette::orient(g.inst) });
                     n += 1;
                 } else {
                     self.last_culled += 1;
@@ -759,12 +768,13 @@ unsafe fn make_pipeline(d: &ash::Device, render_pass: vk::RenderPass, layout: vk
     let f3 = vk::Format::R32G32B32_SFLOAT;
     let f4 = vk::Format::R32G32B32A32_SFLOAT;
     // The reference shader still consumes the original four instance vectors.
-    let attrs: [_; 12] = std::array::from_fn(|i| {
+    let attrs: [_; 13] = std::array::from_fn(|i| {
         let location = i as u32;
         let (binding, format, offset) = match location {
             0 => (0, f3, 0),
             1 => (0, if ground { vk::Format::R32_UINT } else { f3 }, 12),
             3 if shared => (1, f4, 48),
+            12 if shared => (1, f4, 16),
             4.. if shared => (2, f4, (location - 4) * 16),
             _ => (1, f4, (location - 2) * 16),
         };

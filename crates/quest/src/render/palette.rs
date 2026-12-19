@@ -35,3 +35,32 @@ pub fn ramp(i: &Instance) -> Ramp {
     out[7][3] = (0.50 + 0.80 * i.pos[3]) * light.min(1.2);
     out
 }
+
+/// After culling, reuse the kick, sky and base colour slots consumed by
+/// the shared ramp. Compute lighting once for each rotated axis pair.
+pub fn orient(mut i: Instance) -> Instance {
+    let roll = i.color[3];
+    let (s, c) = if roll == 0. { (0., 1.) } else { roll.sin_cos() };
+    i.pos[3] = s;
+    i.color[1] = c;
+    let light = |x: f32, y: f32| y.max(0.) + 0.3 * (-y).max(0.) + 0.62 * x.abs();
+    i.scale = [light(c, s), light(-s, c), light(-c, -s), light(s, -c)];
+    i
+}
+
+#[test]
+fn rolled_sides_match_the_world_normal_lighting() {
+    for step in -64..=64 {
+        let angle = step as f32 * std::f32::consts::TAU / 64.;
+        let mut i = Instance::default();
+        i.color[3] = angle;
+        let out = orient(i);
+        let (s, c) = (out.pos[3], out.color[1]);
+        assert_eq!((s, c), angle.sin_cos());
+        for (bits, x, y) in [(0, c, s), (1, -s, c), (4, -c, -s), (5, s, -c)] {
+            let slot = ((bits & 4) >> 1) | (bits & 1);
+            let expected = y.max(0.) + 0.3 * (-y).max(0.) + 0.62 * x.abs();
+            assert_eq!(out.scale[slot], expected);
+        }
+    }
+}
