@@ -1099,7 +1099,7 @@ impl App {
         self.bank.poll();
         // XR may still render behind the system menu. Skipped dates
         // must not consume offers while the headset is away.
-        if self.fe.screen() == Screen::Title && !self.away {
+        if matches!(self.fe.screen(), Screen::Title | Screen::SongSelect) && !self.away {
             self.fe.set_day(host.day());
         }
         // A deferred start must not place the arena on a guessed pose
@@ -1992,6 +1992,11 @@ impl App {
                     }
                 }
                 self.start_facing = StartFacing::Idle;
+                // Retry, restart and tour starts can bypass both menus.
+                // Bind DAILY to the new run after loading and recentring.
+                if !self.away && !is_tutorial && section.is_none() && speed_pct == 100 {
+                    self.fe.set_day(host.day());
+                }
                 self.perf.reset_judgements();
                 let modifier = self.fe.run_modifier();
                 let hand = self.fe.profile.settings.dominant_hand();
@@ -3025,6 +3030,44 @@ mod tests {
             let ns = self.t_ns + 533 * NS_PER_FRAME - (song_now - f) * NS_PER_FRAME;
             Shot { hand: 1, pose: HandPose { pos: [0.2, 1.3, -0.3], rot: math::quat_look(aim), valid: true }, mono_ns: ns }
         }
+    }
+
+    #[test]
+    fn daily_date_on_song_select_follows_foreground_visits() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::cold();
+        rig.host.day = 20801;
+        rig.press(Act::Daily);
+        assert_eq!(rig.app.screen(), Screen::SongSelect);
+        let song = rig.app.fe.selected_song();
+        rig.app.suspend(&mut rig.host);
+        rig.host.day += 1;
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.fe.profile.daily.as_ref().unwrap().day, 20801);
+        rig.app.foreground(&mut rig.host);
+        rig.host.day += 1;
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.fe.profile.daily.as_ref().unwrap().day, 20803);
+        assert_eq!(rig.app.fe.selected_song(), song);
+        rig.app.suspend(&mut rig.host);
+        let saved = rig.host.saved.unwrap().1;
+        assert_eq!(saved.daily.unwrap().day, 20803);
+        assert_eq!(saved.drawn.len(), 1);
+    }
+
+    #[test]
+    fn daily_date_stays_with_a_run_until_restart() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.host.day = 20801;
+        rig.press(Act::Daily);
+        rig.press(Act::Start);
+        rig.app.pause(&mut rig.host);
+        rig.host.day += 1;
+        rig.step(&[], None, false);
+        assert_eq!(rig.app.fe.profile.daily.as_ref().unwrap().day, 20801);
+        rig.press(Act::Restart);
+        assert_eq!(rig.app.fe.profile.daily.as_ref().unwrap().day, 20802);
     }
 
     #[test]
