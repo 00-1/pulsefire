@@ -1794,6 +1794,13 @@ impl FrontEnd {
         }
     }
 
+    fn tutorial_hand(&self) -> &'static str {
+        match self.profile.settings.dominant_hand() {
+            Hand::Left => "1 HAND L",
+            Hand::Right => "1 HAND R",
+        }
+    }
+
     fn title_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.4, 0.95);
         l.label("PULSEFIRE", 0.0, 0.40, ui::TITLE_PX, Align::Centre, ui::ACCENT);
@@ -1809,15 +1816,8 @@ impl FrontEnd {
         l.chip(Act::Records, left, Icon::Records, "RECORDS", true, ButtonLook::Normal);
         l.chip(Act::Rewards, right, Icon::Gift, "REWARDS", true, ButtonLook::Normal);
         let cell = |x, w| Rect::new(x, TITLE_ROWS_Y[2], w, TITLE_ROW_H);
-        let (left, right) = (cell(-0.42, 0.48), cell(0.42, 0.48));
-        l.chip(
-            Act::TutorialOneHand,
-            cell(0.0, 0.33),
-            Icon::OneHand,
-            "1 HAND",
-            has_tut,
-            ButtonLook::Normal,
-        );
+        let (left, right) = (cell(-0.45, 0.47), cell(0.45, 0.47));
+        l.chip(Act::TutorialOneHand, cell(0.0, 0.40), Icon::OneHand, self.tutorial_hand(), has_tut, ButtonLook::Normal);
         if self.calibration_enabled {
             l.chip(Act::Tutorial, left, Icon::Target, tut, has_tut, offer(self.profile.calibrated));
             // Uncalibrated players (or a new audio output) see the entry highlighted.
@@ -1976,23 +1976,12 @@ impl FrontEnd {
         } else {
             self.crown_mark(&mut l);
         }
-        let (icon, name) = modifier_look(self.modifier);
-        let look = if self.modifier == Modifier::None {
-            ButtonLook::Normal
-        } else {
-            ButtonLook::Selected
-        };
         let mods = Rect::new(0.10, BOTTOM_ROW_Y, 0.38, 0.07);
         if s.tutorial {
-            l.chip(
-                Act::TutorialOneHand,
-                mods,
-                Icon::OneHand,
-                "1 HAND",
-                unlocked,
-                ButtonLook::Normal,
-            );
+            l.chip(Act::TutorialOneHand, mods, Icon::OneHand, self.tutorial_hand(), unlocked, ButtonLook::Normal);
         } else {
+            let (icon, name) = modifier_look(self.modifier);
+            let look = if self.modifier == Modifier::None { ButtonLook::Normal } else { ButtonLook::Selected };
             l.chip(Act::Mods, mods, icon, name, unlocked, look);
         }
         if self.best_replay_saved() {
@@ -3733,6 +3722,23 @@ mod tests {
         assert_eq!(finish(8_888_888).as_deref(), Some("+8887888"));
         assert_eq!(finish(8_888_000).as_deref(), Some("-888"));
         assert_eq!(finish(8_888_888), None, "level");
+    }
+
+    #[test]
+    fn tutorial_card_starts_one_hand_without_changing_song_mods() {
+        let mut d = Driver::new();
+        d.click(Act::Play);
+        d.click(Act::Mods);
+        let original = d.fe.chosen_modifier();
+        while d.fe.selected_song() != 0 {
+            d.click(Act::PrevSong);
+        }
+        d.click(Act::TutorialOneHand);
+        assert_eq!(d.fe.screen(), Screen::Playing);
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
+        assert_eq!(d.fe.chosen_modifier(), original);
+        d.fe.activate_quiet(Act::Restart, &mut d.cmds);
+        assert_eq!(d.fe.run_modifier(), Modifier::OneHand);
     }
 
     #[test]
