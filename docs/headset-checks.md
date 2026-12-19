@@ -2,6 +2,7 @@
 
 [First session](OWNER_HEADSET_PASS.md) · [Full A–F procedures](headset-reference.md). Add open questions here with the step ID and code to revisit. Remove them once answered.
 
+- [ ] **C18 · Dodge by ear.** On built-in speakers, can you tell left, right and down two beats before contact? Try again during a busy drop. Note the song, difficulty and any cue you confused or missed. Check cue direction against the arrow (`quest/src/obstacle_audio.rs`).
 - [ ] Owner listening and play (multiplier layers, pass F1): do you notice the music fill out at x2, x4 and x8, and thin out when the combo breaks? Or does it cover your hit sounds? The CI artifact `multiplier-layers` has each song's first drop: four bars each at x1, x2, x4, x8, then lost. Levels are the velocities in `audio/src/heat.rs`.
 - [ ] Owner on headset (soundscapes, pass F1): do the beds sound like places, and at the right level? Nobody has listened to them. Levels and sounds are `TABLE` in `audio/src/ambience.rs`, when they play is `App::soundscape` in `quest/src/app.rs`. SETTINGS > AUDIO > WORLD turns them down or off.
 - [ ] Owner on headset (PULL strip, with pass A4 "Earlier trigger"): in SETTINGS > INPUT, do the two bars follow FIRE (trigger, grip or the deeper of both)? With a manual threshold, does a shot come at the gold mark? With AUTO, are all marks dim? Check for frame spikes during a slow squeeze.
