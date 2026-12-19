@@ -731,17 +731,17 @@ pub const CATALOGUE: [SongSpec; 13] = [
     spec("glasswork", "Glasswork", 100, 1, 38, Scale::Minor, T60, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Straight, false, 0, GLASSWORK),
     spec("ember-relay", "Ember Relay", 112, 2, 33, Scale::Minor, T72, (Instr::Pulse, Instr::Snare, Instr::Bass, false), Groove::Straight, false, 0, EMBER_RELAY),
     spec("static-bloom", "Static Bloom", 120, 3, 41, Scale::Major, T72, (Instr::Pulse, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 0, STATIC_BLOOM).climbing(2),
-    spec("lantern-drift", "Lantern Drift", 96, 4, 39, Scale::Major, T60, (Instr::Bell, Instr::Clap, Instr::Reese, false), Groove::HalfTime, false, 4, LANTERN_DRIFT).climbing(2),
-    spec("copper-circuit", "Copper Circuit", 132, 5, 31, Scale::Dorian, T84, (Instr::Bell, Instr::Clap, Instr::Bass, false), Groove::Funk, true, 8, COPPER_CIRCUIT),
-    spec("undertow", "Undertow", 145, 6, 37, Scale::Minor, T84, (Instr::Lead, Instr::Snare, Instr::Reese, false), Groove::Broken, false, 13, UNDERTOW),
-    spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 19, PARALLAX_ENGINE).climbing(1),
-    SongSpec { feel: Feel::Shuffle, key_lift: 1, ..spec("moth-parade", "Moth Parade", 112, 8, 34, Scale::Mixolydian, PARADE, (Instr::Pulse, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 26, MOTH_PARADE) },
-    spec("salt-radio", "Salt Radio", 104, 9, 40, Scale::Minor, RADIO, (Instr::Pluck, Instr::Snare, Instr::Bass, false), Groove::Dembow, false, 34, SALT_RADIO),
+    spec("lantern-drift", "Lantern Drift", 96, 4, 39, Scale::Major, T60, (Instr::Bell, Instr::Clap, Instr::Reese, false), Groove::HalfTime, false, 3, LANTERN_DRIFT).climbing(2),
+    spec("copper-circuit", "Copper Circuit", 132, 5, 31, Scale::Dorian, T84, (Instr::Bell, Instr::Clap, Instr::Bass, false), Groove::Funk, true, 6, COPPER_CIRCUIT),
+    spec("undertow", "Undertow", 145, 6, 37, Scale::Minor, T84, (Instr::Lead, Instr::Snare, Instr::Reese, false), Groove::Broken, false, 9, UNDERTOW),
+    spec("parallax-engine", "Parallax Engine", 160, 7, 35, Scale::Phrygian, T84, (Instr::Lead, Instr::Snare, Instr::Bass, true), Groove::Straight, true, 12, PARALLAX_ENGINE).climbing(1),
+    SongSpec { feel: Feel::Shuffle, key_lift: 1, ..spec("moth-parade", "Moth Parade", 112, 8, 34, Scale::Mixolydian, PARADE, (Instr::Pulse, Instr::Clap, Instr::Bass, false), Groove::Straight, false, 14, MOTH_PARADE) },
+    spec("salt-radio", "Salt Radio", 104, 9, 40, Scale::Minor, RADIO, (Instr::Pluck, Instr::Snare, Instr::Bass, false), Groove::Dembow, false, 16, SALT_RADIO),
     // 105 to 140 is 3:4, so the echo (a dotted eighth of the first tempo)
     // is exactly a beat of the second: it carries the old pulse into the new.
-    SongSpec { tempo_changes: &[(WIND_SHIFT, 140_000)], key_lift: 2, ..spec("second-wind", "Second Wind", 105, 10, 38, Scale::Major, WIND, (Instr::Lead, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 42, SECOND_WIND) },
-    spec("night-courier", "Night Courier", 174, 11, 30, Scale::Minor, COURIER, (Instr::Bell, Instr::Snare, Instr::Reese, false), Groove::Breakbeat, false, 52, NIGHT_COURIER),
-    SongSpec { feel: Feel::Triple, key_lift: 1, ..spec("tin-carousel", "Tin Carousel", 124, 12, 32, Scale::Dorian, CAROUSEL, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Carousel, true, 62, TIN_CAROUSEL) },
+    SongSpec { tempo_changes: &[(WIND_SHIFT, 140_000)], key_lift: 2, ..spec("second-wind", "Second Wind", 105, 10, 38, Scale::Major, WIND, (Instr::Lead, Instr::Clap, Instr::Bass, true), Groove::Straight, true, 18, SECOND_WIND) },
+    spec("night-courier", "Night Courier", 174, 11, 30, Scale::Minor, COURIER, (Instr::Bell, Instr::Snare, Instr::Reese, false), Groove::Breakbeat, false, 20, NIGHT_COURIER),
+    SongSpec { feel: Feel::Triple, key_lift: 1, ..spec("tin-carousel", "Tin Carousel", 124, 12, 32, Scale::Dorian, CAROUSEL, (Instr::Bell, Instr::Snare, Instr::Bass, true), Groove::Carousel, true, 22, TIN_CAROUSEL) },
 ];
 
 /// Metronome clicks for calibration (`pulsefire_core::calibration`): one

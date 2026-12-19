@@ -538,6 +538,32 @@ pub(crate) mod tests {
         assert_eq!(p.record("glasswork", Difficulty::Normal).unwrap().stars, 3, "modifier runs earn stars as usual");
     }
 
+    /// The shipped setlist has no dead end: plain clears on Easy and Normal
+    /// of what is open always open more, and one song too few does not.
+    #[test]
+    fn plain_clears_on_two_difficulties_open_every_song() {
+        let songs = crate::catalogue::songs();
+        let mut p = Profile::default();
+        let mut opened = Vec::new();
+        loop {
+            let next = (0..songs.len()).find(|&i| {
+                !songs[i].tutorial && song_unlocked(&p, &songs[i]) && p.record(songs[i].id, Difficulty::Normal).is_none()
+            });
+            let Some(i) = next else { break };
+            for d in [Difficulty::Easy, Difficulty::Normal] {
+                let out = record_result(&mut p, &songs, &run(i, d, Grade::B, 1_000, false));
+                assert_eq!(out.stars_gained, 1);
+                opened.extend(out.songs_unlocked);
+            }
+        }
+        let shut: Vec<&str> = songs.iter().filter(|s| !song_unlocked(&p, s)).map(|s| s.id).collect();
+        assert!(shut.is_empty(), "stuck at {} stars without {shut:?}", p.total_stars());
+        // Each song arrives as its own event, in setlist order.
+        assert!(opened.windows(2).all(|w| w[0] < w[1]), "{opened:?}");
+        // One plain clear of each song is not enough for the last ones.
+        assert!(songs.iter().filter(|s| !s.tutorial).count() < songs.iter().map(|s| s.unlock_stars as usize).max().unwrap());
+    }
+
     #[test]
     fn stars_table() {
         assert_eq!(stars_for(Grade::F, false), 0);
