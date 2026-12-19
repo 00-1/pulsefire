@@ -915,6 +915,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
             Species::Tadpole | Species::Dragonfly | Species::Boatman | Species::Bullfrog => pulsefire_game::catalogue::theme("lantern-drift"),
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => pulsefire_game::catalogue::theme("copper-circuit"),
             Species::Anglerfish | Species::Squid | Species::SeaTurtle | Species::Pufferfish => pulsefire_game::catalogue::theme("undertow"),
+            Species::Semaphore | Species::Boiler | Species::Flywheel | Species::Locomotive => pulsefire_game::catalogue::theme("parallax-engine"),
             _ => k as u8,
         };
         enemies::draw(&mut scene, s, &Stance {
@@ -948,6 +949,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
     let paddy = pulsefire::app::view_of(&mono, "lantern-drift");
     let circuit = pulsefire::app::view_of(&mono, "copper-circuit");
     let undertow = pulsefire::app::view_of(&mono, "undertow");
+    let railway = pulsefire::app::view_of(&mono, "parallax-engine");
     let mut still = paddy;
     still.reduce_motion = true;
     for (name, secs, hits, view) in [
@@ -960,6 +962,9 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("copper-circuit-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..circuit }),
         ("undertow-mono", 1.0, 0, undertow),
         ("undertow-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..undertow }),
+        ("parallax-engine-lift", 0.875, 0, railway),
+        ("parallax-engine-mono", 1.0, 0, railway),
+        ("parallax-engine-still", 1.0, 0, pulsefire::game::View { reduce_motion: true, ..railway }),
     ] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = view;
@@ -1013,6 +1018,7 @@ fn enemy_gallery(cam: &mut Camera, out: &Path) {
         ("lantern-drift", "fight", -4000), ("lantern-drift", "dead", 180),
         ("copper-circuit", "fight", -4000), ("copper-circuit", "dead", 180),
         ("undertow", "fight", -4000), ("undertow", "dead", 180),
+        ("parallax-engine", "fight", -4000), ("parallax-engine", "dead", 180),
     ] {
         let spec = find(id).expect("song");
         let song = Song::generate(spec);
