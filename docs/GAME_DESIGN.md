@@ -466,6 +466,10 @@ All feedback is launched from the shot or judgement event in the same tick. SFX 
 | Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
 | Mine hit | Bitcrushed noise crunch, 150 ms | 80 ms / 1.00 | Purple voxels and shockwave, brief arena desaturation (not on reduced-motion) |
 | Hold tick | Quiet filtered pulse on 1/8 | 8 ms / 0.35 per tick | Beam brightens and the ray locks to its centre visually |
+| Hold kept to the end | The Perfect ring, quieter | 20 ms / 0.80 | 12 voxels of its colour |
+| Hold broken | The Miss sweep | 35 ms / 0.40, holding hand | Grey blocks crumble where the beam was held |
+| Twin, first half | The Great sound, −5 dB | 15 ms / 0.50 | 12 voxels of its colour. The grade comes with the second half, felt in both hands |
+| Combo of 25 or more lost | The Miss sweep again, louder | 45 ms / 0.60, both hands | Combo counter drops |
 | Combo 25 / 50 / 100 / every 100 | Pitched accent arpeggio (3 notes, in key) | 3 × 12 ms / 0.6 | Combo counter swells, accent ring on the strike shell |
 | Life under 25% | The music closes in: a low-pass from 18 kHz down to 2.5 kHz with the life left. Feedback and obstacle cues stay clear | Under 20%, a heartbeat on every beat, both hands: 30 ms / 0.25, left out where a hit is still being felt | The life bar turns red |
 | Life back over 25% (after being under 20%) | A rising fifth in the song's key, 200 ms | none | The life bar turns green |
