@@ -4,39 +4,52 @@ Nothing has run on a headset yet. **A alone is useful.** Stop if you feel unstea
 
 ## Before launch
 
-1. [Install a green main APK](../README.md#install). Save the run ID. If the key differs, stop. Uninstalling erases progress.
-2. Use built-in speakers. Start this on the computer and leave it running in a fresh folder.
+1. [Install a green main APK](../README.md#install). Keep the run ID. Key mismatch? Stop. Uninstalling wipes saves.
+2. Use built-in speakers. On the computer, leave this running in a fresh folder.
 
 ```
 adb logcat -T 1 -s pulsefire > pf-session.log
 ```
 
-## A · Play twice
+## A1 · First launch
 
-1. Clear room to lean and duck. **Launch** facing away from your usual forward. The first panel (STAND / SIT) should face you. Both eyes and sound working? If the title opens instead, pick an unused PLAYER slot.
-   - Follow the panels: STAND or SIT → tap the clicks → ACCEPT → lessons (hit SHOOT; in DODGE follow the white arrow) → PLAY. Did you ever not know what to do? First confusing lesson? Was the first song too easy or too hard?
-   - Then SONGS → B → title. One controller? Choose SKIP instead.
-2. **CALIBRATE** with PULL on AUTO.
-   - AUDIO → START. Tap each click → ACCEPT.
-   - VISUAL → START. Tap each flash → ACCEPT.
-   - No ACCEPT? RETRY. Still stuck? Note the error.
-   - CHECK → START. Shoot eight. Under four hits? AGAIN.
-   - Note AVG and HITS **before** SHIFT. After a change, try AGAIN.
-   - DONE → note INPUT and VISUAL → DONE.
-3. **SETTINGS → COMFORT**. PERFORMANCE HUD on, REFRESH 90. SEATED skips ducks. OBSTACLES OFF skips DODGE.
-   - One controller? Set INPUT → DOMINANT HAND.
-4. One controller only: **1 HAND L** or **1 HAND R** on the title.
-   - **LEFT LOST / RIGHT LOST** at any time? Wake that controller → warning clears → RESUME.
-5. **PLAY → Ember Relay → NORMAL**. For one controller, also cycle MOD to **1 HAND**. Low targets visible? Sound, flash and vibration together?
-6. **REFRESH 120**. Repeat A5. Any stutters? Return to 90. Check actual rates in the log.
+Clear space. Launch facing sideways. Panel facing you? Both eyes and sound OK?
+
+- Title? Choose an unused PLAYER.
+- One controller? SKIP → A2.
+- STAND or SIT → tap clicks → ACCEPT. No clicks? Note it.
+- DODGE → follow the white arrow. First confusing lesson?
+- PLAY → Glasswork Easy. Too easy or hard? SONGS → B/Y.
+
+## A2 · CALIBRATE (PULL on AUTO)
+
+NO AUDIO? Press it on the title, or RETRY in calibration or SETTINGS → AUDIO. If still silent, send the log.
+
+1. AUDIO → START → tap clicks → ACCEPT.
+2. VISUAL → START → tap flashes → ACCEPT. No ACCEPT on either test? RETRY once, then note the error.
+3. CHECK → START → shoot eight. Under four hits? AGAIN. Record AVG and HITS **before SHIFT**. Changed it? AGAIN.
+4. DONE → record INPUT and VISUAL → DONE.
+
+## A3 · One controller only
+
+SETTINGS → INPUT → DOMINANT HAND. Title → **1 HAND L/R** for lessons. Songs → **MOD → 1 HAND**.
+
+## A4 · Compare rates
+
+1. SETTINGS → COMFORT → PERFORMANCE HUD on, REFRESH 90.
+2. PLAY → Ember Relay → NORMAL. Play through. Low targets clear? Flash, sound and vibration together?
+3. REFRESH 120. Replay. Stutters? Restore 90.
+
+LEFT LOST / RIGHT LOST? Wake it → warning clears → release trigger → RESUME.
 
 ## B · Headphones if available
 
-USB-C, then Bluetooth. Start each song on speakers.
+USB-C then Bluetooth. Start each on speakers.
 
-1. Connect mid-song. Expect a pause. For a new output look for NEW AUDIO before calibrating. **CALIBRATE ends the run.**
-2. Note the output. Repeat A2 via SETTINGS → AUDIO, then A5. Do rings close on the beat you hear?
-3. Disconnect → RESUME on speakers. Reconnect → RESUME on headphones. Both should pause and restore offsets without NEW AUDIO.
+1. Connect mid-song. Pause + NEW AUDIO on first connection? **CALIBRATE ends the run.**
+2. Repeat A2 (also via SETTINGS → AUDIO).
+3. Play a full song. Do rings close on the beat you hear?
+4. Start another song. Disconnect → RESUME. Reconnect → RESUME. Both pause and restore offsets without NEW AUDIO?
 
 ## Send back
 
