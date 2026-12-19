@@ -4733,8 +4733,10 @@ mod tests {
         assert!(saved.poses.windows(2).all(|w| (960..=1600).contains(&(w[1].frame - w[0].frame))));
         let xs: Vec<f32> = saved.poses.iter().map(|p| p.hands[0].expect("tracked").pos.x).collect();
         assert!(xs.iter().all(|x| (0.099..=0.301).contains(x)) && xs.iter().any(|x| *x < 0.15) && xs.iter().any(|x| *x > 0.25));
-        // The head is recorded with every sample.
-        assert!(saved.poses.iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
+        // The head is recorded with every sample. The first is from the START
+        // press, held until the clock came, before the player looked right.
+        assert!(saved.poses[0].head.is_some_and(|h| h.rot[1].abs() < 1e-3));
+        assert!(saved.poses[1..].iter().all(|p| p.head.is_some_and(|h| (h.pos.y - 1.6).abs() < 1e-3 && (h.rot[1] - look[1]).abs() < 1e-3)));
         rig.head_rot = math::QUAT_ID; // the viewer looks straight ahead
         let gaze_at = [7.5 * 0.35f32.sin(), 1.6, -7.5 * 0.35f32.cos()];
         let mut gazes = 0;
