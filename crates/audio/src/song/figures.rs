@@ -64,7 +64,7 @@ const DANCES: [Dance; 13] = [
     // Lanterns rise slowly.
     moves_like("lantern-drift", &[(Unison, 3), (Ladder, 1), (Fan, 1), (Sweep, 2)], 1.0, 0.5, [1.4, 0.8, 1.0, 1.0]),
     // Circuits: corners and switches.
-    moves_like("copper-circuit", &[(Square, 2), (Seesaw, 1), (Unison, 1), (Chase, 1)], 1.0, 0.0, [1.0, 1.0, 1.0, 1.4]),
+    moves_like("copper-circuit", &[(Square, 2), (Seesaw, 1), (Chase, 1), (Unison, 1)], 1.0, 0.0, [1.0, 1.0, 1.0, 1.4]),
     // Pulled along the floor.
     moves_like("undertow", &[(Unison, 2), (Sweep, 2), (Wheel, 1)], 1.2, -0.5, [1.2, 1.0, 1.0, 1.0]),
     // Layers passing each other.
