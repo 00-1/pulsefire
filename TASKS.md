@@ -128,6 +128,12 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner on headset: lean past a wall and duck a beam. Does the rush tell you when without covering the hits, and is it too loud in a drop? The level is `RUSH_GAIN` (0.4) in `quest/src/obstacle_audio.rs`. ([report](docs/cloud/gunship-audio-20261220-0038.md))
+- [ ] Holders of `sim/src/mix.rs`: add a `("obstacle rush", Sfx::Rush, 0.4)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0038.md))
+- [ ] docs lane: GAME_DESIGN §8 / Obstacles: "In the last beat a wall or beam is heard closing in, from the side it blocks, ending as it reaches you; a beam's buzz climbs into its overhead whoosh." ([report](docs/cloud/gunship-audio-20261220-0038.md))
+- [ ] Owner on headset or by ear (pass F1): does Lantern Drift's drop descant lift the long bell notes, or does it crowd them? Change the velocities in `audio/src/song/lantern.rs`, or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0038.md))
+- [ ] docs lane: GAME_DESIGN §2, Sustain beam row: add "; held, each joint the cursor swallows sheds a few flakes back over the traced path (`quest/src/game/gnaw.rs`)". ([report](docs/cloud/enemies1-20261220-0042.md))
+- [ ] Owner, at the headset: check that the flakes from a held hold never hide the cursor or the path ahead. Tune `BACK`, `SIDE` and `SIZE` in `debris/flake.rs`. ([report](docs/cloud/enemies1-20261220-0042.md))
 - [ ] Review owner: N14 (suspected, shown not to happen; now guarded by `game/one_window.rs`) and N8 of the 00:15 review can be closed once this lands. ([report](docs/cloud/obstacles-20261220-0032.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `(36, "band-rest"), (96, "band-drop")` to the `"moth-parade"` bank row in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261220-0038.md))
 - [ ] docs lane: add to GAME_DESIGN "Words fade in steps": "A shed armour plate's steel and rivets lose their glow in four flat shares, the steel a dither ahead of the rivets, while it shrinks smoothly." ([report](docs/cloud/dither-20261220-0038.md))
