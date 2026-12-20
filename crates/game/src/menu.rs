@@ -2350,6 +2350,7 @@ mod tests {
     mod difficulty;
     mod grade;
     mod held;
+    mod medal_goals;
     mod practice_reset;
     mod presses;
     mod edge;

@@ -4,7 +4,7 @@
 use crate::aim::AimPlot;
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::rating::rate;
-use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, BLASTERS, BLASTER_TOUR, BLASTER_TOUR_LEAST, SHELLS, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS, TRACER_TOUR};
+use crate::profile::{Key, Profile, Record, ARENAS, ARENA_MISSIONS, ARENA_PURE, BLASTERS, BLASTER_MEDAL, BLASTER_MEDAL_COUNT, BLASTER_TOUR, BLASTER_TOUR_LEAST, SHELLS, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS, TRACER_TOUR};
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind, Shape};
 use pulsefire_core::score::{Grade, ScoreState};
 
@@ -262,6 +262,9 @@ pub fn blaster_unlocked(p: &Profile, i: usize) -> bool {
     if i == BLASTER_TOUR {
         return p.tour_cleared_on(BLASTER_TOUR_LEAST);
     }
+    if i == BLASTER_MEDAL {
+        return p.total_medals() >= BLASTER_MEDAL_COUNT;
+    }
     BLASTERS.get(i).is_some_and(|b| p.total_stars() >= b.1)
 }
 
@@ -316,7 +319,7 @@ pub struct Progress {
     pub tracers_unlocked: Vec<usize>,
     /// Indices into SHELLS reached by star or mission milestones.
     pub shells_unlocked: Vec<usize>,
-    /// Indices into BLASTERS reached by star milestones.
+    /// Indices into BLASTERS reached by star or medal milestones.
     pub blasters_unlocked: Vec<usize>,
     /// Indices into ARENAS reached by star or mission milestones.
     pub arenas_unlocked: Vec<usize>,
@@ -338,6 +341,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
     let before_expert = difficulty_unlocked(p, song, Difficulty::Expert);
     let before_fc = song_fc(p, song.id);
     let before_medal_tracer = tracer_unlocked(p, TRACER_MEDAL);
+    let before_medal_blaster = blaster_unlocked(p, BLASTER_MEDAL);
     let stars = stars_for(r.grade, r.flagged());
     let fresh = Record {
         difficulty: r.difficulty,
@@ -387,7 +391,12 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
             })
             .collect(),
         shells_unlocked: (0..SHELLS.len()).filter(|&i| SHELLS[i].1 > before_stars && SHELLS[i].1 <= after).collect(),
-        blasters_unlocked: (0..BLASTERS.len()).filter(|&i| BLASTERS[i].1 > before_stars && BLASTERS[i].1 <= after).collect(),
+        blasters_unlocked: (0..BLASTERS.len())
+            .filter(|&i| match i {
+                BLASTER_MEDAL => !before_medal_blaster && blaster_unlocked(p, i),
+                _ => BLASTERS[i].1 > before_stars && BLASTERS[i].1 <= after,
+            })
+            .collect(),
         arenas_unlocked: (0..ARENAS.len())
             .filter(|&i| i != ARENA_PURE && ARENAS[i].1 > before_stars && ARENAS[i].1 <= after)
             .collect(),

@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_MISSIONS, ARENA_PURE, BLASTER_TOUR, BLASTER_TOUR_LEAST, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
+use crate::profile::{ARENA_MISSIONS, ARENA_PURE, BLASTER_MEDAL, BLASTER_MEDAL_COUNT, BLASTER_TOUR, BLASTER_TOUR_LEAST, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
 
 const W: f32 = 2.16;
 /// Per column: its setting, name, left edge and the width of its buttons,
@@ -80,7 +80,11 @@ impl FrontEnd {
                 .iter()
                 .enumerate()
                 .map(|(i, &(name, n))| {
-                    let need = if i == BLASTER_TOUR { (Some(Icon::Tour), String::new()) } else { stars(n) };
+                    let need = match i {
+                        BLASTER_TOUR => (Some(Icon::Tour), String::new()),
+                        BLASTER_MEDAL => (Some(Icon::Medal), BLASTER_MEDAL_COUNT.to_string()),
+                        _ => stars(n),
+                    };
                     (name, None, progress::blaster_unlocked(p, i), need)
                 })
                 .collect(),

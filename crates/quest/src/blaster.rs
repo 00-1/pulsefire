@@ -28,7 +28,7 @@ const DARK: [f32; 3] = [0.09, 0.10, 0.14];
 const LIGHT: [f32; 3] = [0.2, 0.22, 0.28];
 
 /// In the order of `profile::BLASTERS`.
-pub const MODELS: [Model; 7] = [
+pub const MODELS: [Model; 8] = [
     // PULSE
     Model {
         middle: [
@@ -210,6 +210,32 @@ pub const MODELS: [Model; 7] = [
         dark: DARK,
         light: [0.17, 0.20, 0.27],
         trim: [0.36, 0.62, 0.78],
+    },
+    // LAUREL: a wreath of leaves swept back along the barrel, for 40 medals.
+    Model {
+        middle: [
+            b"          d    ",
+            b"         dwwww ",
+            b"cccccccccwwwwww",
+            b"         wwwwww",
+            b"         dwwww ",
+            b"           ww  ",
+            b"          dww  ",
+            b"           www ",
+        ],
+        sides: [
+            b" tt  tt  t   m ",
+            b"  tt  tt tdwww ",
+            b"          wwwww",
+            b"  tt  tt twssss",
+            b" tt  tt  t www ",
+            b"           ww  ",
+            b"           ww  ",
+            b"           www ",
+        ],
+        dark: [0.10, 0.10, 0.08],
+        light: [0.24, 0.22, 0.15],
+        trim: [0.62, 0.56, 0.20],
     },
 ];
 

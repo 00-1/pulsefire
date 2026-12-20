@@ -1,7 +1,7 @@
 //! Stars and unlocks on the results panel.
 
 use super::{modifier_look, ui, Act, Align, FrontEnd, Icon, Layout, Progress, ARENAS, BLASTERS, SHELLS, TRACER_COLOURS};
-use crate::profile::{ARENA_MISSIONS, SHELL_MISSIONS};
+use crate::profile::{ARENA_MISSIONS, BLASTER_MEDAL, BLASTER_MEDAL_COUNT, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT};
 
 /// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
 /// SMALL_PX) fit between the timing line and the offset button.
@@ -119,16 +119,32 @@ impl FrontEnd {
             return;
         }
         let stars = self.next_goal();
-        // Stars lead when the run earned some; a run that only met missions
-        // names what the missions open next.
-        let missions = (prog.missions != 0 && (prog.stars_gained == 0 || stars.is_none())).then(|| self.next_mission_goal()).flatten();
-        if let Some((what, n)) = missions {
-            // "@n", the missions' spark, then the reward, centred as one.
+        // Stars lead when the run earned some; a run that only won a medal
+        // or met missions names what medals or missions open next.
+        let other = prog.stars_gained == 0 || stars.is_none();
+        let medals = (prog.medal.is_some() && other).then(|| self.next_medal_goal()).flatten().map(|g| (g, Icon::Medal));
+        let missions = || (prog.missions != 0 && other).then(|| self.next_mission_goal()).flatten().map(|g| (g, Icon::Spark));
+        if let Some(((what, n), icon)) = medals.or_else(missions) {
+            // "@n", the medal or the missions' spark, then the reward,
+            // centred as one.
             let head = format!("@{n}");
-            goal_line(l, &head, Icon::Spark, &what, -goal_width(&head, &what) / 2.0, y);
+            goal_line(l, &head, icon, &what, -goal_width(&head, &what) / 2.0, y);
         } else if let Some((what, n)) = stars {
             l.label(format!("@{n} *  {what}"), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
         }
+    }
+
+    /// The next reward that modifier medals open (ROSE, then LAUREL), and
+    /// how many medals are still missing for it. Same runs as the star goal.
+    fn next_medal_goal(&self) -> Option<(String, u32)> {
+        let (r, _) = self.result.as_ref()?;
+        if self.songs[r.song].tutorial || self.estimated_run || self.tour_run.is_some() {
+            return None;
+        }
+        let total = self.profile.total_medals();
+        let goals = [(format!("TRACER {}", TRACER_COLOURS[TRACER_MEDAL].0), TRACER_MEDAL_COUNT), (format!("BLASTER {}", BLASTERS[BLASTER_MEDAL].0), BLASTER_MEDAL_COUNT)];
+        let (what, n) = goals.into_iter().find(|g| g.1 > total)?;
+        Some((what, n - total))
     }
 
     /// The next arena or shell that missions open, and how many missions

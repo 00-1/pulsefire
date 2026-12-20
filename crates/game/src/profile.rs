@@ -353,11 +353,16 @@ pub const SHELL_ENDLESS_RUNS: [(usize, u32); 2] = [(SHELL_ENDLESS, SHELL_ENDLESS
 /// Gun models (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. Most open past the last arena: the setlist holds 144 stars. The
 /// models are in `quest/src/blaster.rs`. Drawing only: they all aim alike.
-pub const BLASTERS: [(&str, u32); 7] = [("PULSE", 0), ("DRUM", 12), ("RAIL", 35), ("CAGE", 75), ("FANG", 100), ("DRAGON", 130), ("HELIX", u32::MAX)];
+pub const BLASTERS: [(&str, u32); 8] =
+    [("PULSE", 0), ("DRUM", 12), ("RAIL", 35), ("CAGE", 75), ("FANG", 100), ("DRAGON", 130), ("HELIX", u32::MAX), ("LAUREL", u32::MAX)];
 /// Index of the blaster a whole tour on [`BLASTER_TOUR_LEAST`] or harder
 /// opens, without aim assist: a goal for strong players after MINT.
 pub const BLASTER_TOUR: usize = 6;
 pub const BLASTER_TOUR_LEAST: Difficulty = Difficulty::Hard;
+/// Index of the blaster that [`BLASTER_MEDAL_COUNT`] modifier medals open:
+/// a second medal goal after ROSE's [`TRACER_MEDAL_COUNT`], of 192.
+pub const BLASTER_MEDAL: usize = 7;
+pub const BLASTER_MEDAL_COUNT: u32 = 40;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
