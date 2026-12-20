@@ -129,6 +129,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner/harvester: in TASKS.md, tick off the "Redo cloud patch … docs-khKvBsKx" line, the sim lane's "§4 Who gets through … OBSTACLES LOW" line and the menus lane's "§7 Menus … pushed out past < or >" line. Also apply the tick-offs listed in [docs-20261220-0147](docs/cloud/docs-20261220-0147.md), which are now on main through this patch. ([report](docs/cloud/docs-20261220-0207.md))
+- [ ] docs lane: add to GAME_DESIGN "Words fade in steps": "A full Overdrive charge beats in four flat lights from 1.0 to 0.55, odd blocks a dither ahead of even ones and the letter (`charge_tone`)." ([report](docs/cloud/dither-20261220-0202.md))
 - [ ] lane docs: GAME_DESIGN §10 can say that the `perf song` line ends with the compositor's dropped frames (`comp dropped samples/rise/sum`) when the runtime reports them. ([report](docs/cloud/emulator-20261220-0215c.md))
 - [ ] docs lane: the GAME_DESIGN wording above (§2 Swoops, §7 item 11). ([report](docs/cloud/tutorial-20261220-0147.md))
 - [ ] docs lane: add the GAME_DESIGN.md §7 sentence above. ([report](docs/cloud/progression-20261220-0215.md))
