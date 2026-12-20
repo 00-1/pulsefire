@@ -12,6 +12,7 @@ use core::f32::consts::{FRAC_PI_4, TAU};
 use pulsefire_core::knobs::{self, Knob};
 
 mod overhead;
+pub mod thump;
 
 /// Music instruments driven by the sequencer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

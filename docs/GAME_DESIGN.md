@@ -791,6 +791,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 **Feedback never masks the beat:**
 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
+* **One exception: hits and shots have a body** (`audio/src/synth/thump.rs`). Under each lies a 25 ms sine that falls fast, like the start of a kick drum: for a hit to its own note a few octaves down, heavier for a Perfect than a Good. It is added after the filter. Each kind sounds one at a time, so a twin is no heavier than a single. The sim fails if one comes within 6 dB of the quietest kick with its LAB knob all the way up.
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Ordinary feedback tails last at most 120 ms or one sixteenth note, whichever is shorter. Mines, combo accents, recovery, failure and the boss entrance keep their own lengths.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.
@@ -820,7 +821,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 * The beat sun is cut into seven bars of light that flare on the accents. It stands behind the middle lanes, so it has no outline that could pass for a timing ring.
 * Breaks and outros dim the sky, beat sun and land.
-* In the four bars before a drop, rings close onto the beat sun every bar, then every half bar, then every beat. The last beat goes dark.
+* In the four bars before a drop, the beat sun's bars fill with light from the bottom up. The last beat goes dark. No ring closes there: that would say “shoot now”.
 * A drop opens with a wave across the valley and light beams in the song's accent colour. The multiplier lights them: one pair at x1, up to four at x8. Losing the combo puts them out. The last drop is brighter.
 * Beams are dim, additive, 32 m away and outside the target field (a test checks this), and they flash only on salience-3 accents.
 * MIDNIGHT shows it at 30%. Reduce motion turns it off.

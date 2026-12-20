@@ -15,6 +15,7 @@ use pulsefire_audio::mixer::FrameEvent;
 use pulsefire_audio::queue::SfxCmd;
 use pulsefire_audio::song::{Section, MUSIC_LUFS};
 use pulsefire_audio::synth::{Charge, Gunship, Instr, ObstacleCue, Patch, Sfx};
+use pulsefire_core::knobs::{self, Knob};
 use pulsefire_core::tempo::PPQ;
 use std::f64::consts::PI;
 use std::fmt::Write;
@@ -258,9 +259,29 @@ fn is_drum(e: &pulsefire_audio::mixer::FrameEvent) -> bool {
     matches!(e.patch, Patch::Instr(Instr::Kick | Instr::Snare | Instr::Clap | Instr::Hat | Instr::OpenHat))
 }
 
-/// Sample peak (dBFS) of the drums alone over the song's drops, trim applied.
-fn drum_peak_db(spec: &pulsefire_audio::SongSpec, song: &Song) -> f64 {
-    let drums: Vec<_> = song.compile(RATE).into_iter().filter(is_drum).collect();
+fn is_kick(e: &pulsefire_audio::mixer::FrameEvent) -> bool {
+    matches!(e.patch, Patch::Instr(Instr::Kick))
+}
+
+/// Sample peak (dBFS) of the thump under `sfx` alone, its knob all the way up.
+fn thump_peak_db(sfx: Sfx, gain: f32, knob: Knob) -> f64 {
+    let was = knobs::get(knob);
+    let [without, with] = [0.0, knob.spec().hi].map(|level| {
+        knobs::set(knob, level);
+        let queue = Arc::new(SfxQueue::new());
+        queue.push(SfxCmd { sfx, pan: 0.0, gain, variant: 7 });
+        let mut buf = vec![0.0f32; 2 * STEP * 5];
+        Mixer::new(RATE, queue).render(&mut buf);
+        buf
+    });
+    knobs::set(knob, was);
+    peak_db(&with.iter().zip(&without).map(|(a, b)| a - b).collect::<Vec<_>>())
+}
+
+/// Sample peak (dBFS) of the `keep` events alone over the song's drops, trim
+/// applied.
+fn drop_peak_db(spec: &pulsefire_audio::SongSpec, song: &Song, keep: fn(&FrameEvent) -> bool) -> f64 {
+    let drums: Vec<_> = song.compile(RATE).into_iter().filter(keep).collect();
     let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
     mixer.load(Arc::from(drums), 0);
     mixer.set_delay(song.delay_secs());
@@ -335,7 +356,7 @@ pub fn append(report: &mut String) -> Vec<String> {
                 frame += n;
             }
         }
-        let drums = drum_peak_db(&spec, &song);
+        let drums = [drop_peak_db(&spec, &song, is_drum), drop_peak_db(&spec, &song, is_kick)];
         (spec, all, drop, drums, each, verse)
     }) {
         if let [first, .., last] = &each[..] {
@@ -423,7 +444,7 @@ pub fn append(report: &mut String) -> Vec<String> {
     for (name, gain, mixer) in feedback.chain(warnings) {
         let (fb, peak) = feedback_bands(mixer);
         // GAME_DESIGN §8: the SFX bus peaks at least 6 dB below the drum bus.
-        let (quiet_drums, drum_peak) = drops.iter().map(|d| (d.0, d.2)).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let (quiet_drums, drum_peak) = drops.iter().map(|d| (d.0, d.2[0])).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
         let under = peak - drum_peak;
         // Margin per band against the loudest song's drop in that band.
         let per_song: Vec<(&str, [f64; 4])> = drops.iter().map(|(t, d, _)| (*t, std::array::from_fn(|b| fb[b] - d[b]))).collect();
@@ -442,6 +463,16 @@ pub fn append(report: &mut String) -> Vec<String> {
             worst_band.map(|m| format!("{m:+.1}")).join(" | "),
             if under > -6.0 { " (over)" } else { "" }
         );
+    }
+
+    let (soft, kick) = drops.iter().map(|d| (d.0, d.2[1])).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    let _ = writeln!(report, "\nThe low thump under a hit and a shot, knob all the way up, against the quietest kick ({soft}); CI fails above -6 dB:\n");
+    for (name, sfx, gain, knob) in [("perfect", Sfx::HitPerfect, 1.0, Knob::HitThump), ("shot", Sfx::Shot, 1.0, Knob::ShotThump)] {
+        let under = thump_peak_db(sfx, gain, knob) - kick;
+        let _ = writeln!(report, "* {name}: {under:+.1} dB");
+        if under > -6.0 {
+            failures.push(format!("the {name}'s thump peaks {under:+.1} dB from the kick of {soft}, not -6"));
+        }
     }
     failures
 }
