@@ -37,6 +37,7 @@ mod startle;
 mod cower;
 mod topple;
 mod torn;
+mod turn_away;
 pub(crate) mod swoop;
 
 pub(crate) use listener::Listener;
@@ -676,6 +677,8 @@ pub struct Play {
     heads: AimQueue,
     /// Last display frame visited inside a dodge window, across pause rewinds.
     head_through: i64,
+    /// Last drawn frame checked for gunships turning away, across rewinds.
+    turned_through: i64,
     /// Obstacles for feedback: decided as they pass. The judge's own decide
     /// the score from the same samples a little later.
     dodge: Tracker,
@@ -817,6 +820,7 @@ impl Play {
             aims: [AimQueue::default(); 2],
             heads: AimQueue::default(),
             head_through: i64::MIN,
+            turned_through: i64::MIN,
             dodge: Tracker::default(),
             clearance: clearance::Clearance::default(),
             rest: rest::Rest::default(),

@@ -16,6 +16,7 @@ impl Play {
         self.dodge = self.judge.obstacles().clone();
         self.clearance = Default::default();
         self.head_through = i64::MIN;
+        self.turned_through = i64::MIN;
         self.heads = AimQueue::default();
     }
 
@@ -28,6 +29,7 @@ impl Play {
     /// As `head_input`, with the head's turn: a wall, beam or slug judges
     /// the eyes or the head as if level, whichever is clearer (`neck`).
     pub fn head_pose_input(&mut self, now: i64, frame: i64, head: Option<([f32; 3], Quat)>, t: f64, cues: &mut Vec<Cue>) {
+        self.gunships_turning(frame, cues);
         let hold = self.rest_holds(frame);
         self.rest.follow(head.map(|(p, r)| Head::new(p, r, self.judge.arena.head)), t, hold);
         let head = self.rest.head(self.dodge.current()).map(|h| h + self.judge.arena.head);
