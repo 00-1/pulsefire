@@ -47,6 +47,12 @@ impl FrontEnd {
         self.guided && self.profile.tours.is_empty() && !self.profile.records.iter().any(|(_, r)| r.grade != Grade::F || r.stars > 0)
     }
 
+    /// Host: health running out does not end this song. Until a first song
+    /// is cleared, an Easy one becomes No-Fail there instead.
+    pub fn spares(&self, d: Difficulty) -> bool {
+        d == Difficulty::Easy && self.early()
+    }
+
     /// The difficulty played most, the harder of two equals. Easy at first.
     fn usual_difficulty(&self) -> Difficulty {
         let plays = |d| self.profile.records.iter().filter(|(_, r)| r.difficulty == d).map(|(_, r)| u64::from(r.plays)).sum::<u64>();
@@ -449,11 +455,13 @@ mod tests {
     fn a_clear_on_no_fail_grows_the_title_whatever_came_first() {
         for order in [[false, true], [true, false]] {
             let mut d = guided();
+            assert!(d.fe.spares(Difficulty::Easy) && !d.fe.spares(Difficulty::Normal));
             for no_fail in order {
                 let grade = if no_fail { Grade::B } else { Grade::F };
                 d.fe.song_finished(run(1, Difficulty::Easy, grade, if no_fail { 400 } else { 500 }, no_fail), &mut Vec::new());
             }
             assert!(!d.fe.early(), "no-fail first: {}", order[0]);
+            assert!(!d.fe.spares(Difficulty::Easy));
             // The same from the save.
             let mut again = Driver::new();
             again.fe.profile = Profile::parse(&d.fe.profile.to_text()).unwrap();

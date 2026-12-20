@@ -1234,7 +1234,12 @@ impl Play {
             }
             let (combo, mult, points) = (self.score.combo, self.score.multiplier(), self.score.score);
             let (charged, spent) = (self.score.charged(), self.score.overdrives);
+            let free = self.score.no_fail;
             self.score_part(&o);
+            if self.score.no_fail && !free {
+                // Spared: the replay says so too, or it would end here.
+                self.set_no_fail(true);
+            }
             if o.part == Part::Overdrive {
                 if self.score.overdrives > spent {
                     self.overdrive_feels(false, cues);

@@ -185,6 +185,16 @@ Pips, splitter shards and extra armour hits apply half the listed note change. A
 
 **No-Fail** is a song-select modifier. Health is shown but clamped at 1. The score is saved with a "NF" badge and earns at most 1 star (a clear). Practice tempo (§10) saves no score.
 
+**The first song cannot throw a player out.** Until a new player has cleared a song, an Easy run that reaches 0 health becomes a No-Fail run there and plays on (`FrontEnd::spares`). It is saved as NF. A run that never gets to 0 counts in full.
+
+**Who gets through,** by simulated players with five runs of every song (`cargo run --release -p pulsefire-sim -- clears`, 20 Dec, before charter release R3):
+
+| Share of targets hit | Easy | Normal | Hard | Expert |
+| --- | --- | --- | --- | --- |
+| All runs cleared | 76% | 87% | 96% | 98% |
+| Some | 65% (38 of 60) | – | 89% (52 of 60) | 91% (19 of 60) |
+| None | 33% | 67% | 76% | 77% |
+
 ## 5. Difficulties and charts
 
 | | Easy | Normal | Hard | Expert |
@@ -543,7 +553,7 @@ A profile nobody has played on opens a guide instead of the title (`game/src/men
 1. **STAND** or **SIT** sets SEATED. Before choosing, set the dominant hand and optionally turn on **1 HAND** for the lessons and first song. These are the same preferences as SETTINGS > INPUT. **CALM** is REDUCE MOTION, offered before the first ride.
 2. **Clicks** (about 16 s). Skip straight to lessons without calibration support, exact input timing or working audio. ACCEPT sets INPUT from the taps. If its magnitude exceeds 60 ms, set VISUAL to −INPUT, otherwise zero. This estimate lasts until the player measures VISUAL.
 3. **The first lessons**: PULSE, HOLD, TOUGH (armour only), DODGE and a short MIX, all that Easy charts use. The [other lessons](#lessons-before-a-chart) come later.
-4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
+4. **PLAY** on its results starts Glasswork on Easy, which [cannot be failed](#health). After a launch, song select opens on the difficulty played most (Easy at first).
 
 TOUR, DAILY and RECORDS join the title after a first clear; REWARDS is inside RECORDS. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
 

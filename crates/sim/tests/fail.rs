@@ -125,7 +125,8 @@ fn a_failed_one_life_run_replays_to_the_same_end() {
 /// Easy, Normal and Hard chart; Expert is meant to take more, and it fails
 /// about two in three of those (not checked: that is the design's call). A
 /// novice who skips one note in eight and shoots mines fails every Expert
-/// chart. A failed run fails once, where its health first ran out, and on
+/// chart, and about one Easy run in three (`pulsefire-sim clears` has the
+/// whole ladder of players). A failed run fails once, where its health first ran out, and on
 /// a loss: a miss, a mine, a broken hold, or on Hard and Expert a stray.
 #[test]
 fn health_lets_a_good_player_through_and_stops_a_novice_on_expert() {
