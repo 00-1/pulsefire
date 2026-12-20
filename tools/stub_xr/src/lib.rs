@@ -284,6 +284,7 @@ unsafe extern "system" fn create_session(_: sys::Instance, info: *const sys::Ses
     s.lost = None;
     s.wait_fault = None;
     s.lose_at_end = false;
+    s.end_hold = None;
     s.hidden = false;
     s.running = false;
     s.state = SessionState::UNKNOWN;
@@ -335,6 +336,7 @@ unsafe extern "system" fn begin_session(_: sys::Session, info: *const sys::Sessi
 unsafe extern "system" fn end_session(_: sys::Session) -> R {
     let mut s = state();
     alive!(s);
+    s.not_ending("xrEndSession");
     if !s.running {
         s.wrong("end of a session not running");
         return R::ERROR_SESSION_NOT_RUNNING;
@@ -439,6 +441,20 @@ unsafe extern "system" fn begin_frame(_: sys::Session, _: *const sys::FrameBegin
 
 unsafe extern "system" fn end_frame(_: sys::Session, info: *const sys::FrameEndInfo) -> R {
     typed!(info, sys::FrameEndInfo);
+    let hold = {
+        let mut s = state();
+        alive!(s);
+        if (*info).layer_count > 0 { s.end_hold.take() } else { None }
+    };
+    if let Some(ms) = hold {
+        // The game's thread waits in here with its work submitted, while
+        // the script and Android go on: the system may close the app now.
+        log(&format!("injected end frame stall of {ms} ms"));
+        state().holding = true;
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        state().holding = false;
+        log("end frame stall over");
+    }
     let mut s = state();
     alive!(s);
     if s.frame != FrameStep::Begun {

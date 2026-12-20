@@ -78,6 +78,11 @@ pub struct State {
     /// has submitted its GPU work and released the image, where a real
     /// runtime most often reports it.
     pub lose_at_end: bool,
+    /// The next xrEndFrame with a layer is held this many ms inside the
+    /// runtime, once: a compositor slow to take a drawn frame.
+    pub end_hold: Option<u64>,
+    /// An xrEndFrame is being held now.
+    pub holding: bool,
     /// Kept out of sight by the script.
     pub hidden: bool,
     pub gpu: Option<Gpu>,
@@ -159,6 +164,8 @@ impl State {
             lost: None,
             wait_fault: None,
             lose_at_end: false,
+            end_hold: None,
+            holding: false,
             hidden: false,
             gpu: None,
             swapchains: HashMap::new(),
@@ -192,6 +199,14 @@ impl State {
 
     pub fn count(&mut self, what: &'static str) {
         *self.counts.entry(what).or_default() += 1;
+    }
+
+    /// A call the game may not make while its own xrEndFrame is still
+    /// running on another thread: OpenXR asks the caller to keep them apart.
+    pub fn not_ending(&mut self, call: &str) {
+        if self.holding {
+            self.wrong(format!("{call} while a frame is still ending"));
+        }
     }
 
     /// The game did something the specification forbids.

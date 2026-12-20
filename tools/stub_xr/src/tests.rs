@@ -152,62 +152,112 @@ fn a_space_is_found_from_another() {
     assert!((back.orientation.w - 1.0).abs() < 1e-5 && back.position.x.abs() < 1e-5);
 }
 
+/// A running session with one swapchain and space, and a way to end a frame
+/// with or without a layer drawn into it. Left as found afterwards.
+unsafe fn with_frames(test: impl FnOnce(&dyn Fn(bool) -> R)) {
+    let (space, chain) = (9_001, 9_002);
+    {
+        let mut s = state();
+        (s.running, s.state, s.lost, s.frame, s.display) = (true, SessionState::FOCUSED, None, FrameStep::Idle, 0);
+        s.spaces.insert(space, (Place::Stage, sys::Posef::IDENTITY));
+        let out = Default::default();
+        s.swapchains.insert(chain, state::Swapchain { images: vec![], memory: vec![], size: EYE, next: 0, out, last: Some(0) });
+    }
+    let rect = sys::Rect2Di { offset: sys::Offset2Di { x: 0, y: 0 }, extent: sys::Extent2Di { width: 400, height: 420 } };
+    let view = |eye| sys::CompositionLayerProjectionView {
+        ty: sys::CompositionLayerProjectionView::TYPE,
+        next: ptr::null(),
+        pose: sys::Posef::IDENTITY,
+        fov: sys::Fovf { angle_left: -0.8, angle_right: 0.8, angle_up: 0.8, angle_down: -0.8 },
+        sub_image: sys::SwapchainSubImage { swapchain: sys::Swapchain::from_raw(chain), image_rect: rect, image_array_index: eye },
+    };
+    let views = [view(0), view(1)];
+    let layer = sys::CompositionLayerProjection {
+        ty: sys::CompositionLayerProjection::TYPE,
+        next: ptr::null(),
+        layer_flags: sys::CompositionLayerFlags::EMPTY,
+        space: sys::Space::from_raw(space),
+        view_count: 2,
+        views: views.as_ptr(),
+    };
+    let layers = [ptr::from_ref(&layer).cast::<sys::CompositionLayerBaseHeader>()];
+    let end = |drawn: bool| {
+        state().frame = FrameStep::Begun;
+        let info = sys::FrameEndInfo {
+            ty: sys::FrameEndInfo::TYPE,
+            next: ptr::null(),
+            display_time: sys::Time::from_nanos(0),
+            environment_blend_mode: sys::EnvironmentBlendMode::OPAQUE,
+            layer_count: u32::from(drawn),
+            layers: layers.as_ptr(),
+        };
+        end_frame(sys::Session::NULL, &info)
+    };
+    test(&end);
+    let mut s = state();
+    s.spaces.remove(&space);
+    s.swapchains.remove(&chain);
+    (s.running, s.state, s.lost, s.frame, s.end_hold) = (false, SessionState::UNKNOWN, None, FrameStep::Idle, None);
+}
+
 #[test]
 fn a_session_lost_late_goes_as_a_drawn_frame_ends() {
     let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
-        let (space, chain) = (9_001, 9_002);
         let misuse = state().misuse.len();
-        {
-            let mut s = state();
-            (s.running, s.state, s.lost, s.frame, s.display) = (true, SessionState::FOCUSED, None, FrameStep::Idle, 0);
-            s.spaces.insert(space, (Place::Stage, sys::Posef::IDENTITY));
-            let out = Default::default();
-            s.swapchains.insert(chain, state::Swapchain { images: vec![], memory: vec![], size: EYE, next: 0, out, last: Some(0) });
-        }
-        let rect = sys::Rect2Di { offset: sys::Offset2Di { x: 0, y: 0 }, extent: sys::Extent2Di { width: 400, height: 420 } };
-        let view = |eye| sys::CompositionLayerProjectionView {
-            ty: sys::CompositionLayerProjectionView::TYPE,
-            next: ptr::null(),
-            pose: sys::Posef::IDENTITY,
-            fov: sys::Fovf { angle_left: -0.8, angle_right: 0.8, angle_up: 0.8, angle_down: -0.8 },
-            sub_image: sys::SwapchainSubImage { swapchain: sys::Swapchain::from_raw(chain), image_rect: rect, image_array_index: eye },
-        };
-        let views = [view(0), view(1)];
-        let layer = sys::CompositionLayerProjection {
-            ty: sys::CompositionLayerProjection::TYPE,
-            next: ptr::null(),
-            layer_flags: sys::CompositionLayerFlags::EMPTY,
-            space: sys::Space::from_raw(space),
-            view_count: 2,
-            views: views.as_ptr(),
-        };
-        let layers = [ptr::from_ref(&layer).cast::<sys::CompositionLayerBaseHeader>()];
-        let end = |drawn: bool| {
-            state().frame = FrameStep::Begun;
-            let info = sys::FrameEndInfo {
-                ty: sys::FrameEndInfo::TYPE,
-                next: ptr::null(),
-                display_time: sys::Time::from_nanos(0),
-                environment_blend_mode: sys::EnvironmentBlendMode::OPAQUE,
-                layer_count: u32::from(drawn),
-                layers: layers.as_ptr(),
-            };
-            end_frame(sys::Session::NULL, &info)
-        };
-        assert_eq!(end(true), R::SUCCESS);
-        assert_eq!(control::command(&["lose", "late"]).unwrap(), "ok");
-        assert_eq!(state().lost, None, "nothing is lost until a frame ends");
-        // A frame with nothing drawn, as while hidden, submitted no work.
-        assert_eq!(end(false), R::SUCCESS);
-        assert_eq!(end(true), R::ERROR_SESSION_LOST);
-        // Gone for good, and once: the calls after it fail as for any loss.
-        assert_eq!(begin_frame(sys::Session::NULL, ptr::null()), R::ERROR_SESSION_LOST);
-        assert!(!state().lose_at_end);
+        with_frames(|end| {
+            assert_eq!(end(true), R::SUCCESS);
+            assert_eq!(control::command(&["lose", "late"]).unwrap(), "ok");
+            assert_eq!(state().lost, None, "nothing is lost until a frame ends");
+            // A frame with nothing drawn, as while hidden, submitted no work.
+            assert_eq!(end(false), R::SUCCESS);
+            assert_eq!(end(true), R::ERROR_SESSION_LOST);
+            // Gone for good, and once: the calls after it fail as for any loss.
+            assert_eq!(begin_frame(sys::Session::NULL, ptr::null()), R::ERROR_SESSION_LOST);
+            assert!(!state().lose_at_end);
+        });
         assert_eq!(state().misuse.len(), misuse, "{:?}", state().misuse);
-        let mut s = state();
-        s.spaces.remove(&space);
-        s.swapchains.remove(&chain);
-        (s.running, s.state, s.lost, s.frame) = (false, SessionState::UNKNOWN, None, FrameStep::Idle);
+    }
+}
+
+#[test]
+fn a_drawn_frame_held_by_the_runtime_leaves_room_for_a_close() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let misuse = state().misuse.len();
+        with_frames(|end| {
+            assert_eq!(control::command(&["fault", "end", "300"]).unwrap(), "ok");
+            // An empty frame, as while hidden, is not the one held.
+            let t0 = Instant::now();
+            assert_eq!(end(false), R::SUCCESS);
+            assert!(t0.elapsed() < Duration::from_millis(100));
+            assert!(!control::command(&["stats"]).unwrap().contains("\"holding\": true"));
+
+            // While a drawn frame is held, the script and other threads go
+            // on; a teardown from one of them is the game's mistake.
+            let other = std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(100));
+                let seen = control::command(&["stats"]).unwrap().contains("\"holding\": true");
+                gpu::destroy(sys::Swapchain::from_raw(77));
+                seen
+            });
+            let t0 = Instant::now();
+            assert_eq!(end(true), R::SUCCESS);
+            assert!(t0.elapsed() >= Duration::from_millis(300));
+            assert!(other.join().unwrap(), "stats show the frame held");
+            assert!(!state().holding);
+            let wrong: Vec<_> = state().misuse[misuse..].to_vec();
+            assert_eq!(wrong.len(), 1, "{wrong:?}");
+            assert!(wrong[0].contains("xrDestroySwapchain while a frame is still ending"), "{wrong:?}");
+
+            // Once: the next drawn frame ends at once, and nothing is flagged.
+            let t0 = Instant::now();
+            assert_eq!(end(true), R::SUCCESS);
+            assert!(t0.elapsed() < Duration::from_millis(100));
+            gpu::destroy(sys::Swapchain::from_raw(77));
+            assert_eq!(state().misuse.len(), misuse + 1);
+            assert!(control::command(&["fault", "end", "20000"]).is_none(), "longer than any hitch");
+        });
+        state().misuse.truncate(misuse);
     }
 }
