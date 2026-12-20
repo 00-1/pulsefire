@@ -297,7 +297,9 @@ pub enum ChartError {
     Unordered { id: u32 },
     TickRange { id: u32 },
     CellRange { id: u32 },
-    /// Hold duration, burst count/step or path length out of range.
+    /// Hold duration, burst count/step or path length out of range, a hold
+    /// path that does not start on the note's own cell, a mine with a
+    /// shape, or a twin for one hand.
     ShapeRange { id: u32 },
     NoNotes,
     /// An `obstacle` line off the beat, past [`MAX_TICK`], or not after the
@@ -307,6 +309,11 @@ pub enum ChartError {
     /// positive and finite, or past [`MAX_LEAD_S`], [`MAX_RADIUS_M`] or
     /// [`MAX_WINDOW_MS`]. Tighter limits (authored charts) are the caller's.
     Tuning(&'static str),
+    /// Something built in code that chart text cannot say, so `parse` would
+    /// read its text back as another chart or refuse it: a `song` or `title`
+    /// with a `#`, a control character or space at either end, or a slug
+    /// among the placed obstacles (`"slug"`).
+    Unwritable(&'static str),
 }
 
 /// Longest approach time a chart may ask for, seconds.
@@ -550,6 +557,17 @@ impl Chart {
     /// Invariants relied on by the judge: unique ids, non-decreasing ticks,
     /// cells on the grid, usable lead, radius and windows.
     pub fn validate(&self) -> Result<(), ChartError> {
+        if self.song.is_empty() {
+            return Err(ChartError::Missing("song"));
+        }
+        // `parse` cuts a line at `#` and trims it, and a line ends at a newline.
+        let writable = |s: &str| !s.contains(|c: char| c == '#' || c.is_control()) && s.trim() == s;
+        if !writable(&self.song) {
+            return Err(ChartError::Unwritable("song"));
+        }
+        if !writable(&self.title) {
+            return Err(ChartError::Unwritable("title"));
+        }
         // A NaN radius can never be hit; a NaN, zero or huge lead gives no
         // approach or saturates it to `i64::MAX` frames.
         let usable = |v: f32, max: f32| v > 0.0 && v <= max;
@@ -582,6 +600,15 @@ impl Chart {
             if !on_grid(f32::from(n.col), n.row) {
                 return Err(ChartError::CellRange { id: n.id });
             }
+            // The text has no hand for a mine's shape, and a twin's is `-`.
+            let hand_fits = match n.shape {
+                Shape::Tap => true,
+                Shape::Twin { .. } => n.kind == NoteKind::Any,
+                _ => n.kind != NoteKind::Mine,
+            };
+            if !hand_fits {
+                return Err(ChartError::ShapeRange { id: n.id });
+            }
             match n.shape {
                 Shape::Tap | Shape::Guard { .. } => {}
                 Shape::Twin { col2, row2 } => {
@@ -590,10 +617,12 @@ impl Chart {
                     }
                 }
                 Shape::Hold { dur, path, len } => {
-                    if dur == 0 || len == 0 || usize::from(len) > MAX_PATH || n.end_tick() > MAX_TICK {
+                    // The text writes the path from the note's own cell.
+                    if dur == 0 || len == 0 || usize::from(len) > MAX_PATH || n.end_tick() > MAX_TICK || path[0] != (f32::from(n.col), n.row) {
                         return Err(ChartError::ShapeRange { id: n.id });
                     }
-                    if path[..usize::from(len)].iter().any(|&(c, r)| !on_grid(c, r)) {
+                    // Path cells are written as whole columns.
+                    if path[..usize::from(len)].iter().any(|&(c, r)| !on_grid(c, r) || c.fract() != 0.0) {
                         return Err(ChartError::CellRange { id: n.id });
                     }
                 }
@@ -619,7 +648,11 @@ impl Chart {
             prev = n.tick;
         }
         let mut after = None;
-        for &(tick, _) in &self.obstacles {
+        for &(tick, kind) in &self.obstacles {
+            // Slugs are worked out at load and have no word of their own.
+            if ObstacleKind::from_word(kind.word()) != Some(kind) {
+                return Err(ChartError::Unwritable("slug"));
+            }
             if tick % u64::from(PPQ) != 0 || tick > MAX_TICK || after.is_some_and(|a| tick <= a) {
                 return Err(ChartError::ObstacleTick { tick });
             }
