@@ -1425,6 +1425,15 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
         Err(e) => LoadNote::Kept(format!("read failed: {e}")),
         Ok(bytes) => match std::str::from_utf8(&bytes) {
             Ok(text) => match Profile::parse(text) {
+                // A save cut off mid-row: its last row may still parse, as
+                // a smaller number ("set music_pct 4" for 40), so it goes.
+                Ok(_) | Err(ProfileError::Syntax { .. }) if cut_row(text).is_some() => {
+                    let clean = repaired(whole_rows(text));
+                    match Profile::parse(&clean) {
+                        Ok(p) => return (p, recover(path, "cut off mid-row".into(), Some((text.as_bytes(), &clean)))),
+                        Err(e) => LoadNote::Kept(format!("{e:?}")),
+                    }
+                }
                 Ok(p) => return (p, LoadNote::Loaded),
                 Err(ProfileError::UnsupportedVersion(v)) => LoadNote::Kept(format!("unsupported profile version {v}")),
                 Err(e @ ProfileError::Syntax { .. }) => {
@@ -1443,7 +1452,7 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
                 let header = prefix.split_inclusive('\n').find(|line| !line.trim().is_empty());
                 if header.is_some_and(|h| h.ends_with('\n') && Profile::parse(h).is_ok()) {
                     // A damaged byte costs its own row, not the whole profile.
-                    let clean = repaired(&text_lines(&bytes));
+                    let clean = repaired(whole_rows(&text_lines(&bytes)));
                     match Profile::parse(&clean) {
                         Ok(p) => return (p, recover(path, e.to_string(), Some((&bytes, &clean)))),
                         Err(_) => recover(path, e.to_string(), None),
@@ -1471,6 +1480,20 @@ fn repaired(text: &str) -> String {
         }
     }
     clean
+}
+
+/// Where the last whole row of `text` ends, when a row comes after it
+/// without its line break: the game ends every save with one, so that row
+/// was cut off (a power cut on a file system that ignores fsync). None
+/// when the text is whole, or when the cut part is the header.
+fn cut_row(text: &str) -> Option<usize> {
+    let end = text.rfind('\n')? + 1;
+    (!text[end..].trim().is_empty() && !text[..end].trim().is_empty()).then_some(end)
+}
+
+/// `text` without a row cut off at its end.
+fn whole_rows(text: &str) -> &str {
+    &text[..cut_row(text).unwrap_or(text.len())]
 }
 
 /// The lines of `bytes` that are text, in file order: the rows a damaged
@@ -1979,6 +2002,8 @@ mod flags;
 #[cfg(test)]
 mod lessons;
 #[cfg(test)]
+mod cut;
+#[cfg(test)]
 mod stars;
 #[cfg(test)]
 mod wide_bits;
@@ -2011,7 +2036,8 @@ mod recovery {
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 rows.insert(seed as usize % (rows.len() + 1), row);
             }
-            let text = format!("{header}{}", rows.join("\r\n"));
+            // Saves end with a line break: without one the last row was cut.
+            let text = format!("{header}{}\r\n", rows.join("\r\n"));
             assert!(matches!(Profile::parse(&text), Err(ProfileError::Syntax { .. })));
             fs::write(&path, &text).unwrap();
             let (p, note) = load(&path);

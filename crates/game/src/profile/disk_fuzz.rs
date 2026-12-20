@@ -9,8 +9,8 @@ use std::fs;
 
 /// The damaged file and, worked out from the damage alone, the text whose
 /// rows `load` should keep: every row with no damaged byte whose line break
-/// before it is whole (a broken break joins two rows into one), plus a row
-/// cut off at the end, which counts only if it still parses on its own.
+/// before it is whole (a broken break joins two rows into one). A row cut
+/// off at the end goes even if it still parses: it may be a smaller number.
 fn damage(r: &mut Rng, text: &str) -> (Vec<u8>, String) {
     let body = text.find('\n').unwrap() + 1;
     let mut bytes = text.as_bytes().to_vec();
@@ -34,7 +34,7 @@ fn damage(r: &mut Rng, text: &str) -> (Vec<u8>, String) {
         let range = start..start + line.len();
         start = range.end;
         let damaged = hit[range.clone()].iter().any(|&h| h);
-        if !damaged && !joined {
+        if !damaged && !joined && line.ends_with('\n') {
             kept.push_str(line);
         }
         joined = line.ends_with('\n') && hit[range.end - 1];
