@@ -7,6 +7,10 @@
 //! follows it. `bursts::steer` then aims it at its new side's next shot.
 //! A plain uncoloured tap in a jack goes across the same way: the hand
 //! that rested takes it, mirrored, if it can reach it and its next shot.
+//! A long burst is first cut in two, its second half answered from the
+//! other side (`answer`).
+
+mod answer;
 
 use super::{grazed, in_the_way, BEAT};
 use crate::flow::JACK_SECS;
@@ -64,7 +68,8 @@ fn blocked(notes: &[Note], i: usize, new: &Note, tempo: &TempoMap) -> bool {
 
 /// Mirrors bursts and plain uncoloured taps that would be a jack for the
 /// hand on their side. `notes` are in time order and include mines.
-pub(super) fn hand_off(notes: &mut [Note], tempo: &TempoMap, max_jump: f32) {
+pub(super) fn hand_off(notes: &mut Vec<Note>, tempo: &TempoMap, max_jump: f32) {
+    answer::answer(notes, tempo, max_jump);
     for i in 0..notes.len() {
         let n = notes[i];
         if n.kind != NoteKind::Any {
