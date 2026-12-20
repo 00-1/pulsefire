@@ -77,6 +77,7 @@ use crate::mesh::{MeshId, MESH_COUNT, RING_INNER};
 use crate::obstacles;
 use crate::scenery::{self, beam, glow};
 use crate::shock_tone;
+use crate::torn_tone;
 use crate::show::{self, Show, ShowTrack};
 use crate::terrain;
 
@@ -3033,6 +3034,18 @@ fn fired_blaster(scene: &mut Scene, head: [f32; 3], hp: &HandPose, hand: usize, 
     }
 }
 
+/// Glow of the gun's sight voxels at rest; a hit lights them to 1.
+const SIGHT_REST: f32 = 0.35;
+
+/// Glow of the sight voxel at `row`, `col` while a hit's `flash` (1 on the
+/// hit, 0 once over) runs out. It steps down in the flat shares of
+/// `torn_tone` (docs/LOOK.md) instead of fading smoothly: neighbouring
+/// voxels a dither apart, so the strip shows a checker of two tones for half
+/// of every step. A pure function of the flash, so both eyes match.
+fn sight_glow(row: usize, col: usize, flash: f32) -> f32 {
+    SIGHT_REST + (1.0 - SIGHT_REST) * torn_tone::glow(row + col, 1.0 - flash)
+}
+
 /// Draws the gun recoiled, its sight along the true aim `hp`.
 fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], look: GunLook) {
     let GunLook { flash, kick, charge, sight, model } = look;
@@ -3059,7 +3072,7 @@ fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], look: Gun
                     let lit = flash * GUN_BARREL as f32 > col as f32;
                     (c, if lit { 1.0 } else { 0.45 + 0.15 * (col % 2) as f32 + 0.25 * charge })
                 }
-                b's' => (c, 0.35 + 0.65 * flash),
+                b's' => (c, sight_glow(row, col, flash)),
                 // A fixed outer post, visible from behind even in MONO.
                 b'm' if x == outer => (c, 1.0),
                 b'd' => metal(m.dark),
@@ -5333,6 +5346,54 @@ mod tests {
             assert!(d > 0.001 && d < 0.06, "voxel moved {d} m");
         }
         assert_eq!(recoiled(&hand, 0.0).pos, hand.pos);
+    }
+
+    #[test]
+    fn the_sight_strip_goes_out_from_a_hit_in_a_dithered_checker_of_tone_steps() {
+        let hand = HandPose { pos: [0.0; 3], rot: QUAT_ID, valid: true };
+        let tone = |j: usize| SIGHT_REST + (1.0 - SIGHT_REST) * j as f32 / torn_tone::STEPS;
+        let tones: Vec<f32> = (0..=4).map(tone).collect();
+        for model in 0..blaster::MODELS.len() as u8 {
+            let m = blaster::model(model);
+            let sights: Vec<(usize, usize)> = (0..blaster::ROWS)
+                .flat_map(|r| (0..blaster::COLS).map(move |c| (r, c)))
+                .filter(|&(r, c)| m.sides[r][c] == b's' || m.middle[r][c] == b's')
+                .collect();
+            assert!(sights.len() >= 2, "model {model}");
+            let (mut last, mut mixed, mut seen) = (vec![f32::MAX; sights.len()], 0, Vec::new());
+            for s in 0..=150 {
+                let flash = 1.0 - s as f32 / 150.0;
+                let mut sc = Scene::default();
+                blaster(&mut sc, &hand, 0, LEFT_COLOUR, GunLook { flash, model, ..GunLook::default() });
+                // Every glow drawn in the hand's colour is a sight tone, the
+                // barrel's own levels, or lit.
+                for c in sc.lists[MeshId::Cube as usize].iter().filter(|c| c.color[..3] == LEFT_COLOUR) {
+                    let e = c.color[3];
+                    assert!(tones.iter().chain(&[0.45, 0.6]).any(|t| (t - e).abs() < 1e-6), "model {model} at {flash}: {e}");
+                }
+                let now: Vec<f32> = sights.iter().map(|&(r, c)| sight_glow(r, c, flash)).collect();
+                for (i, (&g, &(r, c))) in now.iter().zip(&sights).enumerate() {
+                    let old = SIGHT_REST + (1.0 - SIGHT_REST) * flash;
+                    assert!((g - old).abs() <= 0.65 * 0.19, "model {model} at {flash}: {g} vs {old}");
+                    assert!(g <= last[i], "never brightens");
+                    last[i] = g;
+                    // Neighbours along the strip are never more than one tone apart.
+                    if let Some(j) = sights.iter().position(|&n| n == (r, c + 1)) {
+                        assert!((g - now[j]).abs() <= (1.0 - SIGHT_REST) / torn_tone::STEPS + 1e-6);
+                    }
+                }
+                if now.iter().any(|&g| g != now[0]) {
+                    mixed += 1;
+                }
+                if seen.last() != Some(&now[0]) {
+                    seen.push(now[0]);
+                }
+            }
+            assert_eq!(seen, [tone(4), tone(3), tone(2), tone(1), tone(0)], "model {model}: each tone once, then rest");
+            // Two tones side by side for about half the flash: a checker, not bands.
+            assert!((40..110).contains(&mixed), "model {model}: {mixed} ms mixed");
+            assert_eq!(sight_glow(0, 0, 0.0), SIGHT_REST, "rest is unchanged");
+        }
     }
 
     #[test]
