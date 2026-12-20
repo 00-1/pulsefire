@@ -3,6 +3,10 @@
 //! Long lists (records, rewards, settings values) take one hold instead of
 //! a press per step. A held < or > on song select flips through the songs,
 //! slower, so each one is seen and heard on the way past.
+//!
+//! A button that needs a hold (QUIT on pause, the bin on PLAYERS) and is let
+//! go too soon says HOLD for a moment while its fill drains back, so a tap
+//! that did nothing tells the player what it wants instead of looking lost.
 
 use super::*;
 
@@ -26,6 +30,13 @@ impl Act {
         matches!(self, Act::ClearPlayer(_) | Act::QuitSong)
     }
 }
+
+/// After a hold is let go too soon, the button says HOLD this long.
+pub(super) const HINT_SECS: f64 = 1.5;
+/// And a full fill drains back over this long (less for a shorter fill).
+pub(super) const DRAIN_SECS: f64 = 0.25;
+/// The word a let-go button shows.
+pub(super) const HINT: &str = "HOLD";
 
 /// A held < or > moves to the next song this often: slow enough to read
 /// each card and hear its preview start, about three songs a second.
@@ -101,26 +112,68 @@ impl FrontEnd {
     /// Goes through once held long enough; letting go or leaving the button
     /// drops it.
     pub(super) fn run_hold(&mut self, input: &MenuInput, cmds: &mut Vec<Command>) {
-        let Some((act, since, trigger)) = self.hold else { return };
+        let Some((act, since, trigger)) = self.hold else {
+            // The hint ends once its time is up and no new hold is under way.
+            if self.let_go.is_some_and(|(_, at, _)| self.t - at >= HINT_SECS) {
+                self.let_go = None;
+                self.dirty = true;
+            }
+            return;
+        };
         let (down, on) = match trigger {
             Some(h) => (input.trigger_held[h], self.hover[h]),
             None => (input.confirm_held, self.focus),
         };
         if !down || on.and_then(|i| self.layout.buttons.get(i)).map(|b| b.act) != Some(act) {
             self.hold = None;
+            // Too soon: the button says HOLD while its fill drains back.
+            self.let_go = Some((act, self.t, self.hold_fill(since)));
+            self.dirty = true;
         } else if self.t - since >= HOLD_SECS {
             self.hold = None;
+            self.let_go = None;
+            self.dirty = true;
             // The button goes with the slot or the panel: no stale focus.
             self.focus = None;
             self.activate(act, trigger.map(hand_of), on, cmds);
         }
     }
 
-    /// The held button fills from the left.
+    /// How full a hold begun at `since` is now, 0 to 1.
+    fn hold_fill(&self, since: f64) -> f32 {
+        ((self.t - since) / HOLD_SECS).clamp(0.0, 1.0) as f32
+    }
+
+    /// How full the held button is, or the let-go one as it drains back.
+    pub(super) fn shown_fill(&self) -> Option<(Act, f32)> {
+        match (self.hold, self.let_go) {
+            (Some((act, since, _)), _) => Some((act, self.hold_fill(since))),
+            (None, Some((act, at, fill))) => {
+                let k = fill - ((self.t - at) / DRAIN_SECS) as f32;
+                (k > 0.0).then_some((act, k))
+            }
+            (None, None) => None,
+        }
+    }
+
+    /// While a let-go hint lasts, its button reads HOLD. A button with an
+    /// icon alone (the bin) shows the word in place of the icon, small, as
+    /// its neighbours' chips are.
+    pub(super) fn hint_hold(&self, l: &mut Layout<Act>) {
+        let Some((act, _, _)) = self.let_go else { return };
+        if let Some(b) = l.buttons.iter_mut().find(|b| b.act == act && b.enabled) {
+            if b.text.is_empty() {
+                b.icon = None;
+                b.small = true;
+            }
+            b.text = HINT.into();
+        }
+    }
+
+    /// The held button fills from the left; a let-go one drains back.
     pub(super) fn build_hold(&self, out: &mut Vec<Quad>) {
-        let Some((act, since, _)) = self.hold else { return };
+        let Some((act, k)) = self.shown_fill() else { return };
         let Some(b) = self.layout.buttons.iter().find(|b| b.act == act) else { return };
-        let k = ((self.t - since) / HOLD_SECS).clamp(0.0, 1.0) as f32;
         let left = b.rect.x - b.rect.hw;
         let p = self.pose.to_world(pulsefire_core::geom::v3(left + b.rect.hw * k, b.rect.y, 0.011 + crate::ui::HOVER_LIFT));
         out.push(Quad { pos: [p.x, p.y, p.z], size: [b.rect.hw * 2.0 * k, b.rect.hh * 2.0, 0.004], rot: self.pose.quat(), colour: [ui::WARN[0], ui::WARN[1], ui::WARN[2], 0.9] });

@@ -414,6 +414,8 @@ pub struct FrontEnd {
     /// A button being held to confirm: since when and by which trigger
     /// (None = A/X).
     hold: Option<(Act, f64, Option<usize>)>,
+    /// A hold let go too soon: which button, when, and how full (`held.rs`).
+    let_go: Option<(Act, f64, f32)>,
     result: Option<(RunResult, Progress)>,
     grade: grade::Animation,
     /// Results: the second page is open.
@@ -642,6 +644,7 @@ impl FrontEnd {
             repeat: [None; 2],
             confirm_repeat: None,
             hold: None,
+            let_go: None,
             result: None,
             grade: grade::Animation::default(),
             details: false,
@@ -809,6 +812,7 @@ impl FrontEnd {
         self.reward_aim = (None, self.t);
         self.arena_look = None;
         self.cancel_holds();
+        self.let_go = None;
         if was == Screen::Calibrate && s != Screen::Calibrate && streaming {
             cmds.push(Command::Calibration(CalCommand::Stop));
         }
@@ -1589,6 +1593,12 @@ impl FrontEnd {
     // ---- Layouts -------------------------------------------------------
 
     fn build_layout(&self) -> Layout<Act> {
+        let mut l = self.screen_layout();
+        self.hint_hold(&mut l);
+        l
+    }
+
+    fn screen_layout(&self) -> Layout<Act> {
         match self.screen {
             _ if self.lab_open() => self.lab_layout(),
             Screen::Title => self.title_layout(),
@@ -3909,7 +3919,7 @@ mod tests {
     }
 
     /// Four players; the second holds `glasswork` Normal.
-    fn four_players() -> Driver {
+    pub(super) fn four_players() -> Driver {
         let mut d = Driver { fe: FrontEnd::new(Profile { tutorial_done: true, calibrated: true, ..Default::default() }, crate::catalogue::songs()), t: 0.0, cmds: Vec::new() };
         d.fe.set_calibration_enabled(true, 48_000);
         let mut slots = [(); players::PLAYERS].map(|_| Profile::default());

@@ -1,5 +1,5 @@
 use super::*;
-use crate::menu::held::HOLD_SECS;
+use crate::menu::held::{DRAIN_SECS, HINT, HINT_SECS, HOLD_SECS};
 
 fn act_in_focus(d: &Driver) -> Act {
     d.fe.layout().buttons[d.fe.focus.expect("focus")].act
@@ -236,4 +236,105 @@ fn a_held_a_on_a_song_arrow_flips_and_a_hitch_gives_no_burst() {
         d.frame(MenuInput { confirm_held: true, ..Default::default() });
     }
     assert_eq!(flips(&mut d), 0, "a fresh interval after the stall");
+}
+
+fn text_of(d: &Driver, act: Act) -> String {
+    d.fe.layout().buttons[d.fe.layout().find(act).expect("on screen")].text.clone()
+}
+
+/// The width of the fill quad drawn over a held or let-go button, if any.
+fn fill_width(d: &Driver) -> Option<f32> {
+    let mut quads = Vec::new();
+    d.fe.build_hold(&mut quads);
+    assert!(quads.len() <= 1);
+    quads.first().map(|q| q.size[0])
+}
+
+#[test]
+fn a_quit_let_go_too_soon_says_hold_and_drains_back() {
+    let mut d = paused();
+    let ray = d.ray_at(Act::QuitSong);
+    let on = |down, held| MenuInput { rays: [None, Some(ray)], trigger_down: [false, down], trigger_held: [false, held], ..Default::default() };
+    d.frame(on(false, false));
+    d.frame(on(true, true));
+    for _ in 0..45 {
+        d.frame(on(false, true));
+    }
+    let held = fill_width(&d).expect("fills while held");
+    assert_eq!(text_of(&d, Act::QuitSong), "QUIT", "no hint while the first hold runs");
+    // Let go at a third: the run stays, the button says HOLD (icon kept)
+    // and the fill drains back from where it was.
+    d.frame(on(false, false));
+    assert_eq!((d.fe.screen(), d.take()), (Screen::Paused, vec![]));
+    d.frame(on(false, false));
+    assert_eq!(text_of(&d, Act::QuitSong), HINT);
+    let b = &d.fe.layout().buttons[d.fe.layout().find(Act::QuitSong).unwrap()];
+    assert_eq!(b.icon, Some(Icon::Quit));
+    let draining = fill_width(&d).expect("drains back");
+    assert!(draining < held, "{draining} < {held}");
+    let t0 = d.t;
+    while d.t - t0 < DRAIN_SECS {
+        d.frame(on(false, false));
+    }
+    assert_eq!(fill_width(&d), None, "drained within {DRAIN_SECS} s");
+    assert_eq!(text_of(&d, Act::QuitSong), HINT);
+    // Then the word goes back.
+    while d.t - t0 < HINT_SECS {
+        d.frame(on(false, false));
+    }
+    assert_eq!(text_of(&d, Act::QuitSong), "QUIT");
+    assert_eq!(d.fe.screen(), Screen::Paused);
+}
+
+#[test]
+fn a_hold_after_the_hint_fills_from_empty_and_still_quits_on_time() {
+    let mut d = paused();
+    d.click(Act::QuitSong);
+    d.frame(MenuInput::default());
+    assert_eq!(text_of(&d, Act::QuitSong), HINT, "a tap says HOLD");
+    // A/X this time: the hint stays up while held, the fill starts at 0.
+    let ray = d.ray_at(Act::QuitSong);
+    let t0 = d.t;
+    d.frame(MenuInput { rays: [None, Some(ray)], trigger_down: [false, true], trigger_held: [false, true], ..Default::default() });
+    let start = fill_width(&d).expect("fills");
+    assert!(start < 0.05, "a new hold starts empty: {start}");
+    while d.fe.screen() == Screen::Paused {
+        assert_eq!(text_of(&d, Act::QuitSong), HINT, "the word stays while held");
+        d.frame(MenuInput { rays: [None, Some(ray)], trigger_held: [false, true], ..Default::default() });
+        assert!(d.t - t0 < 2.0 * HOLD_SECS);
+    }
+    assert!((d.t - t0 - HOLD_SECS).abs() < 0.05, "{}", d.t - t0);
+    assert!(d.take().contains(&Command::QuitSong));
+    // The next pause starts plain.
+    d.click(Act::Start);
+    d.fe.pause(&mut d.cmds);
+    d.frame(MenuInput::default());
+    assert_eq!(text_of(&d, Act::QuitSong), "QUIT");
+    assert_eq!(fill_width(&d), None);
+}
+
+#[test]
+fn a_tapped_bin_shows_the_word_in_place_of_its_icon() {
+    let mut d = super::four_players();
+    d.click(Act::Players);
+    d.frame(MenuInput::default());
+    d.click(Act::ClearPlayer(1));
+    d.frame(MenuInput::default());
+    assert!(!d.take().contains(&Command::ClearPlayer(1)));
+    let l = d.fe.layout();
+    let b = &l.buttons[l.find(Act::ClearPlayer(1)).unwrap()];
+    assert_eq!((b.text.as_str(), b.icon), (HINT, None));
+    let w = crate::font::text_width(HINT) as f32 * crate::ui::SMALL_PX;
+    assert!(b.small);
+    assert!(w < 2.0 * b.rect.hw - 0.02, "HOLD fits the bin: {w} in {}", 2.0 * b.rect.hw);
+    // Other bins keep their icon.
+    let other = l.buttons.iter().find(|b| matches!(b.act, Act::ClearPlayer(n) if n != 1)).expect("another bin");
+    assert_eq!(other.icon, Some(Icon::Bin));
+    // Left alone, the hint runs out and the icon comes back.
+    let t0 = d.t;
+    while d.t - t0 < HINT_SECS + 0.05 {
+        d.frame(MenuInput::default());
+    }
+    let l = d.fe.layout();
+    assert_eq!(l.buttons[l.find(Act::ClearPlayer(1)).unwrap()].icon, Some(Icon::Bin));
 }
