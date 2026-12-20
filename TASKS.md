@@ -130,6 +130,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner/harvester: tick off these "docs lane:" lines in TASKS.md, all now done on main or by this patch: §2 Seated and §7 item 11, both copies §7 Daily, both lines Signature moments Armoured and Shielded pause §7 Menus stick retrace §8 rush Sustain flakes shed armour "Words fade" the docs "Redo cloud patch" line (482607d landed it) ([report](docs/cloud/docs-20261220-0115.md))
 - [ ] docs lane: add the §7 item 10 sentence above. ([report](docs/cloud/tutorial-20261220-0145.md))
 - [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "A stick pushed against the end of a list gives a dull low tick, once per push." ([report](docs/cloud/menus-20261220-0115.md))
 - [ ] Owner on headset: meet gunships in Ember Relay and then in Undertow. Can you hear the difference, and does the gritty engine still sit under the hits in a drop? The table is `engine_tone` in `quest/src/obstacle_audio.rs`. ([report](docs/cloud/gunship-audio-20261220-0130.md))
