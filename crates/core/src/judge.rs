@@ -136,7 +136,9 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   Older runs have no such press, so they score as before.
 /// * 37: no slugs on Normal in the first songs of the setlist
 ///   (`obstacle::NORMAL_WITHOUT_SLUGS`). Older runs meet them there.
-pub const RULES: u16 = 37;
+/// * 38: a shielded target's weak spot on Easy and Normal is larger than
+///   those charts' pips ([`guard_radius_scale`]). Older runs keep 0.85.
+pub const RULES: u16 = 38;
 /// Oldest rules with Overdrive, and how long it lasts.
 pub const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;
@@ -342,8 +344,24 @@ impl From<Shot> for Input {
     }
 }
 
-/// Hit radius of a shielded target's weak spot, over the difficulty's.
+/// Hit radius of a shielded target's weak spot, over the difficulty's, on
+/// Hard and Expert: a quarter of the way from their pips to a tap.
 pub const GUARD_RADIUS_SCALE: f32 = 0.85;
+/// The same on Easy and Normal, a quarter of the way from their larger
+/// pips to a tap. At 0.85 it was the smallest target in a Normal chart, and
+/// a good player missed it seven times as often as a tap.
+pub const GUARD_RADIUS_SCALE_EASY: f32 = 0.925;
+/// Oldest rules with [`GUARD_RADIUS_SCALE_EASY`].
+const GUARD_EASY_RULES: u16 = 38;
+
+/// A shielded target's weak spot under `rules`, over the difficulty's
+/// radius: never as small as that chart's pips, never as large as a tap.
+pub fn guard_radius_scale(d: Difficulty, rules: u16) -> f32 {
+    match d {
+        Difficulty::Easy | Difficulty::Normal if rules >= GUARD_EASY_RULES => GUARD_RADIUS_SCALE_EASY,
+        _ => GUARD_RADIUS_SCALE,
+    }
+}
 /// Share of its beat a shard takes to cross to its place: it has stopped
 /// before its window opens.
 pub const SHARD_FLIGHT: f32 = 0.55;
@@ -535,7 +553,7 @@ impl Judge {
             match n.shape {
                 Shape::Tap => targets.push(mk(n.id, 0, n.tick, n.kind, cell, Role::Note, 1.0)),
                 Shape::Guard { side } => {
-                    targets.push(Target { form: Form::Guard { side }, ..mk(n.id, 0, n.tick, n.kind, cell, Role::Note, GUARD_RADIUS_SCALE) });
+                    targets.push(Target { form: Form::Guard { side }, ..mk(n.id, 0, n.tick, n.kind, cell, Role::Note, guard_radius_scale(d, arena.rules)) });
                 }
                 Shape::Armour { n: more, step } => {
                     let arrive = frame(n.tick);
@@ -1579,6 +1597,32 @@ mod tests {
             out[0].judgement
         };
         assert_eq!((run(0.0), run(-0.8), run(0.95)), (Judgement::Perfect, Judgement::Perfect, Judgement::Stray));
+    }
+
+    /// A weak spot is never the smallest thing in a chart: larger than that
+    /// difficulty's pips, smaller than a tap. On Normal a shot 0.9 radii out
+    /// hits it now, and still strays in a replay of older rules.
+    #[test]
+    fn a_weak_spot_is_larger_than_the_charts_pips() {
+        for d in Difficulty::ALL {
+            let (guard, pip) = (guard_radius_scale(d, RULES), pip_radius_scale(d, RULES));
+            assert!(pip < guard && guard < 1.0, "{d:?}: pip {pip}, guard {guard}");
+        }
+        assert_eq!(guard_radius_scale(Difficulty::Hard, RULES), GUARD_RADIUS_SCALE, "Hard and Expert as before");
+        let c = shaped(vec![Note { shape: Shape::Guard { side: Hand::Left }, ..Note::tap(1, 960, NoteKind::Any, 3, 2.0) }]);
+        let shot = |rules: u16, off: f32| {
+            let mut j = Judge::new(&c, RATE, Arena { rules, ..Arena::default() });
+            let t = j.targets()[0];
+            let mut s = aim(&j, 0, t.frame, Hand::Right);
+            s.ray.dir = j.position(&t, t.frame) + Vec3 { x: off * j.radius, y: 0.0, z: 0.0 } - s.ray.origin;
+            let mut out = Vec::new();
+            j.update(&[s], t.frame, &mut out);
+            out[0].judgement
+        };
+        assert_eq!(shot(RULES, 0.9), Judgement::Perfect);
+        assert_eq!(shot(RULES, -0.9), Judgement::Perfect);
+        assert_eq!(shot(GUARD_EASY_RULES - 1, 0.9), Judgement::Stray);
+        assert_eq!(shot(RULES, 0.95), Judgement::Stray);
     }
 
     #[test]

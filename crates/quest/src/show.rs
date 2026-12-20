@@ -2,8 +2,8 @@
 //! sections and the player's multiplier.
 //!
 //! * breaks and outros dim the sky, the beat sun and the grid;
-//! * the four bars before a drop gather rings into the beat sun, faster
-//!   towards the end, and the last beat goes dark;
+//! * the four bars before a drop light the beat sun's bars from the bottom
+//!   up, and the last beat goes dark;
 //! * a drop opens with a wave across the valley and light beams; the
 //!   multiplier lights one to four pairs of them, and the last drop is
 //!   brighter.
@@ -68,7 +68,7 @@ fn rest(s: Section) -> f32 {
 
 /// Beats a section takes to settle to its brightness (a drop is at once).
 const SETTLE: f64 = 4.0;
-/// Beats before a drop in which the rings gather.
+/// Beats before a drop in which the sun fills.
 const RUN_UP: f64 = 16.0;
 /// Brightness in the last beat before a drop.
 const DARK: f32 = 0.25;
@@ -198,15 +198,22 @@ const SUN_BARS: [(f32, f32); 7] = [(0.82, 0.16), (0.50, 0.17), (0.18, 0.15), (-0
 /// The beat sun: a low sun cut into bars of light. It stands behind the middle
 /// lanes, so it has no outline that could pass for a timing ring.
 pub fn sun(scene: &mut Scene, colour: [f32; 3], level: f32) {
+    for bar in SUN_BARS {
+        sun_bar(scene, bar, colour, level);
+    }
+}
+
+/// Light the run-up to a drop adds to a bar of the sun.
+const FILL: f32 = 0.2;
+
+fn sun_bar(scene: &mut Scene, (y, half): (f32, f32), colour: [f32; 3], level: f32) {
     if level <= 0.002 {
         return;
     }
     let r = 0.8 * SUN_R;
-    for (y, half) in SUN_BARS {
-        let w = r * (1.0 - y * y).sqrt();
-        let at = |side: f32| [SUN[0] + side * w, SUN[1] + y * r, SUN[2]];
-        far_beam(scene, at(-1.0), at(1.0), half * r, colour, level);
-    }
+    let w = r * (1.0 - y * y).sqrt();
+    let at = |side: f32| [SUN[0] + side * w, SUN[1] + y * r, SUN[2]];
+    far_beam(scene, at(-1.0), at(1.0), half * r, colour, level);
 }
 
 /// Draws `show`. `heat` 0..=1 is how many beam pairs the multiplier has lit,
@@ -230,13 +237,13 @@ pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, co
         }
     }
     if show.gather > 0.0 {
-        // One ring closes onto the sun per bar, then per half bar, then per
-        // beat over the last quarter.
-        let beats = if show.gather < 0.5 { 4.0 } else if show.gather < 0.75 { 2.0 } else { 1.0 };
-        let u = (beat / beats).rem_euclid(1.0) as f32;
-        let r = SUN_R * (2.0 - u * u);
-        let level = (0.10 + 0.30 * show.gather) * u * gain;
-        circle(scene, |a| [SUN[0] + r * a.cos(), SUN[1] + r * a.sin(), SUN[2]], 0.35, colour, level);
+        // The sun fills with light bar by bar. No ring closes on it: that
+        // would say "shoot now".
+        let full = show.gather * SUN_BARS.len() as f32;
+        for (k, bar) in SUN_BARS.into_iter().rev().enumerate() {
+            let lit = (full - k as f32).clamp(0.0, 1.0);
+            sun_bar(scene, bar, colour, lit * FILL * show.level.min(1.0) * gain);
+        }
     }
     if let Some(since) = show.drop.filter(|&s| s < WAVE_BEATS) {
         let u = since / WAVE_BEATS;
@@ -295,6 +302,28 @@ mod tests {
                 beat += 0.02;
             }
         }
+    }
+
+    #[test]
+    fn the_sun_fills_from_the_bottom_before_a_drop_and_no_ring_closes() {
+        let t = track();
+        let bars = |beat: f64| {
+            let mut s = Scene::default();
+            draw(&mut s, &Show { beams: 0.0, drop: None, ..t.at(beat) }, beat, 0.0, 0.0, [1.0; 3], 1.0);
+            s.lists.iter().flatten().map(|i| (i.pos[1], i.color[3])).collect::<Vec<_>>()
+        };
+        let (mut lit, mut last) = (0, 0.0);
+        for k in 0..15 {
+            let beat = 16.0 + f64::from(k);
+            let now = bars(beat);
+            assert!(now.len() >= lit && now.len() <= SUN_BARS.len(), "beat {beat}: {} bars", now.len());
+            assert!(now.windows(2).all(|w| w[0].0 < w[1].0), "beat {beat}: {now:?}");
+            let light: f32 = now.iter().map(|b| b.1).sum();
+            assert!(light >= last, "beat {beat}: {light} after {last}");
+            (lit, last) = (now.len(), light);
+        }
+        assert_eq!(lit, SUN_BARS.len());
+        assert!(bars(31.8).iter().map(|b| b.1).sum::<f32>() < 0.5 * last, "the last beat goes dark");
     }
 
     #[test]

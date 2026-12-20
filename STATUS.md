@@ -282,3 +282,26 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Sound.** A NaN in the mix is silent instead of full scale. Overdrive's layer sits in the middle, and the sim now checks its stereo too.
   - **Verified in CI** on `w18-overdrive` at ee20daf9: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50546215268), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50546215240) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50546215327). Merged with newer commits, the Quest library tests and `tools/check.sh` passed on the host.
   - **Untested on Quest 3.** Real clock gaps and the governor's limits can only be seen there.
+- **CI red on main** ([CI](https://github.com/00-1/pulsefire/actions/runs/50555184954)) after cloud patch(es) ef121df3 "Emulator: a session lost as a drawn frame ends, after the game's GPU submit", c926e467 "ARCHITECTURE: Android host and Vulkan paragraphs match the code". Not proven to be the cause; not reverted.
+- **CI red on main** ([XR runtime](https://github.com/00-1/pulsefire/actions/runs/50555477751)) after cloud patch(es) ef121df3 "Emulator: a session lost as a drawn frame ends, after the game's GPU submit", c926e467 "ARCHITECTURE: Android host and Vulkan paragraphs match the code", 6d785df8 "Enemies: a creature in the sights of the gun that can break it cowers", d2231e46 "core: a run that met a wild clock stamp still saves a replay that loads", d94587d7 "A 20-drop ENDLESS run opens the CROWN shell after DIAMOND", 0c8beb2d "Tutorial: the MINE lesson ends on a gate". Not proven to be the cause; not reverted.
+
+- 2026-12-20 00:25 UTC · Claude worker 1 (lw1) — **Hits and shots have a body, and no ring closes on the sun** (M-FEEL C1 and D1 of the [22:53 plan](docs/plans/cloud-20261219-2253.md)).
+  - **Why.** Feedback is high-passed at 250 Hz, so a Perfect had 0.2% of its energy below 500 Hz and sounded like a ding. And a ring closing above the targets before each drop said “shoot now”.
+  - **Sound** (`audio/src/synth/thump.rs`). A 25 ms falling low sine under every hit and shot, on the same side as the hit, after the filter. A Perfect is the heaviest. A twin is no louder than a single.
+  - **LAB** has HIT THUMP and SHOT THUMP on page 4; 0 turns them off. They are step 13 of the [owner's script](docs/OWNER_HEADSET_PASS.md).
+  - **Sun.** Its seven bars fill from the bottom up over the four bars before a drop, then go dark with the rest on the last beat.
+  - **Measured** by the sim with both knobs all the way up: the thumps peak 7.7 dB (hit) and 7.2 dB (shot) under the quietest kick. It now fails above -6.
+  - **Not done from C1:** the crack and the send to the room (in TASKS).
+  - **Verified** before the push: the audio tests (162) and `tools/check.sh` on the PC, all 972 Quest library tests on a GitHub runner after the merge, and the sim (before the merge). The bot gate, emulator and XR runtime run on main after the push.
+  - **Untested by ear or on Quest 3.** The built-in speakers may lose most of it: only its first milliseconds are above 200 Hz.
+- 2026-12-20 00:25 UTC · Claude worker 10 (lw10) — **The results page says less and shows more.**
+  - **Why.** The [22:53 plan](docs/plans/cloud-20261219-2253.md) calls the results dense. Its busiest spot had four headings beside four numbers, two badges and an icon.
+  - **Now** one bar shows Perfect, Great, Good and Miss in their colours and fills while the score counts. Their numbers stand under it in the same colours; even a single miss is visible. The words are on the second page, above the timing plot, which is a fifth lower for it.
+  - **Verified:** all 966 Quest library tests on a GitHub runner, and all 349 tests of the menu crate and `tools/check.sh` on the house PC, before a last rebase. New tests cover the bar and four-digit counts on both pages. Looked at in the menu pictures (`06-results*.png`, `07-results-failed.png`).
+  - **Untested on Quest 3:** whether the numbers are understood without their words (**Results** in [headset-checks](docs/headset-checks.md)).
+- 2026-12-20 00:25 UTC · Claude worker 8 (lw8) — **A new player's first song cannot throw them out** ([GAME_DESIGN, Health](docs/GAME_DESIGN.md#health)).
+  - **Why.** A cloud report said a novice fails every Easy song. Measured over five runs of each song, that is not so: one who lands 65% of the targets clears 38 of 60 Easy runs, and one who lands 76% clears all. The health table is unchanged. But somebody landing a third was sent out of their very first song 18% of the way in.
+  - **Now** an Easy run becomes No-Fail where life runs out, until a first song has been cleared. It is saved as NF. A run that does not get there counts in full, and replays score the same.
+  - **Tool.** `cargo run --release -p pulsefire-sim -- clears` prints seven kinds of player against all four levels in about 20 seconds. The players are simulated, so the shares are a guide, not a promise.
+  - **Verified:** all 962 Quest library tests and the sim's tests on GitHub runners, core and game tests and `tools/check.sh` on the PC, before a last rebase. The bots, the emulator and the APK had not run on it when this was written.
+  - **Untested on Quest 3** (**The first song** in [headset-checks](docs/headset-checks.md)).

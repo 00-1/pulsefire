@@ -1,6 +1,8 @@
 //! Duplicate rows in a hand-edited file: a pasted `best` row folds in as
-//! another run would (stars and FC never drop), the row that stands keeps
-//! its own trailing fields, and repeated `seen` rows settle to one.
+//! another run would (stars and FC never drop), and repeated `seen` rows
+//! settle to one. Whatever the kind, the row that stands keeps its own
+//! trailing fields: the better `best`, `tour` or `practice` row, the first
+//! `offsets`, `medal` or `mission` row.
 
 use super::*;
 
@@ -81,5 +83,47 @@ fn repeated_seen_and_drawn_rows_settle_to_one() {
     let saved = p.to_text();
     assert_eq!(saved.lines().filter(|l| l.starts_with("seen ")).collect::<Vec<_>>(), ["seen moth-parade x", "seen glasswork"]);
     assert_eq!(saved.lines().filter(|l| l.starts_with("drawn ")).collect::<Vec<_>>(), ["drawn undertow 1"]);
+    assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved, "a second save changes no byte");
+}
+
+#[test]
+fn the_tour_row_that_stands_keeps_its_own_trailing_fields() {
+    // Better run first: the worse pasted row changes nothing, nor its field.
+    let text = format!("{HEAD}tour glasswork,undertow hard 2 500000 0 a\ntour glasswork,undertow hard 1 100 0 b\n");
+    let p = Profile::parse(&text).unwrap();
+    assert_eq!((p.tours.len(), p.tours[0].cleared, p.tours[0].score), (1, 2, 500_000));
+    let saved = p.to_text();
+    assert!(saved.lines().any(|l| l == "tour glasswork,undertow hard 2 500000 0 a"), "{saved}");
+    assert!(!saved.contains(" b\n"), "{saved}");
+    // Better run second: it takes the row, and the loser's field goes.
+    let text = format!("{HEAD}tour glasswork,undertow hard 1 100 0 a\ntour glasswork,undertow hard 2 500000 0\n");
+    let saved = Profile::parse(&text).unwrap().to_text();
+    assert!(saved.lines().any(|l| l == "tour glasswork,undertow hard 2 500000 0"), "{saved}");
+    assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved, "a second save changes no byte");
+}
+
+#[test]
+fn the_practice_row_that_stands_keeps_its_own_trailing_fields() {
+    let text = format!("{HEAD}practice glasswork hard 8 9500 1 4 a\npractice glasswork hard 8 7000 0 4 b\n");
+    let p = Profile::parse(&text).unwrap();
+    assert_eq!(p.practice_best("glasswork", Difficulty::Hard, 8, 4), Some((9500, true)));
+    let saved = p.to_text();
+    assert!(saved.lines().any(|l| l == "practice glasswork hard 8 9500 1 4 a"), "{saved}");
+    assert!(!saved.contains(" b\n"), "{saved}");
+    // A better pasted row takes the row; a loser's field does not ride on it.
+    let text = format!("{HEAD}practice glasswork hard 8 7000 0 4 a\npractice glasswork hard 8 9500 1 4\n");
+    let saved = Profile::parse(&text).unwrap().to_text();
+    assert!(saved.lines().any(|l| l == "practice glasswork hard 8 9500 1 4"), "{saved}");
+    assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved, "a second save changes no byte");
+}
+
+#[test]
+fn medal_and_mission_rows_join_and_the_first_keeps_its_fields() {
+    let text = format!("{HEAD}medal glasswork hard 1 a\nmedal glasswork hard 2 b\nmission glasswork hard 4 c\nmission glasswork hard 1 d\n");
+    let p = Profile::parse(&text).unwrap();
+    assert_eq!((p.medals("glasswork", Difficulty::Hard), p.missions("glasswork", Difficulty::Hard)), (3, 5), "bits join");
+    let saved = p.to_text();
+    assert!(saved.lines().any(|l| l == "medal glasswork hard 3 a") && saved.lines().any(|l| l == "mission glasswork hard 5 c"), "{saved}");
+    assert!(!saved.contains(" b\n") && !saved.contains(" d\n"), "{saved}");
     assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved, "a second save changes no byte");
 }

@@ -3,7 +3,7 @@
 use super::{diff_label, grade::Shown, modifier_look, records, speed_label, Act, FrontEnd, Pct, GRADE_X, RESULTS_COL_X};
 use crate::icon::Icon;
 use crate::progress::{self, Progress, RunResult};
-use crate::ui::{self, Align, Label, Layout, Quad, ShortText};
+use crate::ui::{self, Align, Label, Layout, Quad, Rect, ShortText};
 use pulsefire_core::modifier::Modifier;
 
 const STAR_OFF: [f32; 3] = [0.18, 0.18, 0.22];
@@ -12,7 +12,38 @@ const STARS_Y: f32 = 0.04;
 /// Centre of the strip that shows how far a failed run came.
 pub(super) const FAIL_STRIP_Y: f32 = -0.30;
 /// Columns of Perfect, Great, Good and Miss, from the numbers' left edge.
-const JUDGED_DX: [f32; 4] = [0.0, 0.33, 0.58, 0.79];
+const JUDGED_DX: [f32; 4] = [0.0, 0.29, 0.54, 0.77];
+/// Their colours, here and on the second page.
+pub(super) const JUDGED_COLOURS: [[f32; 3]; 4] = [ui::GOLD, ui::ACCENT, ui::TEXT, ui::WARN];
+/// The bar of those four: centre, width, height, and the least width of a
+/// part that is not empty, so that a single miss shows.
+const BAR_Y: f32 = 0.03;
+const BAR_W: f32 = 0.96;
+const BAR_H: f32 = 0.035;
+const BAR_LEAST: f32 = 0.014;
+
+/// The run as one bar, best judgement first, filled as far as `count`
+/// (0..=1); what is not counted yet is dark.
+fn judged_bar(r: &RunResult, count: f32) -> [Option<(Rect, [f32; 3], f32)>; 5] {
+    let judged: [u32; 4] = std::array::from_fn(|i| r.counts[i].into());
+    let total: u32 = judged.iter().sum();
+    if total == 0 {
+        return [None; 5];
+    }
+    let least = judged.map(|n| if n > 0 { BAR_LEAST } else { 0.0 });
+    let spare = BAR_W - least.iter().sum::<f32>();
+    let end = BAR_W * count.clamp(0.0, 1.0);
+    let part = |from: f32, to: f32, colour, lit| (to - from > 1e-4).then(|| (Rect::new(RESULTS_COL_X + (from + to) / 2.0, BAR_Y, to - from, BAR_H), colour, lit));
+    let mut from = 0.0;
+    let mut out = [None; 5];
+    for i in 0..4 {
+        let to = from + least[i] + spare * judged[i] as f32 / total as f32;
+        out[i] = part(from, to.min(end), JUDGED_COLOURS[i], 0.9);
+        from = to;
+    }
+    out[4] = part(end, BAR_W, STAR_OFF, 1.0);
+    out
+}
 
 /// The numbers when `count` (0..=1) of them has been counted.
 pub(super) fn numbers(r: &RunResult, count: f32) -> [Label<ShortText>; 7] {
@@ -25,7 +56,7 @@ pub(super) fn numbers(r: &RunResult, count: f32) -> [Label<ShortText>; 7] {
         Label { text: short, x, y, px, align: Align::Left, colour, scale: 1.0 }
     };
     // Dim for none at all, also while it counts.
-    let judged = |i: usize, dx: f32| label(format_args!("{}", part(r.counts[i].into())), x + dx, -0.015, ui::BODY_PX, if r.counts[i] > 0 { ui::TEXT } else { ui::DIM });
+    let judged = |i: usize, dx: f32| label(format_args!("{}", part(r.counts[i].into())), x + dx, -0.01, ui::BODY_PX, if r.counts[i] > 0 { JUDGED_COLOURS[i] } else { ui::DIM });
     [
         label(format_args!("{}", part(r.score)), x, 0.43, ui::HEAD_PX * 1.3, [1.0, 1.0, 1.0]),
         label(format_args!("{}", Pct(part(r.acc_bp.into()) as u32)), x, 0.27, ui::HEAD_PX, ui::TEXT),
@@ -66,7 +97,6 @@ impl FrontEnd {
         if landed {
             self.results_stars(l, r);
         }
-        let x = RESULTS_COL_X;
         // Longest combo: chain links and the number.
         l.icon(Icon::Chain, 0.40, 0.2625, ui::BODY_PX, ui::ACCENT);
         if landed {
@@ -75,12 +105,10 @@ impl FrontEnd {
                 self.results_strip(l, r, FAIL_STRIP_Y);
             }
         }
-        let [pf, gr, gd, ms, ..] = r.counts;
-        // One column per judgement: short heading, count under it.
-        for (dx, (name, n, col)) in JUDGED_DX.into_iter().zip([("PERFECT", pf, ui::GOLD), ("GREAT", gr, ui::ACCENT), ("GOOD", gd, ui::TEXT), ("MISS", ms, ui::WARN)]) {
-            l.label(name, x + dx, 0.05, ui::SMALL_PX, Align::Left, if n > 0 { col } else { ui::DIM });
-        }
         if counting.is_none() {
+            for (rect, colour, lit) in judged_bar(r, 1.0).into_iter().flatten() {
+                l.fill(rect, colour, lit);
+            }
             for n in numbers(r, 1.0) {
                 l.label(n.text.as_ref(), n.x, n.y, n.px, n.align, n.colour);
             }
@@ -96,6 +124,9 @@ impl FrontEnd {
     pub(super) fn build_tally(&self, out: &mut Vec<Quad>) {
         let Some((r, _)) = &self.result else { return };
         let shown = self.shown();
+        for (rect, colour, lit) in judged_bar(r, shown.count).into_iter().flatten() {
+            out.push(ui::fill_quad(&self.pose, rect, colour, lit));
+        }
         for n in &numbers(r, shown.count) {
             ui::label_quads(&self.pose, n, out);
         }
@@ -163,5 +194,29 @@ impl FrontEnd {
             let px = if r.score < 1_000_000 { ui::SMALL_PX } else { 0.0055 };
             l.label(records::difference(d), 0.76, 0.40, px, Align::Right, if d > 0 { ui::GOLD } else { ui::DIM });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::progress::tests::run;
+    use pulsefire_core::chart::Difficulty;
+
+    #[test]
+    fn the_bar_shows_every_judgement_and_fills_with_the_count() {
+        let mut r = run(1, Difficulty::Normal, pulsefire_core::score::Grade::A, 9_000, false);
+        r.counts = [900, 90, 0, 1, 3, 4];
+        let width = |p: &Option<(Rect, [f32; 3], f32)>| p.map_or(0.0, |p| 2.0 * p.0.hw);
+        for count in [0.0, 0.3, 0.97, 1.0] {
+            let bar = judged_bar(&r, count);
+            assert!((bar.iter().map(width).sum::<f32>() - BAR_W).abs() < 1e-3, "{count}: no gap, no overlap");
+            assert!((bar[..4].iter().map(width).sum::<f32>() - BAR_W * count).abs() < 1e-3, "{count}");
+        }
+        let full = judged_bar(&r, 1.0);
+        assert!(width(&full[0]) > 8.0 * width(&full[1]) && width(&full[3]) >= BAR_LEAST - 1e-4, "one miss is seen");
+        assert!(full[2].is_none() && full[4].is_none());
+        r.counts = [0; 6];
+        assert!(judged_bar(&r, 1.0).iter().all(Option::is_none));
     }
 }

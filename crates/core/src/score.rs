@@ -178,6 +178,10 @@ pub struct ScoreState {
     /// Most life the bar holds (ENDLESS lowers it late in a run).
     pub health_cap: f32,
     pub no_fail: bool,
+    /// A newcomer's first song: where health would run out, the run becomes
+    /// a No-Fail one (`no_fail` is set) and goes on. Points never depend on
+    /// health, so its replay plays back the same as No-Fail from the start.
+    pub spare: bool,
     /// 1 LIFE modifier: the first miss, mine hit or broken hold fails the
     /// run. No effect with `no_fail`.
     pub one_life: bool,
@@ -220,6 +224,7 @@ impl ScoreState {
             health: HEALTH_START,
             health_cap: HEALTH_MAX,
             no_fail,
+            spare: false,
             one_life: false,
             failed: false,
             accuracy: Accuracy::default(),
@@ -353,7 +358,12 @@ impl ScoreState {
             self.health = if lost { 0.0 } else { HEALTH_MAX };
         }
         if self.health <= 0.0 {
-            self.failed = true;
+            if self.spare && !self.one_life {
+                self.no_fail = true;
+                self.health = 1.0;
+            } else {
+                self.failed = true;
+            }
         }
         self.multiplier() > before
     }
@@ -625,6 +635,30 @@ mod tests {
         let mut easy = ScoreState::new(Difficulty::Easy, false);
         easy.apply(&o(Judgement::Stray, 0));
         assert_eq!(easy.health, HEALTH_START);
+    }
+
+    /// A spared run goes on as No-Fail from where it would have failed, and
+    /// scores what No-Fail would have from the start. A run that never gets
+    /// there keeps no mark of it. 1 LIFE is never spared.
+    #[test]
+    fn a_spared_run_becomes_no_fail_where_it_would_have_failed() {
+        let outcomes = |misses| (0..misses).map(|_| o(Judgement::Miss, 0)).chain((0..30).map(|_| o(Judgement::Perfect, 0))).collect::<Vec<_>>();
+        for (misses, spent) in [(3, false), (40, true)] {
+            let mut spared = ScoreState::new(Difficulty::Easy, false);
+            spared.spare = true;
+            let mut free = ScoreState::new(Difficulty::Easy, true);
+            for x in outcomes(misses) {
+                spared.apply(&x);
+                free.apply(&x);
+            }
+            assert_eq!((spared.failed, spared.no_fail), (false, spent), "{misses} misses");
+            assert_eq!((spared.score, spared.max_combo, spared.accuracy_bp(), spared.grade()), (free.score, free.max_combo, free.accuracy_bp(), free.grade()));
+            assert_eq!(spared.health.to_bits(), free.health.to_bits());
+        }
+        let mut one = ScoreState::new(Difficulty::Easy, false);
+        (one.spare, one.one_life) = (true, true);
+        one.apply(&o(Judgement::Miss, 0));
+        assert!(one.failed && !one.no_fail);
     }
 
     #[test]

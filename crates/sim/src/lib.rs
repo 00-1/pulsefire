@@ -140,14 +140,22 @@ pub fn play_in(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: 
 /// [`play_in`] under `rules`: the score and the replay header are set up
 /// as the game's `set_modifier` does.
 pub fn play_run(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32, arena: Arena, rules: RunRules) -> Playthrough {
+    let mut score = ScoreState::new(chart.difficulty, rules.no_fail);
+    score.one_life = rules.modifier == Modifier::OneLife;
+    play_on(chart, bot, rate, sync_hz, sync_delay_ms, arena, rules, score)
+}
+
+/// [`play_run`] that goes on from `score`, as an ENDLESS drop goes on from
+/// the one before it: the caller sets it up (difficulty, life cap), and
+/// the returned score holds both drops.
+#[allow(clippy::too_many_arguments)]
+pub fn play_on(chart: &Chart, bot: Bot, rate: u32, sync_hz: u32, sync_delay_ms: u32, arena: Arena, rules: RunRules, mut score: ScoreState) -> Playthrough {
     let mut judge = Judge::new(chart, rate, arena);
     let inputs = bot_inputs(&judge, bot);
     assert!(rate > 0 && sync_hz > 0);
     let mut poll = 0i64;
     let delay = i64::from(sync_delay_ms) * i64::from(rate) / 1000;
     let end = judge.last_frame() + i64::from(rate) * 2;
-    let mut score = ScoreState::new(chart.difficulty, rules.no_fail);
-    score.one_life = rules.modifier == Modifier::OneLife;
     let mut replay = Replay::new(chart, rate, &arena, rules.no_fail);
     replay.header.flags |= rules.modifier.flag();
     let mut failed_at = None;

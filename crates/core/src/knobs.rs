@@ -69,6 +69,9 @@ knobs! {
     RiseCut: "RISE_CUT_HZ", "BUILD THIN", default 320.0, 120.0 to 620.0 by 100.0;
     /// Level of the pads.
     Pads: "PAD_LEVEL", "PADS", default 0.062, 0.022 to 0.102 by 0.01;
+    /// The low thump under a hit, and the one under every shot.
+    HitThump: "HIT_THUMP", "HIT THUMP", default 0.6, 0.0 to 1.0 by 0.2;
+    ShotThump: "SHOT_THUMP", "SHOT THUMP", default 0.4, 0.0 to 1.0 by 0.2;
 }
 
 /// The knob's value now. A plain load: cheap enough for a frame or a block.

@@ -252,16 +252,34 @@ fn the_second_page_holds_the_plots_and_back_closes_it() {
     d.fe.song_finished(r, &mut d.cmds);
     let has = |d: &Driver, t: &str| d.fe.layout().labels.iter().any(|l| l.text == t);
     d.frame(MenuInput::default());
-    assert!(!has(&d, "47") && has(&d, "PERFECT") && d.fe.layout().fills.is_empty());
+    assert!(!has(&d, "47") && !has(&d, "PERFECT"), "the first page goes without words for the counts");
+    let front = d.fe.layout().fills.len();
     d.click(Act::Details);
     d.frame(MenuInput::default());
-    assert!(has(&d, "47") && !has(&d, "PERFECT") && !d.fe.layout().fills.is_empty());
+    assert!(has(&d, "47") && has(&d, "PERFECT") && d.fe.layout().fills.len() > front);
     d.frame(MenuInput { back: true, ..Default::default() });
     d.frame(MenuInput::default());
     assert_eq!(d.fe.screen(), Screen::Results);
     assert!(!has(&d, "47"));
     d.frame(MenuInput { back: true, ..Default::default() });
     assert_eq!(d.fe.screen(), Screen::SongSelect);
+}
+
+/// Four digits each, and every row of icons beside them.
+#[test]
+fn the_widest_counts_fit_both_pages() {
+    let mut d = Driver::new();
+    let mut r = run(1, Difficulty::Normal, Grade::A, 9_000, false);
+    (r.counts, r.bullseyes, r.overdrives, r.obstacles) = ([8888; 6], (8, 8), 88, (0, 88));
+    r.hist = [9; progress::HIST_BINS];
+    d.fe.song_finished(r, &mut d.cmds);
+    for page in ["first", "second"] {
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert_eq!(l.labels.iter().filter(|x| x.text == "8888").count(), if page == "first" { 4 } else { 6 }, "{page}");
+        assert_no_collisions(l, page);
+        d.click(Act::Details);
+    }
 }
 
 #[test]

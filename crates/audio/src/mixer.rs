@@ -7,6 +7,7 @@ use crate::queue::{SfxCmd, SfxQueue};
 use crate::reverb::Reverb;
 use crate::space::{self, Space};
 use crate::speaker::SpeakerStage;
+use crate::synth::thump::Thumps;
 use crate::synth::{midi_to_hz, Charge, Gunship, Instr, ObstacleCue, Patch, Sfx, Voice, SFX_TAIL_SECS};
 use pulsefire_core::knobs::{self, Knob};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
@@ -429,6 +430,8 @@ pub struct Mixer {
     facing: f32,
     release: SfxRelease,
     sfx_hp: Biquad2,
+    /// The low end of hits and shots, added after that filter.
+    thumps: Thumps,
     drain_frames: usize,
     serial: u64,
     /// Start order of layer voices. Apart from `serial`, which seeds the noise
@@ -604,6 +607,7 @@ impl Mixer {
             facing: 0.0,
             release: SfxRelease::new(rate),
             sfx_hp: Biquad2::highpass(SFX_HIGHPASS_HZ, rate),
+            thumps: Thumps::default(),
             drain_frames: 0,
             serial: 0,
             layer_serial: 0,
@@ -903,6 +907,7 @@ impl Mixer {
             c.pan
         };
         self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, pan, var, self.serial);
+        self.thumps.start(c.sfx, freq, c.gain * self.sfx_gain, pan);
         if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
             self.sfx[slot].set_impact(c.variant);
         }
@@ -1128,7 +1133,7 @@ impl Mixer {
         let mut finish_to = |m: &mut Self, end: usize| {
             // Scan once per warning interval. Once idle, only a new
             // command can wake this bus before the next warning.
-            let mut active = m.release.read < m.release.samples.len() || m.sfx.iter().any(|v| v.active);
+            let mut active = m.release.read < m.release.samples.len() || m.thumps.active() || m.sfx.iter().any(|v| v.active);
             let mut first = true;
             while start < end {
                 let step = 2 * PICKUP_FRAMES;
@@ -1238,6 +1243,7 @@ impl Mixer {
             }
             self.release.mix(scratch);
             self.sfx_hp.process(scratch);
+            self.thumps.mix(scratch, self.dt);
             ramp_gain(scratch, &mut self.gains[1], sfx_target, 1.0);
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
                 *o += s;

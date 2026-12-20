@@ -14,6 +14,7 @@ use std::time::Instant;
 
 mod ambience;
 mod audible;
+mod clears;
 mod fingerprint;
 mod mix;
 mod speaker;
@@ -71,6 +72,13 @@ fn main() {
     // Only what must come out the same on every device, for comparing two.
     if std::env::args().nth(1).as_deref() == Some("fingerprint") {
         print!("{}", fingerprint::lines());
+        return;
+    }
+    // Only who can finish which songs, for setting the health table.
+    if std::env::args().nth(1).as_deref() == Some("clears") {
+        let mut report = String::new();
+        clears::append(&mut report);
+        println!("{report}");
         return;
     }
     // Only the speaker report, for tuning that stage.

@@ -145,6 +145,7 @@ pub unsafe extern "system" fn create(_: sys::Session, info: *const sys::Swapchai
 }
 
 pub fn destroy_swapchain(s: &mut State, h: u64) {
+    s.not_ending("xrDestroySwapchain");
     let Some(c) = s.swapchains.remove(&h) else { return };
     let Some(gpu) = s.gpu.as_ref() else { return };
     // SAFETY: the game is done with the images, as the specification asks.

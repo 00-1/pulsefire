@@ -17,6 +17,11 @@ const TAP_DECAY: f64 = 0.3;
 pub const WINDOW_SECS: f64 = 0.4;
 /// Nobody turns round in less, seconds.
 const MIN_GAP: f64 = 0.04;
+/// Only shots in the first hour are rated, seconds. Songs last minutes, but
+/// a chart that validates may run far longer (a note at `MAX_TICK` at 1 bpm
+/// is years away), and one window each [`WINDOW_SECS`] up to it would not fit
+/// in memory.
+pub const MAX_RATED_SECS: f64 = 3600.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct Rating {
@@ -25,7 +30,8 @@ pub struct Rating {
     pub total: f64,
     pub aim: f64,
     pub tap: f64,
-    /// Peak effort in each [`WINDOW_SECS`] from song frame zero.
+    /// Peak effort in each [`WINDOW_SECS`] from song frame zero, up to the
+    /// last rated shot (at most [`MAX_RATED_SECS`]).
     pub windows: Vec<f64>,
 }
 
@@ -82,8 +88,9 @@ pub fn rate(chart: &Chart) -> Rating {
     // Fixed hands first within a chord, as in `autoplay::inputs`.
     let mut targets: Vec<_> = judge.targets().iter().filter(|t| t.kind != NoteKind::Mine).collect();
     targets.sort_by_key(|t| (t.frame, t.kind == NoteKind::Any));
-    for t in targets {
-        let secs = |frame: i64| frame as f64 / f64::from(rate);
+    let secs = |frame: i64| frame as f64 / f64::from(rate);
+    // Sorted by frame, so the first shot past the hour ends the rating.
+    for t in targets.into_iter().take_while(|t| secs(t.frame) < MAX_RATED_SECS) {
         let (at, now) = (judge.position(t, t.frame) - judge.arena.head, secs(t.frame));
         let dir = unit(at);
         // What a shot asks of a hand: (aiming, pulling the trigger).

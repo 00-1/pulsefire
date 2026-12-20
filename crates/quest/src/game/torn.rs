@@ -49,12 +49,14 @@ impl Torn {
         let p = self.inst.pos;
         let pos = [p[0] + self.vel[0] * fly, p[1] + self.vel[1] * fly - 0.5 * GRAVITY * fly * fly, p[2] + self.vel[2] * fly, p[3]];
         let rot = math::quat_mul(math::quat_axis_angle(self.along, self.spin * fly), self.inst.rot);
-        // Full size for the first 60%, then it shrinks away; its glow goes as it flies.
+        // Full size for the first 60%, then it shrinks away; its glow goes
+        // in tone steps as it flies, the two sides of a pair dithered.
         let k = ((age / TORN_SECS - 0.6) / 0.4).max(0.0);
         let size = 1.0 - k * k;
         let s = self.inst.scale;
         let c = self.inst.color;
-        Some(Instance { pos, scale: [s[0] * size, s[1] * size, s[2] * size, s[3]], rot, color: [c[0], c[1], c[2], c[3] * (1.0 - age / TORN_SECS)] })
+        let glow = crate::torn_tone::glow(usize::from(self.spin > 0.0), age / TORN_SECS);
+        Some(Instance { pos, scale: [s[0] * size, s[1] * size, s[2] * size, s[3]], rot, color: [c[0], c[1], c[2], c[3] * glow] })
     }
 }
 
@@ -285,6 +287,35 @@ mod tests {
         let mut s = Scene::default();
         p.build_scene(p.judge.targets()[0].frame, 1.1, 0.0, &[HandPose::default(); 2], &mut s);
         assert!(!p.torn.is_empty() && limb_instances(&s).is_empty());
+    }
+
+    /// A pair's glow goes in the flat tones of `torn_tone`, its two sides
+    /// stepping at different moments, and is dark by the end.
+    #[test]
+    fn a_pairs_glow_goes_in_dithered_tone_steps() {
+        let (theme, n) = limbed();
+        let mut p = tap(theme, "c2");
+        shoot(&mut p, 1.0);
+        assert_eq!(p.torn.len(), n);
+        let full: Vec<f32> = p.torn.iter().map(|l| l.at(1.0).unwrap().color[3]).collect();
+        assert!(full.iter().all(|g| *g > 0.0), "glowing as they come off: {full:?}");
+        let (mut tones, mut mixed) = (Vec::new(), 0);
+        for i in 0..45 {
+            let t = 1.0 + f64::from(i) * 0.01;
+            let shares: Vec<f32> = p.torn.iter().zip(&full).map(|(l, g)| l.at(t).unwrap().color[3] / g).collect();
+            for s in &shares {
+                let tone = (s * crate::torn_tone::STEPS).round() / crate::torn_tone::STEPS;
+                assert!((s - tone).abs() < 1e-4, "a flat tone, not {s}");
+                if !tones.contains(&tone) {
+                    tones.push(tone);
+                }
+            }
+            if shares[0] != shares[1] {
+                mixed += 1;
+            }
+        }
+        assert!(tones.len() >= 4, "steps down through the tones: {tones:?}");
+        assert!(mixed > 10, "the two sides step apart in {mixed} frames");
     }
 
     #[test]

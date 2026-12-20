@@ -3,7 +3,13 @@
 //! record; the tour keeps a best (songs cleared, then total score).
 
 use super::*;
+use super::results_news::{goal_line, goal_width};
 use crate::profile::{TourBest, TOUR_ONE_HAND_PREFIX};
+
+/// Where TOUR and ENDLESS name the reward they still open: right-aligned
+/// beside the duration, where ENDLESS puts a shell it opened.
+pub(super) const GOAL_RIGHT: f32 = 0.76;
+pub(super) const GOAL_Y: f32 = -0.083;
 
 /// Songs per tour; a single left-over song joins the tour before it.
 const TOUR_SONGS: usize = 4;
@@ -197,6 +203,11 @@ impl FrontEnd {
             None => mmss(list.iter().map(|&s| self.songs[s].secs).sum()),
         };
         l.label(sum, 0.0, -0.07, ui::BODY_PX, Align::Centre, if run.is_some() { ui::GOLD } else { ui::DIM });
+        // Until a tour is cleared without aim assist, the tracer it opens.
+        if run.is_none() && !p.tour_cleared() {
+            let what = format!("TRACER {}", TRACER_COLOURS[TRACER_TOUR].0);
+            goal_line(&mut l, "@", Icon::Tour, &what, GOAL_RIGHT - goal_width("@", &what), GOAL_Y);
+        }
         let key = tour_key(&self.songs, list, self.one_hand_runs);
         self.tour_header(&mut l, run.is_some(), &key);
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {

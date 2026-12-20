@@ -32,7 +32,7 @@ import headset_log
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
-LIMIT = 360  # The CI step gives it 390 s.
+LIMIT = 375  # The CI step gives it 390 s.
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
@@ -148,10 +148,12 @@ def launch():
     need("Status: ok" in r, "activity started")
 
 
-def close_task(headset, *, wait_hidden=False):
+def close_task(headset, *, wait_hidden=False, hide=True):
     """As if closed from the system menu. Normally race the last draw.
-    For the isolated driver stalls first confirm a hidden frame has ended."""
-    headset.say("hide")
+    For the isolated driver stalls first confirm a hidden frame has ended.
+    Without `hide` the game is still in sight and drawing when it goes."""
+    if hide:
+        headset.say("hide")
     if wait_hidden:
         # One xrWaitFrame may already have decided to render before hide.
         # The second xrEndFrame must be for a wait that saw the hidden state.
@@ -383,7 +385,38 @@ def runtime_gone(log, out):
     # paused and saved already. Any other earlier pause proves nothing.
     need("run pause" in log.text(log.at) or stalled(log.text(song)), "instance lost in a song: run paused and saved")
     runtime_lost(log, out, open_again(log, "after a lost instance"), "soon", None, "loss announced")
-    open_again(log, "after an announced loss")
+    return open_again(log, "after an announced loss")
+
+
+def closed_mid_draw(log, out, headset):
+    """The system takes the game's task away while a drawn frame of a song is
+    still inside xrEndFrame, with no hidden frame first. Android's close waits
+    on the game's thread; the game must still pause, save, tear down in order
+    and leave, not crash, hang or be killed first."""
+    print("\n-- closed in the middle of a drawn frame")
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"screen SongSelect", "mid-draw: songs", must=True)
+    log.mark()
+    headset.press(f"{RIGHT}/a/click", 500)
+    log.wait(r"run start kind=song", "mid-draw: song started", must=True)
+    song = log.at
+    shoot(headset, 2)
+    after_stall(log, headset, song)
+    log.mark()
+    # Long enough for adb to remove the task while the frame is still held.
+    headset.say("fault end 2500")
+    log.wait(r"injected end frame stall", "mid-draw: a drawn frame held by the runtime", must=True)
+    if not close_task(headset, hide=False):
+        return
+    need(headset.stats()["holding"], "mid-draw: the close came while the frame was held")
+    if not log.wait(r"pulsefire exited", "mid-draw: left cleanly", 15):
+        dump_stacks(out / "mid-draw.stacks")
+    text = log.text(log.at)
+    over = text.find("end frame stall over")
+    need(0 <= over < text.find("pulsefire exited"), "mid-draw: the held frame ended before the game left")
+    need("instance destroyed" in text, "mid-draw: OpenXR instance destroyed")
+    need("fatal:" not in text, "mid-draw: not taken for a fault")
+    need("run pause" in text, "mid-draw: run paused and saved")
 
 
 def install_runtime():
@@ -459,6 +492,14 @@ def self_test():
     assert stalled("\n".join([stall, pause, tag + "perf"]))
     assert not stalled("\n".join([stall, pause, again]))
     assert not stalled(pause) and not stalled(stall)
+    # A close in sight of the player leaves the runtime's state alone.
+    headset = Mock()
+    with patch(__name__ + ".shell", return_value="  * Task{1 #42 A=uk.home.pulsefire}") as sh, patch(__name__ + ".need", return_value=True):
+        assert close_task(headset, hide=False)[1] == "42"
+        headset.say.assert_not_called()
+        sh.assert_called_with("am stack remove 42")
+        close_task(headset)
+        headset.say.assert_called_once_with("hide")
     print("android_emulator.py: ok")
 
 
@@ -757,7 +798,7 @@ def play_debug(apk, out, log):
         faulty_runtime(log, out)
         session_lost(log, out)
         route_change(log, out)
-        runtime_gone(log, out)
+        closed_mid_draw(log, out, runtime_gone(log, out))
     finally:
         shell("setprop debug.pulsefire.fail off", check=True)
         shell(f"am force-stop {PKG}")

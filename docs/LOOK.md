@@ -28,7 +28,7 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 
 - **Targets stay readable.** They start 24 m out, some below eye level, so the valley in between stays more than 5 m below the platform (`FIELD_TOP`). Everything tall stands to the sides. A test checks every vertex.
 - **Scenery gates stay above the targets.** They clear `FIELD_SKY`, 15 m up. Only [playable walls and beams](GAME_DESIGN.md#obstacles) cross the lane at head height. Their white arrow points to safety.
-- **Targets stay brightest.** Lights in the land are greyed and dimmer than a target. Nothing round or ringed.
+- **Targets stay brightest.** Lights in the land are greyed and dimmer than a target. Nothing round or ringed: before a drop the sun fills bar by bar.
 - **Comfort.** The player stands on a platform that never moves: a fixed thing in view. The land passes at a steady 3 m per beat. Reduce motion stops it.
 - **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > COMFORT > BEAT LINES).
 
@@ -137,6 +137,8 @@ Behind the railway on the right bank, where the ruined keep stood, is a [gashold
 ## Tin Carousel
 
 A [carousel](../crates/quest/src/terrain/structures/carousel.rs) stands on the left bank where the ruined keep was: a dark drum, a centre column, and a canopy in three striped steps under a pennant, with a striped valance along its eave. On its near side six horses face the way round, each on its pole. At rest the ride is stopped and they stand level on dark poles; in a drop it runs, they rise and fall in threes, their poles gleam, the valance becomes a row of bulbs and the finial lights. It stands beyond the field, at the upper left of the view, and keeps the fairground's tents, wheels and swing ships clear of it.
+
+On the right bank, where the viaduct ran, a [roller coaster](../crates/quest/src/terrain/structures/coaster.rs) climbs a lift hill on dark trestles, crests about 10 m up and drops back to the bank by the end of the piece: a cranberry track with a peach tie every 4 m. Its train of three cars is the carousel's "in threes" again. At rest it waits at the foot of the lift with dark headlamps; in a drop it is over the crest, one car rising, one on top and one falling, and the headlamps and the trestles' lamps are lit. It stands beyond the field, at the upper right of the view, along the whole piece.
 
 The fairground holds [four wind-up toys](../crates/quest/src/enemies/tin.rs). The tin bird turns the key in its back half a turn per beat. A carousel horse faces you, its pole through the forelock, and a drum has its sticks over the rim. The armoured carousel has a canopy over a drum, with a horse on a pole at each side, behind the ring. The horses top out every second beat, and once a bar on the giant in the last drop. Reduce Motion holds the key still and the horses level. Each toy keeps the draw budget of the species it replaced. Check `enemies.png`, `kinds-tin-carousel-mono.png` and `boss-tin-carousel-fight.png`.
 

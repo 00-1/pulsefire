@@ -2427,6 +2427,7 @@ impl App {
                     play.set_drops(song_drops(&prep, self.rate));
                 }
                 play.set_no_fail(no_fail || tut.is_some() || section.is_some());
+                play.score.spare = endless.is_none() && self.fe.spares(difficulty);
                 play.set_modifier(modifier);
                 play.view = view_of(&self.fe.profile, prep.spec.id);
                 play.tune(&prep.hit_notes);
@@ -3658,6 +3659,41 @@ mod tests {
         assert_eq!((rig.app.fe.songs[r.song].id, r.difficulty), ("glasswork", Difficulty::Easy));
         assert!(r.counts[0] > 10 && r.counts[3] == 0, "{:?}", r.counts);
         assert!(rig.app.fe.layout().find(Act::NextStep).is_some(), "and on from there");
+    }
+
+    /// A newcomer's first Easy song cannot throw them out: where health
+    /// runs out it becomes No-Fail, saves as such and watches back the
+    /// same. Every later song can be failed.
+    #[test]
+    fn a_first_song_played_badly_goes_on_to_its_end_once() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::with_profile(Profile { tutorial_done: true, calibrated: true, untaught: 0, ..Profile::default() });
+        rig.app.wait_for_songs();
+        rig.app.fe.set_guided(true);
+        rig.press(Act::Play);
+        for first in [true, false] {
+            if !first {
+                rig.press(Act::ToSongSelect);
+            }
+            rig.press(Act::Diff(Difficulty::Easy));
+            rig.press(Act::Start);
+            assert_eq!(rig.app.run.as_ref().unwrap().play.score.spare, first);
+            let mut spent = false;
+            for _ in 0..90 * 200 {
+                if rig.app.screen() == Screen::Results {
+                    break;
+                }
+                // Nothing is shot at all.
+                rig.step(&[], None, false);
+                if let Some(r) = &rig.app.run {
+                    spent |= r.play.score.no_fail;
+                    assert_eq!(r.play.score.no_fail, r.play.replay.header.flags & pulsefire_core::replay::FLAG_NO_FAIL != 0);
+                }
+            }
+            assert_eq!(rig.app.screen(), Screen::Results);
+            let (r, _) = rig.app.fe.result().expect("results");
+            assert_eq!((spent, r.no_fail, r.cleared()), (first, first, first));
+        }
     }
 
     #[test]

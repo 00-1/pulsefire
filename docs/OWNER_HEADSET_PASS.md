@@ -80,6 +80,7 @@ Most useful first. Stop whenever you like.
 | 10 | any Normal, miss until life is under 20% | 3 · HEARTBEAT, then MOTOR MS | you feel it, on the beat. Late? More MOTOR MS |
 | 11 | Lantern Drift Easy, headphones | 3 · ROOM, 4 · PADS | there is space, and hits stay clear |
 | 12 | same, the bars before a drop | 3 · BUILD THIN | it builds tension and does not sound broken |
+| 13 | Ember Relay Hard | 4 · HIT THUMP, then SHOT THUMP | hits land with weight and the kick stays clear. 0 is off |
 
 Back in the menus: 2 · MENU RIDE, until the land behind the panel does not disturb reading.
 

@@ -1,7 +1,8 @@
 //! Held controls repeat: a held thumbstick keeps moving focus, and a held
 //! A/X on a focused - or + keeps stepping, as a held trigger already does.
 //! Long lists (records, rewards, settings values) take one hold instead of
-//! a press per step.
+//! a press per step. A held < or > on song select flips through the songs,
+//! slower, so each one is seen and heard on the way past.
 
 use super::*;
 
@@ -26,9 +27,20 @@ impl Act {
     }
 }
 
-/// A - or + that a held trigger or A/X keeps pressing.
+/// A held < or > moves to the next song this often: slow enough to read
+/// each card and hear its preview start, about three songs a second.
+pub(super) const SONG_EVERY: f64 = 0.30;
+
+/// A - or +, or a song arrow, that a held trigger or A/X keeps pressing.
 pub(super) fn steps(act: Act) -> bool {
-    matches!(act, Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..))
+    matches!(act, Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..) | Act::PrevSong | Act::NextSong)
+}
+
+/// When a repeat that was due at `next` comes again. After a hitch it is
+/// one step and a fresh interval, not a burst.
+pub(super) fn next_repeat(act: Act, next: f64, t: f64) -> f64 {
+    let every = if matches!(act, Act::PrevSong | Act::NextSong) { SONG_EVERY } else { REPEAT_EVERY };
+    if next + every > t { next + every } else { t + every }
 }
 
 impl FrontEnd {
@@ -62,7 +74,7 @@ impl FrontEnd {
         }
     }
 
-    /// A/X pressed on a focused - or +: repeat it while A/X stays down and
+    /// A/X pressed on a focused -, + or song arrow: repeat it while A/X stays down and
     /// focus stays on it.
     pub(super) fn arm_confirm_repeat(&mut self, act: Act) {
         if steps(act) {
@@ -76,7 +88,7 @@ impl FrontEnd {
         if !input.confirm_held || !still {
             self.confirm_repeat = None;
         } else if self.t >= next {
-            self.confirm_repeat = Some((act, next + REPEAT_EVERY));
+            self.confirm_repeat = Some((act, next_repeat(act, next, self.t)));
             self.activate_quiet(act, cmds);
         }
     }

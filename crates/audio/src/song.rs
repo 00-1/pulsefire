@@ -18,6 +18,7 @@ mod ramp;
 mod runs;
 mod twins;
 mod stage;
+mod carousel;
 mod courier;
 mod wind;
 pub(crate) mod figures;
@@ -1486,6 +1487,8 @@ impl Song {
                                 copper_pluck(bar_in_sec, st)
                             } else if spec.id == "night-courier" {
                                 courier::pulse(bar_in_sec, st)
+                            } else if spec.id == "tin-carousel" {
+                                carousel::whirl(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {

@@ -8,6 +8,30 @@ use crate::profile::{ARENA_MISSIONS, SHELL_MISSIONS};
 const NEWS_ROWS: usize = 3;
 const NEWS_ROW_CHARS: usize = 36;
 
+/// A locked reward as one dim SMALL_PX line from `x`: the lock and `head`,
+/// `icon` (how it is earned), then `what` it opens. Results, TOUR and
+/// ENDLESS name their next reward this way.
+pub(super) fn goal_line(l: &mut Layout<Act>, head: &str, icon: Icon, what: &str, x: f32, y: f32) {
+    let px = ui::SMALL_PX;
+    let (gap, side) = goal_spaces();
+    let hw = crate::font::text_width(head) as f32 * px;
+    l.label(head, x, y, px, Align::Left, ui::DIM);
+    l.icon(icon, x + hw + gap, y - 3.5 * px + side / 2.0, px, ui::DIM);
+    l.label(what, x + hw + 2.0 * gap + side, y, px, Align::Left, ui::DIM);
+}
+
+/// The width of [`goal_line`].
+pub(super) fn goal_width(head: &str, what: &str) -> f32 {
+    let (gap, side) = goal_spaces();
+    crate::font::text_width(head) as f32 * ui::SMALL_PX + 2.0 * gap + side + crate::font::text_width(what) as f32 * ui::SMALL_PX
+}
+
+/// One glyph advance either side of the icon, like the star's space, and
+/// the icon's side.
+fn goal_spaces() -> (f32, f32) {
+    (crate::font::ADVANCE as f32 * ui::SMALL_PX, crate::icon::SIZE as f32 * ui::SMALL_PX)
+}
+
 /// Pack the results "new stars and unlocks" entries (GAME_DESIGN §7) into at
 /// most `rows` rows of `max_chars`, in order, two spaces apart. Anything left
 /// over is counted as `+N` at the end of the last row, never dropped silently.
@@ -100,16 +124,8 @@ impl FrontEnd {
         let missions = (prog.missions != 0 && (prog.stars_gained == 0 || stars.is_none())).then(|| self.next_mission_goal()).flatten();
         if let Some((what, n)) = missions {
             // "@n", the missions' spark, then the reward, centred as one.
-            let px = ui::SMALL_PX;
             let head = format!("@{n}");
-            let side = crate::icon::SIZE as f32 * px;
-            // One glyph advance either side of the icon, like the star's space.
-            let gap = crate::font::ADVANCE as f32 * px;
-            let (hw, tw) = (crate::font::text_width(&head) as f32 * px, crate::font::text_width(&what) as f32 * px);
-            let x = -(hw + gap + side + gap + tw) / 2.0;
-            l.label(head, x, y, px, Align::Left, ui::DIM);
-            l.icon(Icon::Spark, x + hw + gap, y - 3.5 * px + side / 2.0, px, ui::DIM);
-            l.label(what, x + hw + 2.0 * gap + side, y, px, Align::Left, ui::DIM);
+            goal_line(l, &head, Icon::Spark, &what, -goal_width(&head, &what) / 2.0, y);
         } else if let Some((what, n)) = stars {
             l.label(format!("@{n} *  {what}"), 0.0, y, ui::SMALL_PX, Align::Centre, ui::DIM);
         }

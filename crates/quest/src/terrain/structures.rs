@@ -12,7 +12,8 @@
 //! and Night Courier's railway (`city`), clock tower stopped at midnight
 //! in drops (`clock`), block of flats whose neon sign climbs (`flats`) and
 //! gasholder whose bell rises in drops (`gasholder`), and Tin Carousel's
-//! carousel whose horses rise and fall in threes in drops (`carousel`).
+//! carousel whose horses rise and fall in threes in drops (`carousel`) and
+//! roller coaster whose train crests its lift in drops (`coaster`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -23,6 +24,7 @@ use super::*;
 
 mod abbey;
 mod carousel;
+mod coaster;
 mod city;
 mod clock;
 mod flats;
@@ -86,6 +88,7 @@ enum Side {
     Flats,
     Gasholder,
     Carousel,
+    Coaster,
     Tower,
     Stack,
     Temple,
@@ -121,7 +124,7 @@ fn sides(theme: usize) -> [Side; 3] {
         9 => [Relay, Viaduct, Stack],
         10 => [Mill, Lighthouse, Viaduct],
         11 => [Clock, Gasholder, Flats],
-        12 => [Carousel, Viaduct, Tower],
+        12 => [Carousel, Coaster, Tower],
         _ => [Tower, Viaduct, Tower],
     }
 }
@@ -162,6 +165,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Flats => flats::taken(x, z, side),
         Side::Gasholder => gasholder::taken(x, z, side),
         Side::Carousel => carousel::taken(x, z, side),
+        Side::Coaster => coaster::taken(x, side),
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -325,6 +329,7 @@ impl Faces {
             Side::Flats => self.flats(piece, side),
             Side::Gasholder => self.gasholder(piece, side),
             Side::Carousel => self.carousel(piece, side),
+            Side::Coaster => self.coaster(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();

@@ -120,6 +120,9 @@ pub fn command(w: &[&str]) -> Option<String> {
         // session, or returns late as in a compositor hitch (at most 10 s).
         ["fault", "wait", "fail"] => s.wait_fault = Some(WaitFault::Fail(sys::Result::ERROR_RUNTIME_FAILURE)),
         ["fault", "wait", ms] => s.wait_fault = Some(WaitFault::Stall(ms.parse().ok().filter(|ms| *ms <= 10_000)?)),
+        // The next drawn frame is held inside xrEndFrame (at most 10 s), so
+        // that the system can close the app in the middle of a visible draw.
+        ["fault", "end", ms] => s.end_hold = Some(ms.parse().ok().filter(|ms| *ms <= 10_000)?),
         // Away from the display (Home, another app), and back.
         ["stop"] => s.stop(),
         ["ready"] if !s.running && s.state == SessionState::IDLE => s.go(SessionState::READY),
@@ -165,9 +168,10 @@ pub fn command(w: &[&str]) -> Option<String> {
             let counts: Vec<String> = s.counts.iter().map(|(k, v)| format!("\"{k}\": {v}")).collect();
             let misuse: Vec<String> = s.misuse.iter().map(|m| format!("{m:?}")).collect();
             return Some(format!(
-                "{{\"state\": \"{:?}\", \"running\": {}, \"hz\": {}, \"counts\": {{{}}}, \"misuse\": [{}]}}",
+                "{{\"state\": \"{:?}\", \"running\": {}, \"holding\": {}, \"hz\": {}, \"counts\": {{{}}}, \"misuse\": [{}]}}",
                 s.state,
                 s.running,
+                s.holding,
                 s.hz,
                 counts.join(", "),
                 misuse.join(", ")

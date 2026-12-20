@@ -185,6 +185,16 @@ Pips, splitter shards and extra armour hits apply half the listed note change. A
 
 **No-Fail** is a song-select modifier. Health is shown but clamped at 1. The score is saved with a "NF" badge and earns at most 1 star (a clear). Practice tempo (§10) saves no score.
 
+**The first song cannot throw a player out.** Until a new player has cleared a song, an Easy run that reaches 0 health becomes a No-Fail run there and plays on (`FrontEnd::spares`). It is saved as NF. A run that never gets to 0 counts in full.
+
+**Who gets through,** by simulated players with five runs of every song (`cargo run --release -p pulsefire-sim -- clears`, 20 Dec, before charter release R3):
+
+| Share of targets hit | Easy | Normal | Hard | Expert |
+| --- | --- | --- | --- | --- |
+| All runs cleared | 76% | 87% | 96% | 98% |
+| Some | 65% (38 of 60) | – | 89% (52 of 60) | 91% (19 of 60) |
+| None | 33% | 67% | 76% | 77% |
+
 ## 5. Difficulties and charts
 
 | | Easy | Normal | Hard | Expert |
@@ -543,7 +553,7 @@ A profile nobody has played on opens a guide instead of the title (`game/src/men
 1. **STAND** or **SIT** sets SEATED. Before choosing, set the dominant hand and optionally turn on **1 HAND** for the lessons and first song. These are the same preferences as SETTINGS > INPUT. **CALM** is REDUCE MOTION, offered before the first ride.
 2. **Clicks** (about 16 s). Skip straight to lessons without calibration support, exact input timing or working audio. ACCEPT sets INPUT from the taps. If its magnitude exceeds 60 ms, set VISUAL to −INPUT, otherwise zero. This estimate lasts until the player measures VISUAL.
 3. **The first lessons**: PULSE, HOLD, TOUGH (armour only), DODGE and a short MIX, all that Easy charts use. The [other lessons](#lessons-before-a-chart) come later.
-4. **PLAY** on its results starts Glasswork on Easy. After a launch, song select opens on the difficulty played most (Easy at first).
+4. **PLAY** on its results starts Glasswork on Easy, which [cannot be failed](#health). After a launch, song select opens on the difficulty played most (Easy at first).
 
 TOUR, DAILY and RECORDS join the title after a first clear; REWARDS is inside RECORDS. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
 
@@ -653,7 +663,8 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **First page:**
 
 * the grade letter and stars, score and accuracy;
-* max combo, FC or Perfect Run badge, and counts per grade;
+* max combo and FC or Perfect Run badge;
+* one bar of Perfect, Great, Good and Miss (gold, cyan, white, red), which fills with the count, and their numbers under it in the same colours. No words; those are on the second page;
 * after the badges, the boss: a gold horned head if it burst, a dim one if it got away, nothing if the run never decided it (a fail before its last note);
 * after a fail, the strip of sections (below), which shows how far the run came;
 * new stars and unlocks, and the chart's missions;
@@ -671,6 +682,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
 * the share of hits that were bullseyes (not with aim assist), Overdrive charges spent, strays, mines, and walls hit or a gold check;
+* Perfect, Great, Good and Miss with their words, in the bar's colours;
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error;
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined.
 
@@ -791,6 +803,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 **Feedback never masks the beat:**
 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
+* **One exception: hits and shots have a body** (`audio/src/synth/thump.rs`). Under each lies a 25 ms sine that falls fast, like the start of a kick drum: for a hit to its own note a few octaves down, heavier for a Perfect than a Good. It is added after the filter. Each kind sounds one at a time, so a twin is no heavier than a single. The sim fails if one comes within 6 dB of the quietest kick with its LAB knob all the way up.
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Ordinary feedback tails last at most 120 ms or one sixteenth note, whichever is shorter. Mines, combo accents, recovery, failure and the boss entrance keep their own lengths.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.
@@ -820,7 +833,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 
 * The beat sun is cut into seven bars of light that flare on the accents. It stands behind the middle lanes, so it has no outline that could pass for a timing ring.
 * Breaks and outros dim the sky, beat sun and land.
-* In the four bars before a drop, rings close onto the beat sun every bar, then every half bar, then every beat. The last beat goes dark.
+* In the four bars before a drop, the beat sun's bars fill with light from the bottom up. The last beat goes dark. No ring closes there: that would say “shoot now”.
 * A drop opens with a wave across the valley and light beams in the song's accent colour. The multiplier lights them: one pair at x1, up to four at x8. Losing the combo puts them out. The last drop is brighter.
 * Beams are dim, additive, 32 m away and outside the target field (a test checks this), and they flash only on salience-3 accents.
 * MIDNIGHT shows it at 30%. Reduce motion turns it off.

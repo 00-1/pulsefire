@@ -22,6 +22,7 @@ mod hit_glow;
 pub mod hud_back;
 mod hold_input;
 mod listener;
+mod neck;
 mod overdrive;
 mod plate_ring;
 mod popups;
@@ -29,6 +30,8 @@ mod rest;
 mod rival;
 mod scoring;
 mod shed;
+mod slither;
+mod twin_lean;
 mod split;
 mod startle;
 mod cower;
@@ -1231,7 +1234,12 @@ impl Play {
             }
             let (combo, mult, points) = (self.score.combo, self.score.multiplier(), self.score.score);
             let (charged, spent) = (self.score.charged(), self.score.overdrives);
+            let free = self.score.no_fail;
             self.score_part(&o);
+            if self.score.no_fail && !free {
+                // Spared: the replay says so too, or it would end here.
+                self.set_no_fail(true);
+            }
             if o.part == Part::Overdrive {
                 if self.score.overdrives > spent {
                     self.overdrive_feels(false, cues);
@@ -1919,7 +1927,7 @@ impl Play {
         let near = 1.0 - (tg.arrive - frame) as f32 / self.judge.lead_frames(tg).max(1) as f32;
         let near = near.clamp(0.0, 1.0);
         match &self.boss {
-            Some(b) if b.throws(tg.frame) => b.thrown(tg.frame, near, p),
+            Some(b) if b.throws(tg.frame) => b.thrown(tg.frame, frame, self.rate, near, p),
             _ => self.swooped(tg, near, p),
         }
     }
@@ -2022,12 +2030,13 @@ impl Play {
             // Protect the aim point, including a guard's exposed spot or
             // a mine's centre. The closing ring can span several lanes.
             scene.sightlines.protect(p, size * 0.6);
-            // Twin: a faint bar joins the two halves.
-            if let Role::TwinHalf { partner } = tg.role {
-                if partner > i && self.judge.state(partner) == TargetState::Pending {
-                    let q = self.seen_at(&self.judge.targets()[partner], frame);
-                    tether(scene, p, q, size, if calm { 0.0 } else { beat }, (0.35 + 0.5 * near) * vis);
-                }
+            // Twin: a faint bar joins the two halves, which lean in along it.
+            let partner_at = match tg.role {
+                Role::TwinHalf { partner } if self.judge.state(partner) == TargetState::Pending => Some((partner, self.seen_at(&self.judge.targets()[partner], frame))),
+                _ => None,
+            };
+            if let Some((_, q)) = partner_at.filter(|&(partner, _)| partner > i) {
+                tether(scene, p, q, size, if calm { 0.0 } else { beat }, (0.35 + 0.5 * near) * vis);
             }
             if tg.kind != NoteKind::Mine {
                 // Halo around the shell, growing with the core as its beat nears.
@@ -2063,6 +2072,7 @@ impl Play {
                     };
                     let st = startle::flinch(&self.startles, st, head, t);
                     let st = cower::cower(st, hands, cower::feared(tg.kind), to_hit, t);
+                    let st = partner_at.map_or(st, |(_, q)| twin_lean::lean(st, q, to_hit));
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
@@ -2132,9 +2142,9 @@ impl Play {
         }
 
         if live > 0.0 {
-            self.hold_scene(frame, spin_time, live, grades, scene);
+            self.hold_scene(frame, spin_time, (!calm).then_some(beat), live, grades, scene);
         }
-        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(), live, pulse.kick);
+        obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(self.judge.obstacles().list().get(self.first_pending())), live, pulse.kick);
         let from = self.first_pending();
         obstacles::gunner::scene(scene, &self.view, self.judge.obstacles().list(), from, frame, self.rate, self.judge.arena.head, live, pulse.kick);
         obstacles::slug::scene(scene, &self.judge.obstacles().list()[from..], frame, self.rate, self.judge.arena.head, self.rest.offset(), live, self.view.reduce_motion);
@@ -2403,7 +2413,7 @@ impl Play {
         if self.view.reduce_motion { HOLD_REST } else { hold_beam_bright(h, frame, self.rate) }
     }
 
-    fn hold_scene(&self, frame: i64, t: f64, live: f32, grades: &mut Grades, scene: &mut Scene) {
+    fn hold_scene(&self, frame: i64, t: f64, beat: Option<f64>, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
         let head = a(self.judge.arena.head);
@@ -2430,7 +2440,9 @@ impl Play {
                 let mid = [0, 1, 2].map(|i| (prev[i] + p[i]) / 2.0);
                 scene.sightlines.trail(mid, w * 0.7);
                 let shade = crate::hold_tone::shade(k, STEPS);
-                scene.push(MeshId::Cube, mid, [w, w, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
+                // Waiting, the body breathes on the beat; held, it keeps still.
+                let across = w * slither::swell(beat.filter(|_| matches!(h.state, HoldState::Waiting)), u);
+                scene.push(MeshId::Cube, mid, [across, across, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
                 prev = p;
             }
             let end = a(self.judge.hold_point(h, 1.0));
@@ -4424,9 +4436,10 @@ mod tests {
         for seated in [false, true] {
             let mut p = Play::with_arena(&chart, RATE, Arena { seated, ..Arena::default() });
             let tg = p.judge.targets()[0];
-            p.boss = Boss::new(tg.frame, tg.frame + 1, 6);
             let lead = p.judge.lead_frames(&tg);
             let spawn = tg.arrive - lead;
+            // Up before its first target leaves it.
+            p.boss = Boss::new(spawn, tg.frame + 1, 6);
             assert_eq!(p.seen_at(&tg, spawn), boss::CENTRE);
             p.view.reduce_motion = true;
             for f in [spawn, spawn + lead / 5, tg.frame] {
@@ -4562,6 +4575,39 @@ mod tests {
         let thrown = &after.lists[MeshId::Cube as usize];
         let links = drawn.iter().filter(|d| thrown.iter().any(|c| (0..3).all(|k| (c.pos[k] - d[k]).abs() < 1e-3))).count();
         assert_eq!(links, debris::LINKS);
+    }
+
+    #[test]
+    fn a_waiting_twins_halves_lean_towards_each_other_on_the_beat() {
+        let chart = Chart::parse(TWIN_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let hit = p.judge.targets()[0].frame;
+        // Each half's body, upright, left half first.
+        let ups = |p: &Play, frame: i64, beat: f64| -> [[f32; 3]; 2] {
+            let mut scene = Scene::default();
+            p.build_scene(frame, frame as f64 / RATE as f64, beat, &[HandPose::default(); 2], &mut scene);
+            [0, 1].map(|i| {
+                let tg = p.judge.targets()[i];
+                let at = p.seen_at(&tg, frame);
+                let near = |c: &Instance| (0..3).map(|k| (c.pos[k] - at[k]).powi(2)).sum::<f32>();
+                let body = scene.lists[crate::mesh::BASE_MESHES + p.species(&tg) as usize].iter().min_by(|x, y| near(x).total_cmp(&near(y))).expect("a body for each half");
+                math::quat_rotate(body.rot, [0.0, 1.0, 0.0])
+            })
+        };
+        let (l, r) = (p.seen_at(&p.judge.targets()[0], hit), p.seen_at(&p.judge.targets()[1], hit));
+        let (left, right) = if l[0] < r[0] { (0, 1) } else { (1, 0) };
+        let waiting = hit - p.judge.approach_frames() / 2;
+        let (rest, tug) = (ups(&p, waiting, 4.0), ups(&p, waiting, 4.08));
+        assert!(tug[left][0] > rest[left][0] + 0.1, "left half leans right on the beat: {:?} {:?}", rest[left], tug[left]);
+        assert!(tug[right][0] < rest[right][0] - 0.1, "right half leans left on the beat: {:?} {:?}", rest[right], tug[right]);
+        // On their own beat they stand as they always did.
+        let (rest, tug) = (ups(&p, hit, 4.0), ups(&p, hit, 4.08));
+        for k in 0..2 {
+            assert!((tug[k][0] - rest[k][0]).abs() < 0.03, "straight on its beat: {:?} {:?}", rest[k], tug[k]);
+        }
+        // Reduce Motion holds them still whatever the beat.
+        p.view.reduce_motion = true;
+        assert_eq!(ups(&p, waiting, 4.0), ups(&p, waiting, 4.08));
     }
 
     #[test]
@@ -5171,6 +5217,47 @@ mod tests {
             assert!(path.all(|c| c.color[3] == HOLD_REST));
         }
         assert_ne!(locks[0], locks[2]);
+    }
+
+    #[test]
+    fn a_waiting_holds_body_breathes_on_the_beat_and_keeps_its_path() {
+        let chart = Chart::parse(HOLD_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let h = p.judge.holds()[0].clone();
+        let frame = h.start - p.judge.approach_frames() / 2;
+        let mut cues = Vec::new();
+        p.update(frame, 0.0, &mut cues);
+        // The joints sit half way between the path's 12 samples, head first.
+        let mids: Vec<[f32; 3]> = (1..=12)
+            .map(|k| {
+                let (a0, a1) = (a(p.judge.hold_point(&h, (k - 1) as f32 / 12.0)), a(p.judge.hold_point(&h, k as f32 / 12.0)));
+                [0, 1, 2].map(|i| (a0[i] + a1[i]) / 2.0)
+            })
+            .collect();
+        let joints = |p: &Play, beat: f64| -> Vec<[f32; 3]> {
+            let mut scene = Scene::default();
+            p.build_scene(frame, frame as f64 / RATE as f64, beat, &[HandPose::default(); 2], &mut scene);
+            let cubes = &scene.lists[MeshId::Cube as usize];
+            mids.iter()
+                .map(|m| {
+                    let c = cubes.iter().find(|c| c.pos[..3] == m[..] && c.scale[0] > 0.05).expect("a joint on every mid");
+                    [c.scale[0], c.scale[1], c.scale[2]]
+                })
+                .collect()
+        };
+        let on_beat = joints(&p, 8.05);
+        let later = joints(&p, 8.25);
+        // Just after the beat the joint behind the head swells; a quarter beat
+        // on, the crest is half way down. Lengths never change, only widths.
+        assert!(on_beat[0][0] > later[0][0] * 1.1, "head joint swells on the beat: {:?} {:?}", on_beat[0], later[0]);
+        assert!(later[5][0] > on_beat[5][0] * 1.1, "crest half way down a quarter beat on");
+        for (x, y) in on_beat.iter().zip(&later) {
+            assert_eq!(x[2], y[2], "length along the path stays");
+            assert_eq!(x[0], x[1]);
+        }
+        // Reduce Motion holds the body still whatever the beat.
+        p.view.reduce_motion = true;
+        assert_eq!(joints(&p, 8.0), joints(&p, 8.25));
     }
 
     #[test]

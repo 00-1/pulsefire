@@ -177,3 +177,63 @@ fn quit_with_the_head_lost_stays_one_pull() {
     assert!(d.take().contains(&Command::QuitSong));
     assert_eq!(d.fe.screen(), Screen::SongSelect);
 }
+
+/// Song flips since the last take: each one asks for its preview (none
+/// for a locked song).
+fn flips(d: &mut Driver) -> usize {
+    d.take().iter().filter(|c| matches!(c, Command::Preview(_))).count()
+}
+
+#[test]
+fn a_held_trigger_on_a_song_arrow_flips_through_the_songs() {
+    let mut d = song_select();
+    let n = d.fe.songs.len();
+    let first = d.fe.selected_song();
+    d.take();
+    let ray = d.ray_at(Act::NextSong);
+    let on = |down| MenuInput { rays: [None, Some(ray)], trigger_down: [false, down], trigger_held: [false, true], ..Default::default() };
+    d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+    d.frame(on(true));
+    assert_eq!(flips(&mut d), 1, "the pull moves at once");
+    // 0.4 s delay, then one song every 0.3 s: by 1.05 s, three more.
+    for _ in 0..95 {
+        d.frame(on(false));
+    }
+    assert_eq!(flips(&mut d), 3, "slower than a held +, one card at a time");
+    assert_eq!(d.fe.selected_song(), (first + 4) % n);
+    // Released, it stops.
+    for _ in 0..90 {
+        d.frame(MenuInput { rays: [None, Some(ray)], ..Default::default() });
+    }
+    assert_eq!(flips(&mut d), 0);
+    // Sliding off the arrow with the trigger still down stops it too.
+    d.frame(on(true));
+    d.frame(MenuInput { trigger_held: [false, true], ..Default::default() });
+    for _ in 0..90 {
+        d.frame(MenuInput { trigger_held: [false, true], ..Default::default() });
+    }
+    assert_eq!(flips(&mut d), 1);
+}
+
+#[test]
+fn a_held_a_on_a_song_arrow_flips_and_a_hitch_gives_no_burst() {
+    let mut d = song_select();
+    let n = d.fe.songs.len();
+    d.fe.focus = d.fe.layout().find(Act::PrevSong);
+    let first = d.fe.selected_song();
+    d.take();
+    d.frame(MenuInput { confirm: true, confirm_held: true, ..Default::default() });
+    assert_eq!(d.fe.selected_song(), (first + n - 1) % n);
+    for _ in 0..45 {
+        d.frame(MenuInput { confirm_held: true, ..Default::default() });
+    }
+    assert_eq!(flips(&mut d), 2, "the press, then one after the delay");
+    // A two-second stall, then the hold goes on: one step, not seven.
+    d.t += 2.0;
+    d.frame(MenuInput { confirm_held: true, ..Default::default() });
+    assert_eq!(flips(&mut d), 1);
+    for _ in 0..20 {
+        d.frame(MenuInput { confirm_held: true, ..Default::default() });
+    }
+    assert_eq!(flips(&mut d), 0, "a fresh interval after the stall");
+}

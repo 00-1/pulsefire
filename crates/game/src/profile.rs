@@ -1100,12 +1100,20 @@ impl Profile {
                     // Only a played pass can claim a lengthless best. Loading
                     // a different stored length must never claim it by row order.
                     let index = p.practice.iter().position(|b| b.song == *id && b.difficulty == d && b.start_bar == bar && b.bars == bars);
-                    p.merge_practice(index, id, d, (bar, bars), acc, *fc == "1");
+                    // A duplicate stands only when it beats the row before it,
+                    // and then the loser's fields go with the loser.
+                    stands = p.merge_practice(index, id, d, (bar, bars), acc, *fc == "1") == PracticeUpdate::Improved;
+                    if stands {
+                        p.tails.remove(&row_key(&f));
+                    }
                 }
                 [kind @ ("medal" | "mission"), id, diff, bits, ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
                     let bits: u32 = bits.parse().map_err(|_| err())?;
                     // Newer builds' medals stay on their own row beside ours.
+                    // A duplicate's bits join the first row, which keeps its fields.
+                    let rows = if *kind == "mission" { &p.missions } else { &p.medals };
+                    stands = !rows.iter().any(|m| m.0 == *id && m.1 == d);
                     match u8::try_from(bits) {
                         Ok(bits) if *kind == "mission" => {
                             p.add_missions(id, d, bits);
@@ -1117,13 +1125,18 @@ impl Profile {
                     }
                 }
                 ["tour", songs, diff, cleared, score, assist, ..] => {
-                    p.record_tour(TourBest {
+                    // A duplicate stands only when it beats the row before it,
+                    // and then the loser's fields go with the loser.
+                    stands = p.record_tour(TourBest {
                         songs: (*songs).to_string(),
                         difficulty: Difficulty::from_name(diff).ok_or_else(err)?,
                         cleared: cleared.parse().map_err(|_| err())?,
                         score: score.parse().map_err(|_| err())?,
                         assist: *assist == "1",
                     });
+                    if stands {
+                        p.tails.remove(&row_key(&f));
+                    }
                 }
                 ["drawn", id, ..] => {
                     stands = p.drawn.insert((*id).to_string());

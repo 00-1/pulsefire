@@ -44,7 +44,7 @@ impl FrontEnd {
                 if !input.trigger_held[h] || !still {
                     self.repeat[h] = None;
                 } else if self.t >= next {
-                    self.repeat[h] = Some((act, next + REPEAT_EVERY));
+                    self.repeat[h] = Some((act, held::next_repeat(act, next, self.t)));
                     self.activate_quiet(act, cmds);
                 }
             }
