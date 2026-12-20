@@ -29,23 +29,30 @@ pub(super) fn feared(kind: NoteKind) -> [bool; 2] {
     [kind.accepts(Hand::Left), kind.accepts(Hand::Right)]
 }
 
-/// Strength 0..1 of the cower of a creature standing as `st`, `to_hit`
-/// seconds before its beat, in the sights of the `hands` it `fears`.
-fn strength(st: &Stance, hands: &[HandPose; 2], fears: [bool; 2], to_hit: f32) -> f32 {
+/// How squarely 0..1 one of the `guns` among `hands` is aimed at something
+/// of radius `size` at `pos`: 1 with its ray within [`NEAR`] radii of the
+/// middle, none beyond [`FAR`] or behind the gun. Also read by `bristle.rs`.
+pub(super) fn sighted(pos: [f32; 3], size: f32, hands: &[HandPose; 2], guns: [bool; 2]) -> f32 {
     let mut most = 0.0f32;
-    for (hp, _) in hands.iter().zip(fears).filter(|(hp, f)| *f && hp.valid) {
+    for (hp, _) in hands.iter().zip(guns).filter(|(hp, g)| *g && hp.valid) {
         let d = math::normalize(hp.forward());
-        let w = [0, 1, 2].map(|k| st.pos[k] - hp.pos[k]);
+        let w = [0, 1, 2].map(|k| pos[k] - hp.pos[k]);
         let along = dot3(w, d);
         if along <= 0.0 {
             continue;
         }
         let off = [0, 1, 2].map(|k| w[k] - d[k] * along);
-        let miss = dot3(off, off).sqrt() / st.size.max(1e-4);
+        let miss = dot3(off, off).sqrt() / size.max(1e-4);
         let k = ((FAR - miss) / (FAR - NEAR)).clamp(0.0, 1.0);
         most = most.max(k * k * (3.0 - 2.0 * k));
     }
-    most * posture::left(to_hit, STRAIGHTEN_SECS)
+    most
+}
+
+/// Strength 0..1 of the cower of a creature standing as `st`, `to_hit`
+/// seconds before its beat, in the sights of the `hands` it `fears`.
+fn strength(st: &Stance, hands: &[HandPose; 2], fears: [bool; 2], to_hit: f32) -> f32 {
+    sighted(st.pos, st.size, hands, fears) * posture::left(to_hit, STRAIGHTEN_SECS)
 }
 
 /// `st` as it stands at display time `t`, `to_hit` seconds before its beat,

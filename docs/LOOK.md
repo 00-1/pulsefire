@@ -30,6 +30,7 @@ Both repositories are the owner's. Nothing was copied: the crates use `wgpu`, an
 - **Scenery gates stay above the targets.** They clear `FIELD_SKY`, 15 m up. Only [playable walls and beams](GAME_DESIGN.md#obstacles) cross the lane at head height. Their white arrow points to safety.
 - **Targets stay brightest.** Lights in the land are greyed and dimmer than a target. Nothing round or ringed: before a drop the sun fills bar by bar.
 - **Violet is the mine's colour.** Only Undertow and Night Courier have violet land (tested in `catalogue.rs`). CI draws mines in every song and measures how far their colour is from the land.
+- **A mine warns, it never invites.** With a gun aimed at it, its X grows a third longer and scissors (`game/bristle.rs`). It never gets brighter: bright means shoot.
 - **Comfort.** The player stands on a platform that never moves: a fixed thing in view. The land passes at a steady 3 m per beat. Reduce motion stops it.
 - **The beat is on the ground.** A row of blocks is lit every beat and a brighter one every bar (SETTINGS > COMFORT > BEAT LINES).
 

@@ -11,6 +11,7 @@
 //! vectors have grown, and is unit-tested on Linux.
 
 mod aftermath;
+mod bristle;
 mod clearance;
 mod deflect;
 mod dodge;
@@ -2080,14 +2081,17 @@ impl Play {
                     // thorns in an X. It never brightens like a target (bright = shoot).
                     let spin = math::quat_axis_angle([0.3, 1.0, 0.2], (spin_time as f32) * 1.3 + tg.id as f32);
                     let s = size * (0.9 + 0.15 * pulse.kick);
-                    grades.protect(p, s * MINE_THORN);
+                    // In a gun's sights its thorns bristle: longer, rattling, never brighter.
+                    let b = bristle::bristle(p, size, hands, calm, t);
+                    let reach = s * MINE_THORN * b.reach;
+                    grades.protect(p, reach);
                     let shell = scale3(MINE_SHELL, self.view.brightness);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
                     let rim = scale3(MINE_RIM, self.view.brightness);
                     let col = [rim[0], rim[1], rim[2], mine_rim_glow(spin_time, tg.id) * live];
-                    for turn in [std::f32::consts::FRAC_PI_4, -std::f32::consts::FRAC_PI_4] {
+                    for turn in [std::f32::consts::FRAC_PI_4 + b.rattle, -std::f32::consts::FRAC_PI_4 - b.rattle] {
                         let q = math::quat_mul(self.face_head(p), math::quat_axis_angle([0.0, 0.0, 1.0], turn));
-                        scene.push(MeshId::Cube, p, [s * MINE_THORN * 2.0, s * MINE_THORN_W, s * MINE_THORN_W], q, col);
+                        scene.push(MeshId::Cube, p, [reach * 2.0, s * MINE_THORN_W, s * MINE_THORN_W], q, col);
                     }
                 }
                 _ => {
