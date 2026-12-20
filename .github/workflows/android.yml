@@ -58,6 +58,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - name: Build the suites (release)
+        run: bash tools/app_soak.sh build tour knobs endless transitions soak
       - name: Tour from song to song (real App, release)
         run: bash tools/app_soak.sh tour
       - name: LAB knobs never change a judgement (real App, release)

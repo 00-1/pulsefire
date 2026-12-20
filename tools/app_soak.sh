@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 # One Actions step per suite so a stuck simulation cannot hide later checks.
+# `build SUITE...` only builds, all at once: the suites time frames, so they
+# run one after the other, but linking need not.
 set -euo pipefail
 suite=${1:?expected Quest integration test name}
+shift
+run=(--test "$suite" -- --nocapture)
+if [[ $suite == build ]]; then
+    run=(--no-run)
+    for t in "$@"; do run+=(--test "$t"); done
+fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 
@@ -9,7 +17,7 @@ trap 'rm -f "$log"' EXIT
 # including libtest, before the next step needs Cargo's target lock.
 status=0
 timeout --verbose -k 15s 8m cargo test --release --features desktop \
-    --manifest-path crates/quest/Cargo.toml --test "$suite" -- --nocapture \
+    --manifest-path crates/quest/Cargo.toml "${run[@]}" \
     2>&1 | tee "$log" || status=$?
 
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
