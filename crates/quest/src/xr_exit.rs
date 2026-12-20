@@ -24,6 +24,16 @@ pub fn runtime(op: &'static str) -> impl Fn(Code) -> Failure {
     }
 }
 
+/// What `xrEndSession` answered. A session about to be lost has ended for
+/// good: no READY will follow, and waiting for one would be a black screen.
+pub fn ended(answer: Result<Code, Code>) -> LoopResult<()> {
+    match answer {
+        Ok(Code::SESSION_LOSS_PENDING) => Err(Failure::Lost("session end", Code::SESSION_LOSS_PENDING)),
+        Ok(_) => Ok(()),
+        Err(code) => Err(runtime("session end")(code)),
+    }
+}
+
 pub fn finish(result: LoopResult<()>, game: &mut App, host: &mut dyn Host) -> Result<(), String> {
     game.suspend(host);
     match result {
@@ -120,6 +130,18 @@ pub fn shutdown(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_session_lost_as_it_ends_is_not_waited_for() {
+        assert!(ended(Ok(Code::SUCCESS)).is_ok());
+        for lost in [Ok(Code::SESSION_LOSS_PENDING), Err(Code::ERROR_SESSION_LOST), Err(Code::ERROR_INSTANCE_LOST)] {
+            assert!(matches!(ended(lost), Err(Failure::Lost(..))), "{lost:?}");
+        }
+        // A refusal, which the probe survives.
+        for no in [Code::ERROR_SESSION_NOT_STOPPING, Code::ERROR_SESSION_NOT_RUNNING, Code::ERROR_RUNTIME_FAILURE] {
+            assert!(matches!(ended(Err(no)), Err(Failure::Fatal(_))), "{no:?}");
+        }
+    }
 
     #[test]
     fn silent_or_busy_runtime_cannot_extend_destroy_grace() {

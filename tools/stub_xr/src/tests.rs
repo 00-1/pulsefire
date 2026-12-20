@@ -366,7 +366,24 @@ fn a_refresh_rate_changes_with_the_next_frame_and_a_stop_can_go_unseen() {
         assert_eq!(control::command(&["stop", "unseen"]).unwrap(), "ok");
         assert_eq!((next(), next()), (Some(sys::EventDataEventsLost::TYPE), None));
         assert_eq!(end_session(sys::Session::NULL), R::SUCCESS, "it was STOPPING all the same");
+
+        // Hidden, not stopped: a try is refused, and no fault of a game that
+        // was told of the loss. Of any other it is.
+        (state().running, state().state, state().events_lost) = (true, SessionState::FOCUSED, false);
+        state().events.clear();
+        assert_eq!(control::command(&["hide", "unseen"]).unwrap(), "ok");
+        assert_eq!((next(), next()), (Some(sys::EventDataEventsLost::TYPE), None));
+        let misuse = state().misuse.len();
+        assert_eq!(end_session(sys::Session::NULL), R::ERROR_SESSION_NOT_STOPPING);
+        assert_eq!((state().misuse.len(), state().running), (misuse, true));
+        state().events_lost = false;
+        assert_eq!(end_session(sys::Session::NULL), R::ERROR_SESSION_NOT_STOPPING);
+        assert_eq!(state().misuse.len(), misuse + 1);
+        assert_eq!(control::command(&["show"]).unwrap(), "ok");
+        assert!(!state().hidden);
+
         let mut s = state();
+        s.misuse.truncate(misuse);
         (s.session, s.running, s.hz, s.frame) = (None, false, 72.0, FrameStep::Idle);
         s.events.clear();
     }

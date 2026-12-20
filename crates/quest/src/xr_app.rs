@@ -772,16 +772,18 @@ unsafe fn run_vulkan(
         if lc.probe_end(shown, audio_out::mono_now_ns()) {
             // Join any in-flight action read before ending the session.
             drop(poller.take());
-            match session.end() {
-                Ok(_) => {
+            match xr_exit::ended(session.end()) {
+                Ok(()) => {
                     log::warn!("session ended: its STOPPING event was lost");
                     lc.session(XrState::Stopping);
                     ended = true;
                 }
-                Err(xr::sys::Result::ERROR_SESSION_NOT_STOPPING) => {
+                Err(lost @ Failure::Lost(..)) => return Err(lost),
+                // It was only a guess, so no refusal may end the game.
+                Err(Failure::Fatal(refusal)) => {
+                    log::info!("the session goes on: {refusal}");
                     poller = poll_ms.and_then(|ms| InputPoller::spawn(&session, &hands, ms));
                 }
-                Err(e) => return Err(runtime("session end")(e)),
             }
         }
         while let Some(event) = instance.poll_event(&mut events).map_err(runtime("poll event"))? {
@@ -827,7 +829,7 @@ unsafe fn run_vulkan(
                         SessionAction::End => {
                             // Join any in-flight action read before ending the session.
                             drop(poller.take());
-                            session.end().map_err(runtime("session end"))?;
+                            xr_exit::ended(session.end())?;
                             ended = true;
                         }
                         SessionAction::Exit => break 'main Ok(()),

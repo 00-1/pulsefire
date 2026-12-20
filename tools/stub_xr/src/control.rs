@@ -105,12 +105,14 @@ pub fn command(w: &[&str]) -> Option<String> {
         ["menu", "close"] if s.state == SessionState::VISIBLE => s.go(SessionState::FOCUSED),
         // Out of sight but still running, as before the system closes an app.
         ["hide"] if matches!(s.state, SessionState::VISIBLE | SessionState::FOCUSED) => {
-            s.hidden = true;
-            if s.state == SessionState::FOCUSED {
-                s.go(SessionState::VISIBLE);
-            }
-            s.go(SessionState::SYNCHRONIZED);
+            s.hide();
         }
+        // The same with the queue run over, and in sight again.
+        ["hide", "unseen"] if matches!(s.state, SessionState::VISIBLE | SessionState::FOCUSED) => {
+            s.hide();
+            s.lose_events();
+        }
+        ["show"] => s.hidden = false,
         ["deaf"] => s.deaf = true,
         // The runtime goes away: at once, between any two calls, with notice,
         // or as the next drawn frame ends, after the game submitted its work.
@@ -130,9 +132,7 @@ pub fn command(w: &[&str]) -> Option<String> {
         // The same, but the queue overflowed: the game is told only that.
         ["stop", "unseen"] => {
             s.stop();
-            let lost_event_count = s.events.len() as u32;
-            s.events.clear();
-            s.event(sys::EventDataEventsLost { ty: sys::EventDataEventsLost::TYPE, next: std::ptr::null(), lost_event_count });
+            s.lose_events();
         }
         ["ready"] if !s.running && s.state == SessionState::IDLE => s.go(SessionState::READY),
         ["worn", on @ ("0" | "1")] => {

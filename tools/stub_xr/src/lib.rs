@@ -326,6 +326,7 @@ unsafe extern "system" fn begin_session(_: sys::Session, info: *const sys::Sessi
         return R::ERROR_SESSION_NOT_READY;
     }
     s.running = true;
+    s.events_lost = false;
     s.frame = FrameStep::Idle;
     s.wake = now();
     s.count("sessions");
@@ -342,7 +343,13 @@ unsafe extern "system" fn end_session(_: sys::Session) -> R {
         return R::ERROR_SESSION_NOT_RUNNING;
     }
     if s.state != SessionState::STOPPING {
-        s.wrong("end before STOPPING");
+        // A game that was told of lost events cannot know the state. It may
+        // try, and has to live with the refusal.
+        if s.events_lost {
+            s.count("refused ends");
+        } else {
+            s.wrong("end before STOPPING");
+        }
         return R::ERROR_SESSION_NOT_STOPPING;
     }
     s.running = false;

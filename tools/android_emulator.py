@@ -845,6 +845,15 @@ def play_debug(apk, out, log):
     log.wait(headset_log.RE["reopen"], "lost events: reopen worker finished")
     resume(log, headset, "lost events")
 
+    # Lost events again, but the session was only hidden: the game's try to
+    # end it is refused, and must change nothing.
+    log.mark()
+    headset.say("hide unseen")
+    log.wait(r"the session goes on: session end", "hidden, events lost: the runtime refuses the end")
+    headset.say("show")
+    log.wait(r"-> FOCUSED", "hidden, events lost: in focus again")
+    resume(log, headset, "hidden, events lost")
+
     log.mark()
     headset.say("head 0.5 1.6 0.2 40 0")
     headset.say("recentre")

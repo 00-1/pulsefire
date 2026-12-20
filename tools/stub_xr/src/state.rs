@@ -85,6 +85,8 @@ pub struct State {
     pub holding: bool,
     /// Kept out of sight by the script.
     pub hidden: bool,
+    /// The game was told that events were lost in this session.
+    pub events_lost: bool,
     pub gpu: Option<Gpu>,
     pub swapchains: HashMap<u64, Swapchain>,
     pub spaces: HashMap<u64, (Place, Posef)>,
@@ -178,6 +180,7 @@ impl State {
             end_hold: None,
             holding: false,
             hidden: false,
+            events_lost: false,
             gpu: None,
             swapchains: HashMap::new(),
             spaces: HashMap::new(),
@@ -239,6 +242,23 @@ impl State {
         // SAFETY: every event starts like the buffer (type, next) and fits in it.
         unsafe { (&mut b as *mut sys::EventDataBuffer).cast::<T>().write(e) };
         self.events.push_back(b);
+    }
+
+    /// The queue ran over: the game learns only how many events are gone.
+    pub fn lose_events(&mut self) {
+        let lost_event_count = self.events.len() as u32;
+        self.events.clear();
+        self.events_lost = true;
+        self.event(sys::EventDataEventsLost { ty: sys::EventDataEventsLost::TYPE, next: std::ptr::null(), lost_event_count });
+    }
+
+    /// Out of sight but still running, until `show`.
+    pub fn hide(&mut self) {
+        self.hidden = true;
+        if self.state == SessionState::FOCUSED {
+            self.go(SessionState::VISIBLE);
+        }
+        self.go(SessionState::SYNCHRONIZED);
     }
 
     pub fn go(&mut self, to: SessionState) {
