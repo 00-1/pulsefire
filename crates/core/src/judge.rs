@@ -141,7 +141,11 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 /// * 39: walls and beams ride in at their beat's average pace, like the
 ///   land (`obstacle::EVEN_PACE_RULES`); in swung songs they were at 0.75x.
 ///   Older runs meet the old pace.
-pub const RULES: u16 = 39;
+/// * 40: no wall or beam rides in across a tempo step
+///   (`obstacle::STEADY_RULES`): one doing so slid over the land, which
+///   keeps each beat's own pace. Only Second Wind steps; one wall left its
+///   Hard plan under 1 HAND, seated. Older runs meet it.
+pub const RULES: u16 = 40;
 /// Oldest rules with Overdrive, and how long it lasts.
 pub const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;

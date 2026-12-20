@@ -76,6 +76,21 @@ pub const VARIETY_RULES: u16 = 34;
 /// tick, which in a swung song is the slow first eighth: 0.75x, so walls
 /// and beams slid back over the ground and came into view early.
 pub const EVEN_PACE_RULES: u16 = 39;
+/// Rules from which no wall or beam rides in across a tempo step
+/// ([`steady_approach`]). Before, one could pass in the eight beats after
+/// Second Wind's step (Hard under 1 HAND, seated): at the new pace over
+/// land still at the old one, it slid along the ground by up to a metre.
+pub const STEADY_RULES: u16 = 40;
+
+/// Whether the land keeps one pace for the whole approach of one passing on
+/// `tick` (`VIEW_M`, `M_PER_BEAT` a beat): it rides in at its own beat's
+/// [`pace`] all the way, so it stands still on the ground only then.
+pub fn steady_approach(tick: u64, tempo: &TempoMap, rules: u16) -> bool {
+    let beat = u64::from(PPQ);
+    let now = pace(tick, tempo, rules);
+    // Each earlier beat of the approach, by its end.
+    (1..(VIEW_M / M_PER_BEAT).ceil() as u64).filter_map(|k| tick.checked_sub(k * beat)).all(|end| (pace(end, tempo, rules) - now).abs() <= now * 1e-4)
+}
 
 /// Metres per second at which one passing on `tick` rides in under `rules`.
 pub fn pace(tick: u64, tempo: &TempoMap, rules: u16) -> f32 {
@@ -274,6 +289,9 @@ impl Place<'_> {
         if self.targets.iter().any(|t| matches!(t.role, Role::TwinHalf { .. }) && on_beat(t.frame)) || self.holds.iter().any(|h| on_beat(h.end)) {
             return None;
         }
+        if self.rules >= STEADY_RULES && !steady_approach(tick, &chart.tempo, self.rules) {
+            return None;
+        }
         let early = frame - ms(CLEAR_BEFORE_MS);
         let fits = |o: &Obstacle| {
             let open = |due: i64, az, el| o.leaves_open(az, el, o.distance(due - ms(SEEN_MS), rate), self.strike);
@@ -448,6 +466,11 @@ mod tests {
         let step = TempoMap::new(&[TempoChange { tick: 0, bpm_milli: 120_000 }, TempoChange { tick: 8 * beat, bpm_milli: 180_000 }]).unwrap();
         assert!((pace(8 * beat, &step, crate::judge::RULES) - 6.0).abs() < 1e-4);
         assert!((pace(9 * beat, &step, crate::judge::RULES) - 9.0).abs() < 1e-4);
+        // An approach of eight beats: steady on the step and from eight
+        // beats after it on, not in between. A swung map is steady.
+        let steady = |b: u64| steady_approach(b * beat, &step, crate::judge::RULES);
+        assert!(steady(8) && steady(16) && steady(30) && (9..16).all(|b| !steady(b)));
+        assert!((0..30).all(|b| steady_approach(b * beat, &swung, crate::judge::RULES)));
     }
 
     #[test]

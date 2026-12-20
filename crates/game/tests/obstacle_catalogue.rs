@@ -10,7 +10,7 @@ use pulsefire_core::autoplay;
 use pulsefire_core::chart::{Chart, Difficulty, Hand, NoteKind};
 use pulsefire_core::geom::{v3, Ray, Vec3};
 use pulsefire_core::judge::{Arena, Form, Input, InputKind, Judge, Judgement, Outcome, Part};
-use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, EVEN_PACE_RULES, LEAN_SEATED_M, M_PER_BEAT, VARIETY_RULES};
+use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, EVEN_PACE_RULES, LEAN_SEATED_M, STEADY_RULES, VIEW_M, M_PER_BEAT, VARIETY_RULES};
 use pulsefire_core::tempo::PPQ;
 use pulsefire_game::practice::{self, PracticeSection};
 use pulsefire_game::authored;
@@ -513,6 +513,46 @@ fn walls_and_beams_ride_in_at_the_pace_of_the_land() {
     }
     slid.sort_unstable();
     assert_eq!(slid, ["moth-parade", "second-wind", "tin-carousel"]);
+}
+
+/// Walls and beams stand still on the land all the way in, not only in
+/// their last beat: at every frame in view, one is `M_PER_BEAT` ahead for
+/// each of the land's even beats (`TempoMap::even_beat_at_seconds`, which
+/// the ride draws by) still to go. A wall keeps one pace, so this holds
+/// only while no tempo step falls in its approach (rules 40,
+/// `obstacle::steady_approach`). Under rules 39 one wall on Second Wind
+/// Hard under 1 HAND, seated, passed seven beats after its step and slid
+/// about a metre while far out. Checked on every song, way (MIRROR, 1
+/// HAND, the Easy lean, NOTE SPEED), seat and level, whole and as ENDLESS
+/// drops. Placed lines are held to it too (`authored::check`).
+#[test]
+fn walls_and_beams_stand_still_on_the_land() {
+    let sets = ways().into_iter().chain(endless_drops().into_iter().map(|(w, _)| w));
+    let (mut runs, mut walls, mut slid) = (0, 0, Vec::new());
+    for w in sets {
+        let c = &w.chart;
+        let beats = |f: i64| c.tempo.even_beat_at_seconds(f as f64 / f64::from(RATE));
+        let worst = |a: Arena| {
+            let j = Judge::new(c, RATE, a);
+            let list: Vec<Obstacle> = j.obstacles().list().iter().filter(|o| !o.is_slug()).copied().collect();
+            let off = |o: &Obstacle, k: u32| {
+                let f = o.frame - (VIEW_M * k as f32 / 24.0 / o.speed * RATE as f32).round() as i64;
+                (o.distance(f, RATE) - M_PER_BEAT * (beats(o.frame) - beats(f)) as f32).abs()
+            };
+            (list.len(), list.iter().flat_map(|o| (0..=24).map(move |k| (o.kind, k, off(o, k)))).fold((None, 0, 0.0f32), |m, x| if x.2 > m.2 { (Some(x.0), x.1, x.2) } else { m }))
+        };
+        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            let a = w.arena(level, seated);
+            let (n, (kind, k, off)) = worst(a);
+            assert!(off < 0.02, "{} {level:?} seated {seated}: {kind:?} {off} m off the land {k} m out", w.what);
+            (runs, walls) = (runs + 1, walls + n);
+            if worst(Arena { rules: STEADY_RULES - 1, ..a }).1 .2 >= 0.02 {
+                slid.push(format!("{} {level:?} seated {seated}", w.what));
+            }
+        }
+    }
+    assert!(runs > 1000 && walls > 10_000, "{runs} runs, {walls} walls and beams");
+    assert_eq!(slid, ["second-wind Hard 1 HAND Left Full seated true", "second-wind Hard 1 HAND Right Full seated true"]);
 }
 
 /// ENDLESS plays one DROP at a time and plans its walls and beams on that

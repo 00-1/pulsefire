@@ -15,7 +15,8 @@
 //! `obstacle` line kept at OBSTACLES FULL, standing and seated, with two
 //! hands and with 1 HAND on either side (on a beat
 //! clear of twins and hold ends, spaced as `obstacle::spacing_beats` asks,
-//! not in the first two bars or the last, never hiding a target). CI fails on any refused file (`tests` below), so the
+//! not in the first two bars or the last, never hiding a target, and not
+//! riding in across a tempo step, where it would slide over the land). CI fails on any refused file (`tests` below), so the
 //! device fallback is only a safety net.
 
 use pulsefire_audio::song::Song;
@@ -66,7 +67,8 @@ pub enum Reject {
     /// The `obstacle` line at `tick` would not be played: too early or late,
     /// too close to the one before, on a twin or a hold's end, or hiding a
     /// target (standing, or as the wall a seated player gets for a beam),
-    /// with two hands or with 1 HAND on either side.
+    /// with two hands or with 1 HAND on either side, or riding in across a
+    /// tempo step (`obstacle::steady_approach`).
     Obstacle { tick: u64 },
 }
 
@@ -269,6 +271,36 @@ mod tests {
             let p = pick(Some(&bad.to_text()), &s, Difficulty::Hard);
             assert_eq!(p.rejected, Some(Reject::Obstacle { tick: extra.0 }));
             assert!(p.chart.obstacles.is_empty() && p.chart.hash() == auto.hash());
+        }
+    }
+
+    /// Second Wind steps up from 105 to 140 BPM at its last drop. A wall or
+    /// beam passing in the eight beats after the step would ride in at the
+    /// new pace over land still at the old one, so the game leaves it out
+    /// and the file is refused, naming the line. One a full approach after
+    /// the step plays.
+    #[test]
+    fn a_placed_wall_or_beam_riding_in_across_a_tempo_step_is_refused() {
+        let spec = CATALOGUE.iter().find(|s| s.id == "second-wind").unwrap();
+        let s = Song::generate(*spec);
+        let d = Difficulty::Hard;
+        let step = s.tempo.changes().nth(1).expect("second wind steps up").tick;
+        let kinds = [ObstacleKind::WallLeft, ObstacleKind::WallRight, ObstacleKind::Beam];
+        // No targets for four bars either side of the step, so only the step
+        // decides (the drop is too dense for a line to hide none).
+        let mut quiet = s.chart(d);
+        quiet.notes.retain(|n| n.end_tick() + 16 * 480 < step || n.tick > step + 16 * 480);
+        let at = |beats: u64, kind| Chart { obstacles: vec![(step + beats * 480, kind)], ..quiet.clone() };
+        // Every kind fits a full approach after the step.
+        for kind in kinds {
+            let p = pick(Some(&at(8, kind).to_text()), &s, d);
+            assert!(p.authored, "{kind:?}: {:?}", p.rejected);
+        }
+        for beats in 1..8 {
+            for kind in kinds {
+                let c = at(beats, kind);
+                assert_eq!(pick(Some(&c.to_text()), &s, d).rejected, Some(Reject::Obstacle { tick: c.obstacles[0].0 }), "{kind:?} {beats} beats after");
+            }
         }
     }
 
