@@ -845,17 +845,25 @@ impl Mixer {
         }
     }
 
-    /// Opens the tune notes whose targets were hit since the last callback,
-    /// and closes those that rang for a shot that never came.
-    fn answer_tune(&mut self, gone: &[i64]) {
+    /// Opens the tune notes whose targets were hit since the last callback.
+    fn open_tune(&mut self) {
         for v in self.music.iter_mut().filter(|v| v.active) {
-            let Some(at) = v.asked else { continue };
-            if self.controls.bodies.earned(at) {
+            if v.asked.is_some_and(|at| self.controls.bodies.earned(at)) {
                 v.asked = None;
                 v.set_level(None, 1.0);
-            } else if gone.contains(&at) {
-                v.set_level(None, self.tune_wait);
             }
+        }
+    }
+
+    /// The shot that the tune note at song frame `at` started in full for has
+    /// not come, unless another target there answers it. A late shot still
+    /// opens it.
+    fn close_tune(&mut self, at: i64) {
+        if self.controls.bodies.answered(at) {
+            return;
+        }
+        for v in self.music.iter_mut().filter(|v| v.active && v.asked == Some(at)) {
+            v.set_level(None, self.tune_wait);
         }
     }
 
@@ -1039,13 +1047,7 @@ impl Mixer {
             db if db > 0.0 => 10f32.powf(-db / 20.0),
             _ => 1.0,
         };
-        let controls = self.controls.clone();
-        let (mut gone, mut n) = ([0; crate::body::SLOTS], 0);
-        let cut = controls.bodies.take_cancelled(|at| {
-            gone[n] = at;
-            n += 1;
-        });
-        self.answer_tune(&gone[..n]);
+        self.open_tune();
         let frames = (out.len() / 2) as i64;
         let mut pos = 0i64;
         let first_frame = self.frame;
@@ -1164,6 +1166,8 @@ impl Mixer {
         // high-pass and voice limits. Keep pickups aligned to the callback
         // even when a warning splits a chunk. Finish clipping each chunk
         // before polling again so arrivals during limiting also get in.
+        let controls = self.controls.clone();
+        let cut = controls.bodies.take_cancelled(|at| self.close_tune(at));
         let mut done = 0;
         let mut start = 0;
         let mut finish_to = |m: &mut Self, end: usize| {
@@ -1219,6 +1223,7 @@ impl Mixer {
                 let voice = if muted(self, frame) || !controls.bodies.wants_voice(i) { None } else { self.sfx_slot(Sfx::HitPerfect) };
                 let Some(voice) = voice else {
                     controls.bodies.skip(i);
+                    self.close_tune(frame);
                     continue;
                 };
                 if let Some(c) = controls.bodies.start(i) {
@@ -1227,6 +1232,7 @@ impl Mixer {
                 } else {
                     // Given up this very moment. The voice was made free for it.
                     self.sfx[voice].active = false;
+                    self.close_tune(frame);
                 }
                 continue;
             }
