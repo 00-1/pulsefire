@@ -33,6 +33,7 @@ mod next;
 pub mod players;
 mod presses;
 mod recall;
+mod retrace;
 mod records;
 mod replay;
 mod rewards;
@@ -392,6 +393,8 @@ pub struct FrontEnd {
     focus: Option<usize>,
     /// Where the stick starts after BACK (`recall.rs`).
     recall: recall::Recall,
+    /// The stick's latest moves, to retrace them (`retrace.rs`).
+    trail: retrace::Trail,
     record_focus: Option<usize>,
     stick_armed: bool,
     /// When a held stick next moves focus (`held.rs`).
@@ -623,6 +626,7 @@ impl FrontEnd {
             active: None,
             focus: None,
             recall: recall::Recall::default(),
+            trail: retrace::Trail::default(),
             record_focus: None,
             stick_armed: true,
             stick_repeat: None,
@@ -1039,10 +1043,7 @@ impl FrontEnd {
         self.repeat_settings(input, cmds);
         self.repeat_confirm(input, cmds);
         if let Some((dx, dy)) = navigate {
-            let next = match self.focus {
-                None => self.stick_start(),
-                Some(f) => self.layout.neighbour(f, dx, dy).or(Some(f)),
-            };
+            let next = self.stick_target(dx, dy);
             if next != self.focus {
                 self.focus = next;
                 if self.screen == Screen::Rewards {
@@ -2342,6 +2343,7 @@ mod tests {
     mod practice_reset;
     mod presses;
     mod recall;
+    mod retrace;
     mod replay;
     mod results_plots;
     mod routes;
