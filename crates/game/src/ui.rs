@@ -488,7 +488,7 @@ pub fn render<A: Copy + PartialEq>(
 ) {
     slab(pose, l.w, l.h, rim, out);
     for (r, c, e) in &l.fills {
-        out.push(rect_quad(pose, *r, Z_FILL, DEPTH, *c, *e));
+        out.push(fill_quad(pose, *r, *c, *e));
     }
     for (i, b) in l.buttons.iter().enumerate() {
         let s = state(i);
@@ -560,6 +560,11 @@ pub fn render<A: Copy + PartialEq>(
     for lab in &l.labels {
         label_quads(pose, lab, out);
     }
+}
+
+/// One of a panel's fills, drawn by itself.
+pub fn fill_quad(pose: &PanelPose, rect: Rect, colour: [f32; 3], emissive: f32) -> Quad {
+    rect_quad(pose, rect, Z_FILL, DEPTH, colour, emissive)
 }
 
 /// One label as a panel shows it: large ones are built from blocks.

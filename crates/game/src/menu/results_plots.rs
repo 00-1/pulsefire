@@ -1,6 +1,6 @@
 //! Post-song aim, timing and section accuracy plots.
 
-use super::{Act, FrontEnd};
+use super::{results_front::JUDGED_COLOURS, Act, FrontEnd};
 use crate::aim::{self, HandAim};
 use crate::icon::Icon;
 use crate::practice;
@@ -21,6 +21,9 @@ const COUNTS_X: f32 = 0.32;
 const COUNTS_TOP: f32 = 0.43;
 /// Between rows, and with all five of them.
 const COUNTS_PITCH: [f32; 2] = [0.11, 0.095];
+/// What the colours of the first page's bar mean: left edge and columns.
+const JUDGED_X: f32 = -0.66;
+const JUDGED_DX: [f32; 4] = [0.0, 0.32, 0.56, 0.76];
 
 impl FrontEnd {
     /// The section that went worst, as its practice button names it.
@@ -68,7 +71,12 @@ impl FrontEnd {
             }
             y -= pitch;
         }
-        results_histogram(l, &r.hist, Rect::new(-0.15, -0.14, 0.94, 0.20));
+        for (i, name) in ["PERFECT", "GREAT", "GOOD", "MISS"].into_iter().enumerate() {
+            let (x, colour) = (JUDGED_X + JUDGED_DX[i], if r.counts[i] > 0 { JUDGED_COLOURS[i] } else { ui::DIM });
+            l.label(name, x, 0.072, ui::SMALL_PX, Align::Left, colour);
+            l.label(r.counts[i].to_string(), x, 0.012, ui::SMALL_PX, Align::Left, if r.counts[i] > 0 { ui::TEXT } else { ui::DIM });
+        }
+        results_histogram(l, &r.hist, Rect::new(-0.15, -0.16, 0.94, 0.16));
         if let Some((mean, sd)) = r.timing_ms {
             // Mean and spread; the histogram's E / L ends show the direction.
             l.label(format!("{mean:+.0} MS"), 0.76, -0.10, ui::SMALL_PX, Align::Right, ui::TEXT);

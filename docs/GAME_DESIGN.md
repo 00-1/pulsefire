@@ -653,7 +653,8 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 **First page:**
 
 * the grade letter and stars, score and accuracy;
-* max combo, FC or Perfect Run badge, and counts per grade;
+* max combo and FC or Perfect Run badge;
+* one bar of Perfect, Great, Good and Miss (gold, cyan, white, red), which fills with the count, and their numbers under it in the same colours. No words; those are on the second page;
 * after the badges, the boss: a gold horned head if it burst, a dim one if it got away, nothing if the run never decided it (a fail before its last note);
 * after a fail, the strip of sections (below), which shows how far the run came;
 * new stars and unlocks, and the chart's missions;
@@ -671,6 +672,7 @@ Menu, focus loss and headset-off events pause play. Menu during WATCH stops the 
 
 * an aim plot per hand, in the hand's colour: where its shots passed the target they were meant for, over a disc the size of the hit volume, with a white dot at the mean (`game/src/aim.rs`; near misses up to 1.5 radii count, hands with fewer than 8 shots show none);
 * the share of hits that were bullseyes (not with aim assist), Overdrive charges spent, strays, mines, and walls hit or a gold check;
+* Perfect, Great, Good and Miss with their words, in the bar's colours;
 * the early/late histogram (−Good…+Good, 10 ms bins), mean and SD error;
 * the song as a strip of sections (as long as they are, gold from 95% accuracy, cyan from 80%, red below, dark if not reached), the weakest one underlined.
 
