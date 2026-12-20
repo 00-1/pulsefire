@@ -694,7 +694,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Event | Sound (procedural) | Haptic (duration / amplitude, × strength) | Visual |
 | --- | --- | --- | --- |
 | Shot (any edge) | Noise click and falling blip, up to 80 ms. Left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer; a hit whitens it and doubles its halo for 40 ms |
-| Perfect | Target note, the twelfth above it and a bright tick, up to 120 ms | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring. Shards and ring hang for 30 ms before they fly. No word (with reduced motion, "PERFECT") |
+| Perfect | Target note, the twelfth above it and a bright tick, up to 120 ms | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring. Shards and ring hang for 30 ms before they fly. No word, also with reduced motion |
 | Great | Target note plus a falling sine, up to 120 ms | 20 ms / 0.70 | 16 voxels, ring. No word (with reduced motion, "GREAT") |
 | Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring, "GOOD" |
 | Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
@@ -799,6 +799,8 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * A hand can rest on its targets without firing. Once one of its notes was cut and the judge has seen no shot, the rest pass in silence until that hand shoots something. The other hand's notes ring on, and a late shot is not taken for an idle hand.
 * A filed note keeps its place in the room while the head turns, until it starts. A pause between an early Perfect and its beat sounds the note at once.
 * A twin files one chord, for when both hands are on their halves. WATCH knows its shots and rings them all on the beat.
+
+**The tune waits for its hits** (LAB: TUNE WAITS, 0 to 20 dB; off by default until the owner has compared). The song's own note under a target, when it is the one the hit rings, starts that much quieter unless a hand is on the target. Any hit opens it within 25 ms; a miss leaves it faint. The player's hit then completes the song's note, in its own voice, octave and place, instead of adding a second one. It uses the notes filed for BEAT HITS, so it needs that on and HIT VOLUME above 0. Judging is unchanged. Tests: `audio/tests/tune.rs`.
 * Judging, scores and replays do not change. `adb shell setprop debug.pulsefire.hitbody off` (then restart) turns it off. The log counts each run: `hit notes on_beat= late= cut=`.
 
 **Feedback never masks the beat:**

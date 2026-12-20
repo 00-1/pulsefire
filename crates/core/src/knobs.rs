@@ -72,6 +72,9 @@ knobs! {
     /// The low thump under a hit, and the one under every shot.
     HitThump: "HIT_THUMP", "HIT THUMP", default 0.6, 0.0 to 1.0 by 0.2;
     ShotThump: "SHOT_THUMP", "SHOT THUMP", default 0.4, 0.0 to 1.0 by 0.2;
+    /// How far a tune note waits under the mix for the hit it belongs to, dB.
+    /// Needs BEAT HITS.
+    LeadDuck: "LEAD_DUCK_DB", "TUNE WAITS", default 0.0, 0.0 to 20.0 by 5.0;
 }
 
 /// The knob's value now. A plain load: cheap enough for a frame or a block.

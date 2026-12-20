@@ -70,6 +70,7 @@ Most useful first. Stop whenever you like.
 | --- | --- | --- | --- |
 | 1 | Night Courier Normal | 2 · RIDE | the ground feels comfortable. 1 is the music's speed |
 | 2 | Glasswork Normal | 3 · BEAT HITS, 1 or 0 | Perfects sound locked to the music |
+| 2b | same, miss some on purpose | 4 · TUNE WAITS, 0 or 10 | it feels like you play the tune. Missing sounds thinner, not broken |
 | 3 | same | 2 · RING | rings help you time and do not crowd |
 | 4 | Ember Relay Hard | 1 · HIT STOP | a Perfect is a punch, not a stutter |
 | 5 | same | 1 · RECOIL | the gun kicks and your aim stays calm |
