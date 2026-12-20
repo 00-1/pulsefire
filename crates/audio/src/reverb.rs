@@ -1,6 +1,7 @@
 //! The room every song plays in: one shared reverb behind the music, an
 //! eight-line feedback delay network (after Jot, and Signalsmith's ADC21
-//! talk). Feedback sounds stay dry, so hits keep their edge.
+//! talk). Of the feedback only the hits are heard in it, faintly and through one
+//! of their own (knob HIT_ROOM): they are mixed after the music.
 
 use pulsefire_core::knobs::{self, Knob};
 

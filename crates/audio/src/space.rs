@@ -276,7 +276,8 @@ mod tests {
 
     fn mixer(placed: bool) -> (Mixer, Arc<SfxQueue>) {
         let q = Arc::new(SfxQueue::new());
-        let m = Mixer::new(RATE, q.clone());
+        let mut m = Mixer::new(RATE, q.clone());
+        m.dry_hits = true;
         m.controls().set_placed(placed);
         (m, q)
     }

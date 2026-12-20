@@ -501,6 +501,10 @@ impl Default for Voice {
     }
 }
 
+/// A hit's crack falls by 1/e in this, while its note rises.
+const CRACK_SECS: f32 = 0.001;
+const NOTE_RISE_SECS: f32 = 0.002;
+
 #[inline]
 fn sine(ph: f32) -> f32 {
     (ph * TAU).sin()
@@ -718,6 +722,16 @@ impl Voice {
         };
         let ring = sine(adv(&mut self.ph[2], hz.min(0.4 / dt), dt));
         grade * 0.78 + self.vel * 0.25 * ring * decay(t, tau)
+    }
+
+    /// The contact of a hit: 2 ms of noise over 2 kHz. The note swells in
+    /// behind it: a sine that starts at full level buries the crack, and their
+    /// peaks would add up.
+    #[inline]
+    fn after_crack(&mut self, note: f32, level: f32, t: f32, dt: f32) -> f32 {
+        let n = self.noise.next();
+        let low = onepole(&mut self.lp, n, 2_000.0, dt);
+        note * (t / NOTE_RISE_SECS).min(1.0) + (n - low) * decay(t, CRACK_SECS) * level
     }
 
     /// Each multiplier tier adds some of the note's double octave, in key,
@@ -970,7 +984,7 @@ impl Voice {
                 ((n - low) * decay(t, 0.01) + blip) * v * 0.5
             }
             Patch::Sfx(Sfx::HitPerfect) => {
-                // The target's note, the twelfth above it and a bright tick.
+                // A crack, then the target's note and the twelfth above it.
                 let f0 = if self.freq > 0.0 { self.freq } else { 660.0 };
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.16);
                 // In tune with the song, except on pips: there `strike` rings
@@ -978,9 +992,9 @@ impl Voice {
                 // fill in the one left out.
                 let ratio = if matches!(self.impact, Impact::PipOdd | Impact::PipEven) { 2.76 } else { 3.0 };
                 let b = sine(adv(&mut self.ph[1], f0 * ratio, dt)) * decay(t, 0.07) * 0.6;
-                let n = self.noise.next() * decay(t, 0.004) * 0.5;
-                let grade = self.brighten(a + b + n, f0, t, dt);
-                self.strike(grade * v * 0.45, t, dt)
+                let body = self.after_crack(a + b, 1.5, t, dt);
+                let grade = self.brighten(body, f0, t, dt);
+                self.strike(grade * v * 0.46, t, dt)
             }
             Patch::Sfx(Sfx::Bullseye) => {
                 // Over the Perfect's own partials (1 and 3), in key with them.
@@ -989,13 +1003,15 @@ impl Voice {
                 sine(adv(&mut self.ph[0], f, dt)) * (t / 0.001).min(1.0) * decay(t, 0.045) * v * 0.16
             }
             Patch::Sfx(Sfx::HitGreat) => {
-                // A Perfect's lower partial alone, plus a quick falling sine.
+                // A Perfect's lower partial alone, plus a quick falling sine,
+                // behind a softer crack.
                 let f0 = if self.freq > 0.0 { self.freq } else { 560.0 };
                 let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.1);
                 let f1 = 500.0 + 700.0 * decay(t, 0.03);
                 let b = sine(adv(&mut self.ph[1], f1, dt)) * decay(t, 0.05) * 0.5;
-                let grade = self.brighten(a + b, f0, t, dt);
-                self.strike(grade * v * 0.42, t, dt)
+                let body = self.after_crack(a + b, 0.8, t, dt);
+                let grade = self.brighten(body, f0, t, dt);
+                self.strike(grade * v * 0.40, t, dt)
             }
             Patch::Sfx(Sfx::HitGood) => {
                 let f = (300.0 + 600.0 * decay(t, 0.05)) * (0.95 + 0.1 * self.var);
@@ -1481,6 +1497,31 @@ mod tests {
         let ((hit, hit_e), (glint, glint_e)) = (sfx_level(Sfx::HitPerfect), sfx_level(Sfx::Bullseye));
         assert!(glint > 0.1 && glint < 0.4 * hit && glint_e < 0.1 * hit_e, "glint {glint} {glint_e} hit {hit} {hit_e}");
         assert!(Sfx::Bullseye.cosmetic() && !Sfx::Bullseye.is_hit(), "gives its voice up to a hit");
+    }
+
+    #[test]
+    fn a_hit_opens_with_a_crack_and_its_note_follows() {
+        // Level over 2 kHz against level under it, from `a` to `b` ms.
+        let bright = |sfx: Sfx, a: usize, b: usize| {
+            let mut v = Voice::default();
+            v.start(Patch::Sfx(sfx), 660.0, 1.0, 0.0, 0.0, 0.5, 1);
+            let mut buf = vec![0.0f32; 2 * 4_800];
+            v.render_add(&mut buf, 1.0 / 48_000.0);
+            let (mut lp, mut high, mut low) = (0.0, 0.0, 0.0);
+            for (i, f) in buf.chunks(2).enumerate() {
+                let l = onepole(&mut lp, f[0], 2_000.0, 1.0 / 48_000.0);
+                if (48 * a..48 * b).contains(&i) {
+                    high += (f[0] - l).powi(2);
+                    low += l * l;
+                }
+            }
+            10.0 * (high / low).log10()
+        };
+        for sfx in [Sfx::HitPerfect, Sfx::HitGreat] {
+            let (crack, note) = (bright(sfx, 0, 1), bright(sfx, 10, 40));
+            println!("{sfx:?}: {crack:+.1} dB, then {note:+.1} dB; peak and energy {:?}", sfx_level(sfx));
+            assert!(crack > 0.0 && note < -6.0, "{sfx:?}: {crack} dB, then {note} dB");
+        }
     }
 
     #[test]

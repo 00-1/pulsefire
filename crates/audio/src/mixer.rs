@@ -289,6 +289,9 @@ const KICK_DUCK_SECS: f32 = 0.09;
 /// Music is rendered in chunks of at most this many frames (send scratch size).
 pub const MAX_CHUNK: usize = 1024;
 
+/// From a hit's start until its room is 70 dB under it, and stopped.
+const HIT_ROOM_SECS: f32 = 1.4;
+
 // One millisecond of output at 48 kHz. Only the final feedback pass
 // needs this granularity, leaving music synthesis in long runs.
 const PICKUP_FRAMES: usize = 48;
@@ -458,6 +461,14 @@ pub struct Mixer {
     duck_target: f32,
     delay: Delay,
     reverb: Reverb,
+    /// The same room behind the hits, which are mixed after the music. It
+    /// keeps running while the song is paused.
+    hit_room: Reverb,
+    /// Frames until it has died away.
+    hit_room_left: usize,
+    /// Tests of a hit's own sound do without the room.
+    #[cfg(test)]
+    pub(crate) dry_hits: bool,
     low_cut: LowCut,
     controls: Arc<MixerControls>,
     filter: MasterFilter,
@@ -628,6 +639,10 @@ impl Mixer {
             duck_target: 0.0,
             delay: Delay::new(rate),
             reverb: Reverb::new(rate),
+            hit_room: Reverb::new(rate),
+            hit_room_left: 0,
+            #[cfg(test)]
+            dry_hits: false,
             low_cut: LowCut { rise: (0, 0), fc: LOW_CUT_HZ, st: [[0.0; 2]; 2] },
             controls: Arc::new(MixerControls::default()),
             filter: MasterFilter { cur: 20_000.0, target: 20_000.0, step: 1.0, remaining: 0, wet: 0.0, st: [[0.0; 2]; 2] },
@@ -947,6 +962,13 @@ impl Mixer {
         self.thumps.start(c.sfx, freq, c.gain * self.sfx_gain, pan);
         if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
             self.sfx[slot].set_impact(c.variant);
+            if knobs::get(Knob::HitRoom) > 0.0 {
+                self.hit_room_left = (HIT_ROOM_SECS * self.rate as f32) as usize;
+            }
+            #[cfg(test)]
+            if self.dry_hits {
+                self.hit_room_left = 0;
+            }
         }
         // The mine crunch, accents and the fail keep their own §8 lengths.
         if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_) | Sfx::Gunship(_)) {
@@ -1182,7 +1204,7 @@ impl Mixer {
                 let step = 2 * PICKUP_FRAMES;
                 let next = end.min(start + step - start % step);
                 let chunk = &mut out[start..next];
-                if first || active || m.drain_frames > 0 {
+                if first || active || m.drain_frames > 0 || m.hit_room_left > 0 {
                     m.render_sfx(chunk, sfx_target, active);
                     first = false;
                 }
@@ -1272,6 +1294,8 @@ impl Mixer {
         let samples = if active {
             self.drain_frames = self.rate as usize / 50;
             out.len()
+        } else if self.hit_room_left > 0 {
+            out.len()
         } else if self.drain_frames > 0 && self.sfx_hp.z.iter().flatten().any(|x| x.abs() > 1e-9) {
             let n = self.drain_frames.min(out.len() / 2);
             self.drain_frames -= n;
@@ -1283,12 +1307,31 @@ impl Mixer {
             // Render SFX into scratch so the settings volume can ramp.
             let scratch = &mut self.send[..samples];
             scratch.fill(0.0);
+            // Counted in frames, so any block size renders the same.
+            let wet = samples.min(2 * self.hit_room_left);
+            let hits = &mut self.room_send[..samples];
+            hits.fill(0.0);
             for (v, s) in self.sfx.iter_mut().zip(self.spaces.iter_mut()) {
-                s.render_add(v, scratch, self.dt, self.facing);
+                let hit = matches!(v.patch, Patch::Sfx(Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood));
+                s.render_add(v, if hit && wet > 0 { &mut *hits } else { &mut *scratch }, self.dt, self.facing);
+            }
+            if wet > 0 {
+                let send = knobs::get(Knob::HitRoom);
+                for (s, h) in scratch.iter_mut().zip(hits.iter_mut()) {
+                    *s += *h;
+                    *h *= send;
+                }
             }
             self.release.mix(scratch);
             self.sfx_hp.process(scratch);
             self.thumps.mix(scratch, self.dt);
+            if wet > 0 {
+                self.hit_room.process(&hits[..wet], &mut scratch[..wet]);
+                self.hit_room_left -= wet / 2;
+                if self.hit_room_left == 0 {
+                    self.hit_room.clear();
+                }
+            }
             ramp_gain(scratch, &mut self.gains[1], sfx_target, 1.0);
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
                 *o += s;
@@ -1968,6 +2011,7 @@ mod tests {
                 for (impact, harmonic, other) in [(PipOdd, 2.0, 3.0), (PipEven, 3.0, 2.0)] {
                     let q = Arc::new(SfxQueue::new());
                     let mut m = Mixer::new(rate, q.clone());
+                    m.dry_hits = true;
                     let variant = impact.variant(Sfx::tuned_variant(81, u32::MAX));
                     q.push(SfxCmd { gain: 0.5, ..sfx(grade, variant) });
                     let x = render_all(&mut m, rate as usize / 12, 127);
@@ -1987,6 +2031,7 @@ mod tests {
             let play = |impact: crate::synth::Impact, block| {
                 let q = Arc::new(SfxQueue::new());
                 let mut m = Mixer::new(rate, q.clone());
+                m.dry_hits = true;
                 let variant = impact.variant(Sfx::tuned_variant(81, 7));
                 q.push(SfxCmd { gain: 0.7, ..sfx(Sfx::HitPerfect, variant) });
                 render_all(&mut m, rate as usize / 7, block)
@@ -2322,6 +2367,7 @@ mod tests {
             let render = |block| {
                 let queue = Arc::new(SfxQueue::new());
                 let mut mixer = Mixer::new(48_000, queue.clone());
+                mixer.dry_hits = true;
                 queue.push(sfx(cue, 3));
                 render_all(&mut mixer, 9600, block)
             };

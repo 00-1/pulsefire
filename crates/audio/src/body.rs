@@ -286,6 +286,7 @@ mod tests {
 
     fn mixer() -> Mixer {
         let mut m = Mixer::new(RATE, Arc::new(crate::SfxQueue::new()));
+        m.dry_hits = true;
         m.load(Arc::from([]), 0);
         m.set_playing(true);
         m
@@ -304,7 +305,9 @@ mod tests {
     fn live() -> Vec<f32> {
         let q = Arc::new(crate::SfxQueue::new());
         q.push(note());
-        run(&mut Mixer::new(RATE, q), 12_000, 192)
+        let mut m = Mixer::new(RATE, q);
+        m.dry_hits = true;
+        run(&mut m, 12_000, 192)
     }
 
     #[test]

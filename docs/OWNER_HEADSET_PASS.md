@@ -82,6 +82,7 @@ Most useful first. Stop whenever you like.
 | 11 | Lantern Drift Easy, headphones | 3 · ROOM, 4 · PADS | there is space, and hits stay clear |
 | 12 | same, the bars before a drop | 3 · BUILD THIN | it builds tension and does not sound broken |
 | 13 | Ember Relay Hard | 4 · HIT THUMP, then SHOT THUMP | hits land with weight and the kick stays clear. 0 is off |
+| 14 | same, a drop | 4 · HIT ROOM | hits sit in the song and stay sharp. 0 is dry |
 
 Back in the menus: 2 · MENU RIDE, until the land behind the panel does not disturb reading.
 

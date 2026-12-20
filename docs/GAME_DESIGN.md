@@ -362,7 +362,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 
 **Kits** (`audio/src/kit.rs`): every song has its own kick, snare and hats, made by the three voices above. A kit sets pitch, length, beater and wires, and for the hats their band, the pitch of their ring and its share against noise. Tests hold them within 0.5 dB of each other on a single stroke, and every pair at least 1.5 dB apart in shape (RMS over thirds of an octave) for each of kick, snare and hat. Copper Circuit's drums are the shortest, Undertow's kick the longest. The clap is the same everywhere.
 
-**Room** (`audio/src/reverb.rs`): one shared reverb, RT60 1.6 s, fed by each instrument's own amount and cut below 250 Hz. Kick, bass and all feedback sounds stay dry.
+**Room** (`audio/src/reverb.rs`): one shared reverb, RT60 1.6 s, fed by each instrument's own amount and cut below 250 Hz. Kick, bass and the feedback sounds stay dry, but for the hits: a tenth of each goes to a room of the same kind (LAB: HIT ROOM), which rings on through a pause.
 
 **Low cut** (`LowCut`, `audio/src/mixer.rs`): the music is high-passed at 30 Hz. Under a riser the cut climbs to 320 Hz over two bars and opens on the drop.
 
@@ -699,7 +699,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Event | Sound (procedural) | Haptic (duration / amplitude, × strength) | Visual |
 | --- | --- | --- | --- |
 | Shot (any edge) | Noise click and falling blip, up to 80 ms. Left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer; a hit whitens it and doubles its halo for 40 ms |
-| Perfect | Target note, the twelfth above it and a bright tick, up to 120 ms | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring. Shards and ring hang for 30 ms before they fly. No word, also with reduced motion |
+| Perfect | A 2 ms crack over 2 kHz, then the target note and the twelfth above it, up to 120 ms. Great has a softer crack | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring. Shards and ring hang for 30 ms before they fly. No word, also with reduced motion |
 | Great | Target note plus a falling sine, up to 120 ms | 20 ms / 0.70 | 16 voxels, ring. No word (with reduced motion, "GREAT") |
 | Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring, "GOOD" |
 | Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
