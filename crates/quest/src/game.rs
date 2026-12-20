@@ -31,6 +31,7 @@ mod rival;
 mod scoring;
 mod shed;
 mod slither;
+mod twin_lean;
 mod split;
 mod startle;
 mod cower;
@@ -2024,12 +2025,13 @@ impl Play {
             // Protect the aim point, including a guard's exposed spot or
             // a mine's centre. The closing ring can span several lanes.
             scene.sightlines.protect(p, size * 0.6);
-            // Twin: a faint bar joins the two halves.
-            if let Role::TwinHalf { partner } = tg.role {
-                if partner > i && self.judge.state(partner) == TargetState::Pending {
-                    let q = self.seen_at(&self.judge.targets()[partner], frame);
-                    tether(scene, p, q, size, if calm { 0.0 } else { beat }, (0.35 + 0.5 * near) * vis);
-                }
+            // Twin: a faint bar joins the two halves, which lean in along it.
+            let partner_at = match tg.role {
+                Role::TwinHalf { partner } if self.judge.state(partner) == TargetState::Pending => Some((partner, self.seen_at(&self.judge.targets()[partner], frame))),
+                _ => None,
+            };
+            if let Some((_, q)) = partner_at.filter(|&(partner, _)| partner > i) {
+                tether(scene, p, q, size, if calm { 0.0 } else { beat }, (0.35 + 0.5 * near) * vis);
             }
             if tg.kind != NoteKind::Mine {
                 // Halo around the shell, growing with the core as its beat nears.
@@ -2065,6 +2067,7 @@ impl Play {
                     };
                     let st = startle::flinch(&self.startles, st, head, t);
                     let st = cower::cower(st, hands, cower::feared(tg.kind), to_hit, t);
+                    let st = partner_at.map_or(st, |(_, q)| twin_lean::lean(st, q, to_hit));
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
@@ -4567,6 +4570,39 @@ mod tests {
         let thrown = &after.lists[MeshId::Cube as usize];
         let links = drawn.iter().filter(|d| thrown.iter().any(|c| (0..3).all(|k| (c.pos[k] - d[k]).abs() < 1e-3))).count();
         assert_eq!(links, debris::LINKS);
+    }
+
+    #[test]
+    fn a_waiting_twins_halves_lean_towards_each_other_on_the_beat() {
+        let chart = Chart::parse(TWIN_CHART).unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        let hit = p.judge.targets()[0].frame;
+        // Each half's body, upright, left half first.
+        let ups = |p: &Play, frame: i64, beat: f64| -> [[f32; 3]; 2] {
+            let mut scene = Scene::default();
+            p.build_scene(frame, frame as f64 / RATE as f64, beat, &[HandPose::default(); 2], &mut scene);
+            [0, 1].map(|i| {
+                let tg = p.judge.targets()[i];
+                let at = p.seen_at(&tg, frame);
+                let near = |c: &Instance| (0..3).map(|k| (c.pos[k] - at[k]).powi(2)).sum::<f32>();
+                let body = scene.lists[crate::mesh::BASE_MESHES + p.species(&tg) as usize].iter().min_by(|x, y| near(x).total_cmp(&near(y))).expect("a body for each half");
+                math::quat_rotate(body.rot, [0.0, 1.0, 0.0])
+            })
+        };
+        let (l, r) = (p.seen_at(&p.judge.targets()[0], hit), p.seen_at(&p.judge.targets()[1], hit));
+        let (left, right) = if l[0] < r[0] { (0, 1) } else { (1, 0) };
+        let waiting = hit - p.judge.approach_frames() / 2;
+        let (rest, tug) = (ups(&p, waiting, 4.0), ups(&p, waiting, 4.08));
+        assert!(tug[left][0] > rest[left][0] + 0.1, "left half leans right on the beat: {:?} {:?}", rest[left], tug[left]);
+        assert!(tug[right][0] < rest[right][0] - 0.1, "right half leans left on the beat: {:?} {:?}", rest[right], tug[right]);
+        // On their own beat they stand as they always did.
+        let (rest, tug) = (ups(&p, hit, 4.0), ups(&p, hit, 4.08));
+        for k in 0..2 {
+            assert!((tug[k][0] - rest[k][0]).abs() < 0.03, "straight on its beat: {:?} {:?}", rest[k], tug[k]);
+        }
+        // Reduce Motion holds them still whatever the beat.
+        p.view.reduce_motion = true;
+        assert_eq!(ups(&p, waiting, 4.0), ups(&p, waiting, 4.08));
     }
 
     #[test]
