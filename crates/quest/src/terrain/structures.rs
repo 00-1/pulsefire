@@ -9,7 +9,8 @@
 //! (`relay`), Moth Parade's great lamp with its moths (`lamp`) and bandstand
 //! whose lamps and valance light in drops (`bandstand`), Parallax
 //! Engine's signal box and bracket signal (`signal`) and pithead whose cages
-//! pass each other in drops (`pithead`), Undertow's wreck with its
+//! pass each other in drops (`pithead`) and water tower whose crane swings
+//! out and pours in drops (`tank`), Undertow's wreck with its
 //! bow dragged down (`wreck`),
 //! and Night Courier's railway (`city`), clock tower stopped at midnight
 //! in drops (`clock`), block of flats whose neon sign climbs (`flats`) and
@@ -48,6 +49,7 @@ mod signal;
 #[cfg(test)]
 mod sightlines;
 mod substation;
+mod tank;
 mod wreck;
 
 pub(super) use paddies::lantern_x;
@@ -91,6 +93,7 @@ enum Side {
     Relay,
     Signal,
     Pithead,
+    Tank,
     Wreck,
     Clock,
     Flats,
@@ -128,7 +131,7 @@ fn sides(theme: usize) -> [Side; 3] {
         4 => [Paddies; 3],
         5 => [Substation; 3],
         6 => [Wreck, Stack, Tower],
-        7 => [Signal, Tower, Pithead],
+        7 => [Signal, Tank, Pithead],
         8 => [Lamp, Bandstand, Temple],
         9 => [Relay, Viaduct, Stack],
         10 => [Mill, Lighthouse, Lookout],
@@ -171,6 +174,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Lookout => lookout::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
         Side::Pithead => pithead::taken(x, z, side),
+        Side::Tank => tank::taken(x, z, side),
         Side::Wreck => wreck::taken(x, z, side),
         Side::Clock => clock::taken(x, z, side),
         Side::Flats => flats::taken(x, z, side),
@@ -338,6 +342,7 @@ impl Faces {
             Side::Lookout => self.lookout(piece, side),
             Side::Signal => self.signal(piece, side),
             Side::Pithead => self.pithead(piece, side),
+            Side::Tank => self.tank(piece, side),
             Side::Wreck => self.wreck(piece, side),
             Side::Clock => self.clock(piece, side),
             Side::Flats => self.flats(piece, side),

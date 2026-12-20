@@ -110,6 +110,8 @@ Above the steel plates fly [four railway machines](../crates/quest/src/enemies/p
 
 On the left bank, where the ruined temple stood, a pithead stands: a steel headframe with a low wheel and a high wheel, an engine house and a chimney. At rest the wheels are pale rings, the low wheel's cage stands at the landing and the high wheel's near the top. In a drop the two cages have passed each other, the wheels and cages light, and every window of the engine house burns.
 
+On the right bank, where the ruined keep stood, a [water tower](../crates/quest/src/terrain/structures/tank.rs) stands: a round riveted tank with three pale hoops on a braced steel trestle, a ladder up the near leg, a stepped roof with a lamp, and nearer the way a water crane. At rest the crane's arm is stowed along the way and the float on the tank's gauge sits low. In a drop the arm swings out away from the way and pours, the float has run up to the top, the gauge and float light and the lamp grows. It stands beyond the field, at the right of the view.
+
 The armoured locomotive keeps its cab level. Its two side rods run a quarter turn apart, making a full turn every two beats. The giant in the last drop takes a bar. Reduce Motion stops the rods and flywheel and holds the signal arm horizontal.
 
 Compare `kinds-parallax-engine-lift.png` 125 ms before the shot with `kinds-parallax-engine-mono.png` at the shot and `kinds-parallax-engine-still.png` with Reduce Motion. Check the cab lights above the armour and the next target through the burst in `boss-parallax-engine-dead.png`.
