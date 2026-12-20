@@ -149,7 +149,8 @@ impl Quality {
         self.timeless == TIMELESS
     }
 
-    /// Not a running song: the next interval spans something else.
+    /// Not a running song, or a frame that was not drawn: the next interval
+    /// spans something else.
     pub fn gap(&mut self) {
         self.last_ns = None;
         self.unsettle();

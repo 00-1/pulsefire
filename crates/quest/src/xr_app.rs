@@ -1257,6 +1257,7 @@ unsafe fn run_vulkan(
 
         if !fs.should_render {
             game.perf.gap();
+            quality.gap();
             frame_stream
                 .end(fs.predicted_display_time, blend, &[])
                 .map_err(runtime("end frame"))?;
@@ -1301,6 +1302,7 @@ unsafe fn run_vulkan(
         // Validate before taking an image or unsignalling a frame fence.
         if !views_ok {
             game.perf.gap();
+            quality.gap();
             frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(runtime("end untracked frame"))?;
             continue;
         }
