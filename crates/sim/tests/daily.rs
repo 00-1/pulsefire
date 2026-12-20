@@ -174,15 +174,14 @@ fn new_player() -> Menu {
 /// gives its medal. Then the player turns 1 HAND on in settings: every
 /// day becomes a 1 HAND day on the one-handed chart and the streak goes
 /// on. A missed day then starts it again from nothing, keeping the best.
-/// Measured, not enforced: every offer is Easy. With only Easy clears
-/// in the profile, `daily_level` never suggests more, however well they
-/// went.
+/// A player who only plays DAILY still climbs: the first day is Easy,
+/// and once a chart is mastered (an S, every star) the offers step up.
 #[test]
 fn a_perfect_player_keeps_the_daily_streak_every_day() {
     let charts = charts();
     let mut m = new_player();
     let open_at_start = songs().iter().filter(|s| !s.tutorial && progress::song_unlocked(&m.fe.profile, s)).count();
-    let (mut seen_songs, mut seen_mods, mut medals) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut seen_songs, mut seen_mods, mut medals, mut levels) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let days = 40;
     for n in 0..days {
         let tries = play_day(&mut m, &charts, DAY0 + n, Bot::PERFECT, 1);
@@ -194,6 +193,7 @@ fn a_perfect_player_keeps_the_daily_streak_every_day() {
         if !seen_songs.contains(&x.result.song) {
             seen_songs.push(x.result.song);
         }
+        levels.push(x.result.difficulty);
         if !seen_mods.contains(&x.result.modifier) {
             seen_mods.push(x.result.modifier);
         }
@@ -204,6 +204,8 @@ fn a_perfect_player_keeps_the_daily_streak_every_day() {
     }
     assert!(seen_songs.len() > open_at_start, "the pool never grew: {seen_songs:?}, {open_at_start} open at the start");
     assert_eq!(seen_mods.len(), Modifier::ALL.len(), "{seen_mods:?}");
+    assert_eq!(levels[0], Difficulty::Easy, "a new player starts on Easy");
+    assert!(levels.contains(&Difficulty::Normal) && levels.contains(&Difficulty::Hard), "DAILY never climbed: {levels:?}");
     for md in Modifier::MEDALS {
         assert!(medals.contains(&md), "no {md:?} medal in {days} days: {medals:?}");
     }
@@ -227,10 +229,10 @@ fn a_perfect_player_keeps_the_daily_streak_every_day() {
 /// streak the next day while the best stays. The good and novice bots
 /// take over a profile a perfect player built up over 20 days, with up to
 /// two tries a day (the printout, `--nocapture`, lists each day).
-/// Measured, not enforced: DAILY offers every day on Easy, as the
-/// profile's clears are all Easy ones. The good bot (about 90 %) keeps 12
-/// of 20 days and loses 8 of 9 ONE LIFE days; the novice keeps 11, all
-/// with a D, and RETRY rescued no day.
+/// Measured, not enforced: DAILY offers Normal and Hard, as the
+/// profile's clears are the perfect player's S+ runs. The good bot (about
+/// 90 %) keeps 18 of 20 days; the novice, on a profile far above its
+/// level, keeps none, and RETRY rescued no day.
 #[test]
 fn a_failed_day_stays_open_and_a_day_left_open_ends_the_streak() {
     let charts = charts();

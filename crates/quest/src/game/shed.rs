@@ -55,10 +55,20 @@ impl Shed {
     }
 }
 
+/// Steel and rivet glow of a plate that has shrunk to `k` of its size. The
+/// glow goes out in the flat shares of `torn_tone` (docs/LOOK.md) instead of
+/// following the shrink smoothly: the steel steps early and the rivets late,
+/// so for half of every step the plate shows two neighbouring tones.
+fn shed_glow(k: f32) -> (f32, f32) {
+    let gone = 1.0 - k;
+    (STEEL_GLOW * crate::torn_tone::glow(1, gone), RIVET_GLOW * crate::torn_tone::glow(0, gone))
+}
+
 pub(super) fn shed_scene(sheds: &[Shed], t: f64, scene: &mut Scene) {
     for s in sheds {
         if let Some((pos, face, k)) = s.at(t) {
-            enemies::plate(scene, pos, face, s.size * k, s.rivets, RIVET_GLOW * k, STEEL_GLOW * k);
+            let (steel, rivet) = shed_glow(k);
+            enemies::plate(scene, pos, face, s.size * k, s.rivets, rivet, steel);
         }
     }
 }
@@ -203,6 +213,50 @@ mod tests {
         assert_eq!(steel(&p, frame, 10.5).len(), worn - 1, "gone after {SHED_SECS} s");
         p.update(frame, 10.5, &mut Vec::new());
         assert!(p.sheds.is_empty());
+    }
+
+    /// A shed plate's steel and rivets lose their glow in the flat shares
+    /// of `torn_tone` while it shrinks smoothly: full while it tumbles, then
+    /// each share in order, the steel a dither ahead of the rivets, and never
+    /// more than 0.19 of a share off the old fade.
+    #[test]
+    fn its_glow_goes_out_in_dithered_tone_steps() {
+        let mut p = armoured(1, "f2");
+        decide(&mut p, 0, true, 10.0);
+        let s = p.sheds[0];
+        let (mut steels, mut rivets, mut split) = (Vec::new(), Vec::new(), 0);
+        for ms in 0..450 {
+            let t = 10.0 + f64::from(ms) / 1000.0;
+            let Some((_, _, k)) = s.at(t) else { continue };
+            let mut scene = Scene::default();
+            shed_scene(&p.sheds, t, &mut scene);
+            let cubes = &scene.lists[MeshId::Cube as usize];
+            assert_eq!(cubes.len(), 3, "one plate and its two rivets");
+            let steel = cubes[0].color[3] / STEEL_GLOW;
+            let (r0, r1) = (cubes[1].color[3] / RIVET_GLOW, cubes[2].color[3] / RIVET_GLOW);
+            assert_eq!(r0, r1, "both rivets alike");
+            for share in [steel, r0] {
+                let tones = share * crate::torn_tone::STEPS;
+                assert!((tones - tones.round()).abs() < 1e-4, "{share} is a flat share");
+                assert!((share - k).abs() <= 0.19 + 1e-4, "{share} near the old fade {k}");
+            }
+            assert!(steel <= r0, "the steel steps first");
+            if steel != r0 {
+                split += 1;
+            }
+            if k == 1.0 {
+                assert_eq!((steel, r0), (1.0, 1.0), "full while it tumbles");
+            }
+            for (v, x) in [(&mut steels, steel), (&mut rivets, r0)] {
+                assert!(v.last().is_none_or(|&l| x <= l), "it never brightens");
+                if v.last() != Some(&x) {
+                    v.push(x);
+                }
+            }
+        }
+        assert_eq!(steels[..4], [1.0, 0.75, 0.5, 0.25], "steel: each share once, in order");
+        assert_eq!(rivets[..4], [1.0, 0.75, 0.5, 0.25], "rivets: each share once, in order");
+        assert!(split > 20, "two tones side by side in {split} ms");
     }
 
     #[test]

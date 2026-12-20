@@ -313,9 +313,15 @@ fn a_head_lost_outright_gives_views_no_valid_pose() {
         assert_eq!(head(), sys::SpaceLocationFlags::EMPTY);
 
         with_frames(|end| {
+            // Lost between two looks of one frame: the first one's views are
+            // still good to draw from.
+            assert_eq!(end(true), R::SUCCESS);
+            assert_eq!(state().misuse.len(), misuse, "{:?}", state().misuse);
             // Ending a frame with nothing in it is what the game should do.
+            locate();
             assert_eq!(end(false), R::SUCCESS);
             assert_eq!(state().misuse.len(), misuse);
+            locate();
             // Drawing one from views without a pose is the game's mistake.
             assert_eq!(end(true), R::SUCCESS);
             assert_eq!(state().misuse[misuse..], ["layer drawn from views without a valid pose".to_string()]);
@@ -332,5 +338,6 @@ fn a_head_lost_outright_gives_views_no_valid_pose() {
         s.spaces.remove(&stage);
         s.spaces.remove(&view);
         s.blind = false;
+        s.sighted = false;
     }
 }

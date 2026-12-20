@@ -12,6 +12,7 @@ use core::f32::consts::{FRAC_PI_4, TAU};
 use pulsefire_core::knobs::{self, Knob};
 
 mod overhead;
+mod rush;
 pub mod thump;
 
 /// Music instruments driven by the sequencer.
@@ -147,6 +148,9 @@ pub enum Sfx {
     Charge(Charge),
     /// What fires a slug comes in, or breaks.
     Gunship(Gunship),
+    /// A wall, or a beam (`var` 1), closing in over the last beat before
+    /// it reaches the player, ending as it arrives.
+    Rush,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -242,6 +246,8 @@ pub const SFX_FADE_SECS: f32 = 0.03;
 /// Level of the double octave per multiplier tier of a hit.
 const TIER_GLOW: f32 = 0.08;
 const INSTR_FADE_SECS: f32 = 0.004;
+/// Time constant of [`Voice::set_level`].
+const LEVEL_SECS: f32 = 0.004;
 
 impl Sfx {
     /// Total length in seconds, fade included. All sounds that can play
@@ -267,6 +273,7 @@ impl Sfx {
             Sfx::Split | Sfx::Clang => SFX_TAIL_SECS,
             Sfx::Charge(c) => c.length_secs(),
             Sfx::Gunship(g) => g.length_secs(),
+            Sfx::Rush => rush::RUSH_SECS,
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
@@ -323,7 +330,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_))
+        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Rush)
     }
 
     /// A phrase over the music that ducks under a hit on the same tick.
@@ -331,9 +338,10 @@ impl Sfx {
         matches!(self, Sfx::Milestone | Sfx::Charge(_))
     }
 
-    /// The boss's fight, or a gunship on its way in, taking aim or turning away.
+    /// The boss's fight, a gunship on its way in, taking aim or turning
+    /// away, or a wall or beam on its way in.
     pub(crate) fn stops_with_music(self) -> bool {
-        matches!(self, Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop | Gunship::Gather | Gunship::Leave))
+        matches!(self, Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop | Gunship::Gather | Gunship::Leave) | Sfx::Rush)
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -390,6 +398,11 @@ pub struct Voice {
     pub layer: u8,
     /// The slot of a hit note that started on its beat (`body`).
     pub(crate) body: Option<u8>,
+    /// The song frame of a tune note that waits for its hit (`Mixer`).
+    pub(crate) asked: Option<i64>,
+    /// Its level, and where that is going.
+    level: f32,
+    level_to: f32,
     impact: Impact,
     /// Multiplier tier of a hit, 0 to 3.
     tier: f32,
@@ -440,6 +453,9 @@ impl Default for Voice {
             serial: 0,
             layer: 0,
             body: None,
+            asked: None,
+            level: 1.0,
+            level_to: 1.0,
             impact: Impact::Plain,
             tier: 0.0,
             t: 0.0,
@@ -595,6 +611,9 @@ impl Voice {
             serial,
             layer: 0,
             body: None,
+            asked: None,
+            level: 1.0,
+            level_to: 1.0,
             impact: Impact::Plain,
             tier: 0.0,
             t: 0.0,
@@ -711,6 +730,12 @@ impl Voice {
             self.gl *= k;
             self.gr *= k;
         }
+    }
+
+    /// The level of a voice with sends: `now` at once, then on to `to`.
+    pub(crate) fn set_level(&mut self, now: Option<f32>, to: f32) {
+        self.level = now.unwrap_or(self.level);
+        self.level_to = to;
     }
 
     /// Retrigger a running mono voice: keeps phase and filter state and
@@ -1071,6 +1096,7 @@ impl Voice {
             Patch::Sfx(Sfx::Clang) => self.clang(t, dt),
             Patch::Sfx(Sfx::Charge(charge)) => charge.sample(self.freq, t) * v,
             Patch::Sfx(Sfx::Gunship(what)) => self.gunship(what, t, dt),
+            Patch::Sfx(Sfx::Rush) => self.rush(t, dt),
             Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)) => {
                 // A hollow bark that falls an octave and a half: lower and
                 // longer than the arrows' chirps, and no note of the music.
@@ -1135,7 +1161,13 @@ impl Voice {
         let [ke, kr] = self.send;
         for ((fr, e), w) in out.chunks_exact_mut(2).zip(echo.chunks_exact_mut(2)).zip(room.chunks_exact_mut(2)) {
             let s = self.sample(dt);
-            let (l, r) = (s * self.gl + self.side, s * self.gr - self.side);
+            if self.level != self.level_to {
+                self.level += (self.level_to - self.level) * (dt / LEVEL_SECS).min(1.0);
+                if (self.level_to - self.level).abs() < 1e-4 {
+                    self.level = self.level_to;
+                }
+            }
+            let (l, r) = ((s * self.gl + self.side) * self.level, (s * self.gr - self.side) * self.level);
             fr[0] += l;
             fr[1] += r;
             e[0] += l * ke;
@@ -1303,6 +1335,7 @@ mod tests {
         Patch::Sfx(Sfx::Gunship(Gunship::Gather)),
         Patch::Sfx(Sfx::Gunship(Gunship::Leave)),
         Patch::Sfx(Sfx::Gunship(Gunship::Boom)),
+        Patch::Sfx(Sfx::Rush),
         Patch::Sfx(Sfx::Reward(Reward::Tick(0))),
         Patch::Sfx(Sfx::Reward(Reward::Tick(9))),
         Patch::Sfx(Sfx::Reward(Reward::Grade)),
@@ -1518,6 +1551,7 @@ mod tests {
                 Sfx::Gunship(Gunship::Gather) => 0.42, // ends on its shot
                 Sfx::Gunship(Gunship::Leave) => 0.4, // gone before its slug lands
                 Sfx::Gunship(Gunship::Boom) => 0.5, // low, and under the hits
+                Sfx::Rush => 0.3, // in the last beat, ends as it arrives
                 Sfx::BossRise => 1.7, // before the fight, and under the hits
                 Sfx::BossSink => 1.0, // after it
                 Sfx::Charge(Charge::Full | Charge::Over) => 0.2,

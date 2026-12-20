@@ -33,9 +33,10 @@ pub(crate) fn warnings<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<
     })
 }
 
-/// Everything the obstacles still to come are heard by: their warnings, and
-/// each gunship's engine as it comes in to fire, then the whine of its eye
-/// gathering the shot, which ends as the slug is fired.
+/// Everything the obstacles still to come are heard by: their warnings, each
+/// wall and beam closing in over the last beat, and each gunship's engine as
+/// it comes in to fire, then the whine of its eye gathering the shot, which
+/// ends as the slug is fired.
 pub(crate) fn cues<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item = FrameEvent> + 'a {
     let rate = play.judge.rate();
     let before = (crate::obstacles::gunner::IN_SECS.0 * rate as f32) as i64;
@@ -45,11 +46,27 @@ pub(crate) fn cues<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item
         let aim = FrameEvent { patch: Patch::Sfx(Sfx::Gunship(Gunship::Gather)), vel: GATHER_GAIN, ..FrameEvent::gunship(fired - gather, pan) };
         [FrameEvent::gunship(fired - before, pan), aim]
     });
-    warnings(song, play).chain(gunships)
+    warnings(song, play).chain(rushes(play)).chain(gunships)
+}
+
+/// A wall or beam closing in, from the side it blocks (as its whoosh), and
+/// ending as it reaches the head. Scheduled with the song: it comes whatever
+/// the player does, and the whoosh or the crash answers it.
+fn rushes(play: &Play) -> impl Iterator<Item = FrameEvent> + '_ {
+    let rate = play.judge.rate();
+    let len = (Sfx::Rush.length_secs() * rate as f32) as i64;
+    play.pending_obstacles().iter().filter(|o| !o.is_slug()).map(move |o| FrameEvent {
+        patch: Patch::Sfx(Sfx::Rush),
+        vel: RUSH_GAIN,
+        var: if o.kind == Kind::Beam { 1.0 } else { 0.0 },
+        ..FrameEvent::gunship(o.frame - len, crate::obstacles::pan(o))
+    })
 }
 
 /// Under the engine's 0.6: it is a warning of the shot, not a feature.
 const GATHER_GAIN: f32 = 0.45;
+/// Under the whoosh's 0.6 that answers it: it says when, the chirp said where.
+const RUSH_GAIN: f32 = 0.4;
 
 #[cfg(test)]
 mod tests {
@@ -129,7 +146,8 @@ mod tests {
             let aims: Vec<_> = all.iter().filter(|e| e.patch == aim).collect();
             assert_eq!(engines.len(), slugs.len());
             assert_eq!(aims.len(), slugs.len());
-            assert_eq!(all.len() - engines.len() - aims.len(), warnings(&song, &play).count());
+            let rushes = all.iter().filter(|e| e.patch == Patch::Sfx(Sfx::Rush)).count();
+            assert_eq!(all.len() - engines.len() - aims.len() - rushes, warnings(&song, &play).count());
             let len = |g: Gunship| (Sfx::Gunship(g).length_secs() * rate as f32) as i64;
             for ((o, e), a) in slugs.iter().zip(engines).zip(aims) {
                 assert!(e.frame + len(Gunship::Swoop) < o.fired(rate) && o.fired(rate) - e.frame < 2 * i64::from(rate));
@@ -142,6 +160,43 @@ mod tests {
                 assert!(a.vel < e.vel);
             }
         }
+    }
+
+    #[test]
+    fn each_wall_and_beam_closes_in_after_its_chirp_and_arrives_as_its_rush_ends() {
+        let rush = Patch::Sfx(Sfx::Rush);
+        let mut kinds = [false; 3];
+        // Every song, with their shuffles and tempo changes, the fastest at a
+        // practice speed too.
+        let songs = pulsefire_audio::song::CATALOGUE.into_iter().map(|s| (s, 100)).chain([(find("second-wind").unwrap(), 75)]);
+        for (spec, speed) in songs {
+            let (rate, name) = (48_000, spec.id);
+            let song = Prepared::build_at(spec, rate, speed);
+            for seated in [false, true] {
+                let arena = Arena { seated, obstacles: Level::Full, ..Arena::default() };
+                let play = Play::with_arena(song.chart(Difficulty::Hard), rate, arena);
+                let walls: Vec<_> = play.pending_obstacles().iter().filter(|o| !o.is_slug()).collect();
+                let all: Vec<_> = cues(&song, &play).collect();
+                let rushes: Vec<_> = all.iter().filter(|e| e.patch == rush).collect();
+                assert_eq!(rushes.len(), walls.len(), "{name}");
+                let len = (Sfx::Rush.length_secs() * rate as f32) as i64;
+                let chirp = (Sfx::Obstacle(ObstacleCue::Left).length_secs() * rate as f32) as i64;
+                for (o, r) in walls.iter().zip(&rushes) {
+                    // It ends as the obstacle reaches the head, where the
+                    // whoosh or the crash takes over.
+                    assert!((r.frame + len - o.frame).abs() <= 1);
+                    // The chirp two beats out is over before it starts.
+                    assert!(warning_frame(&song, rate, o.frame) + chirp < r.frame, "{name} at {}", o.frame);
+                    // From where the whoosh comes, quieter than it, and a
+                    // beam's own darker sound.
+                    assert_eq!(r.pan, crate::obstacles::pan(o));
+                    assert!(r.vel < 0.6);
+                    assert_eq!(r.var == 1.0, o.kind == Kind::Beam);
+                    kinds[match o.kind { Kind::WallLeft => 0, Kind::WallRight => 1, _ => 2 }] = true;
+                }
+            }
+        }
+        assert!(kinds.into_iter().all(|k| k), "both walls and a beam");
     }
 
     #[test]

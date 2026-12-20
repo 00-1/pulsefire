@@ -4,6 +4,11 @@
 /// Same allowance as rising grades, including a turned or tilted head.
 const EYE: f32 = 0.04;
 
+/// Aim points reserved up front, so a dense passage never grows the list
+/// mid-song: four holds of 12 joints and a cursor each, and 20 targets, with
+/// room to spare (N8 of the 00:15 review: 64 was too few).
+const AIMS: usize = 256;
+
 struct Aim {
     x: f32,
     y: f32,
@@ -36,7 +41,7 @@ pub(crate) struct Sightlines {
 
 impl Default for Sightlines {
     fn default() -> Self {
-        Self { viewer: [0.; 3], active: false, aims: Vec::with_capacity(64) }
+        Self { viewer: [0.; 3], active: false, aims: Vec::with_capacity(AIMS) }
     }
 }
 
@@ -128,6 +133,18 @@ mod tests {
     use pulsefire_core::tempo::TempoMap;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn four_holds_and_twenty_targets_fit_without_growing_the_list() {
+        let mut s = Sightlines::default();
+        let reserved = s.aims.capacity();
+        s.begin([0.0, 1.6, 0.0], true);
+        for k in 0..4 * 13 + 20 {
+            s.protect([0.01 * k as f32, 1.6, -2.0], 0.1);
+        }
+        assert_eq!(s.aims.len(), 4 * 13 + 20);
+        assert_eq!(s.aims.capacity(), reserved, "the list grew mid-song");
+    }
 
     #[test]
     fn a_block_covering_just_one_eye_shrinks_for_both() {

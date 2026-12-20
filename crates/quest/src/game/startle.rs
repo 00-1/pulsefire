@@ -5,7 +5,9 @@
 //! from it and trembles, gone within [`STARTLE_SECS`]. A mine going off
 //! reaches further. Only its turn changes: it never leaves its judged point,
 //! keeps its size, and its glow (bright = shoot) and the beat its limbs keep
-//! (some are timing cues) are left alone. Drawing only: the judge and the
+//! (some are timing cues) are left alone, and it straightens as its own beat
+//! comes: the second half of a twin does not flinch from the first just as it
+//! is to be shot. Drawing only: the judge and the
 //! score do not change, and Reduce Motion leaves it out.
 
 use super::*;
@@ -26,6 +28,8 @@ const TREMBLE: f32 = 0.1;
 const TREMBLE_HZ: f64 = 14.0;
 /// Full strength this soon after the hit.
 const ATTACK: f32 = 0.04;
+/// It straightens over the last this many seconds before its beat.
+const STRAIGHTEN_SECS: f32 = 0.3;
 
 /// A hit at display time `t0` that the creatures around it flinch from.
 #[derive(Clone, Copy, Debug)]
@@ -51,11 +55,12 @@ impl Startle {
     }
 }
 
-/// `st` as it stands at display time `t`, flinching from the hits in
-/// `startles` as seen from `head`. Unchanged when nothing is near or it
+/// `st` as it stands at display time `t`, `to_hit` seconds before its beat,
+/// flinching from the hits in `startles` as seen from `head`. Unchanged when nothing is near or it
 /// holds still.
-pub(super) fn flinch(startles: &[Startle], st: Stance, head: [f32; 3], t: f64) -> Stance {
-    if st.beat.is_none() {
+pub(super) fn flinch(startles: &[Startle], st: Stance, head: [f32; 3], to_hit: f32, t: f64) -> Stance {
+    let left = posture::left(to_hit, STRAIGHTEN_SECS);
+    if st.beat.is_none() || left <= 0.0 {
         return st;
     }
     let right = math::quat_rotate(st.face, [1.0, 0.0, 0.0]);
@@ -83,7 +88,7 @@ pub(super) fn flinch(startles: &[Startle], st: Stance, head: [f32; 3], t: f64) -
     }
     let age = startles.iter().filter(|s| s.live(t)).map(|s| t - s.t0).fold(f64::MAX, f64::min);
     let tremble = TREMBLE * most * (std::f64::consts::TAU * TREMBLE_HZ * age).sin() as f32;
-    let lean = LEAN * lean.clamp(-1.0, 1.0) + tremble;
+    let lean = left * (LEAN * lean.clamp(-1.0, 1.0) + tremble);
     Stance { face: math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean)), ..st }
 }
 
@@ -127,7 +132,7 @@ mod tests {
         for dx in [-0.7f32, 0.7] {
             let hit = [st.pos[0] + dx, st.pos[1], st.pos[2]];
             let s = [Startle { pos: hit, reach: REACH, t0: 1.0 }];
-            let f = flinch(&s, st, HEAD, 1.0 + f64::from(ATTACK));
+            let f = flinch(&s, st, HEAD, 1.0, 1.0 + f64::from(ATTACK));
             assert_eq!(f.pos, st.pos, "stays on its judged point");
             assert_eq!(f.glow, st.glow, "its glow tells the timing alone");
             assert!(dx.signum() * (top(&f)[0] - top(&st)[0]) < -0.02, "{dx}: its top leans away");
@@ -135,7 +140,7 @@ mod tests {
         }
         // Struck dead centre (armour), it trembles on the spot.
         let s = [Startle { pos: st.pos, reach: REACH, t0: 1.0 }];
-        let rolls: Vec<f32> = (1..20).map(|k| math::quat_rotate(flinch(&s, st, HEAD, 1.0 + f64::from(k) * 0.01).face, [0.0, 1.0, 0.0])[0]).collect();
+        let rolls: Vec<f32> = (1..20).map(|k| math::quat_rotate(flinch(&s, st, HEAD, 1.0, 1.0 + f64::from(k) * 0.01).face, [0.0, 1.0, 0.0])[0]).collect();
         assert!(rolls.iter().any(|&x| x > 0.005) && rolls.iter().any(|&x| x < -0.005), "both ways: {rolls:?}");
     }
 
@@ -144,15 +149,15 @@ mod tests {
         let st = stance();
         let at = |dx: f32| [Startle { pos: [st.pos[0] + dx, st.pos[1], st.pos[2]], reach: REACH, t0: 1.0 }];
         // How far its top has leant away (m), one whole tremble in.
-        let lean = |dx: f32, t: f64| -top(&flinch(&at(dx), st, HEAD, t))[0];
+        let lean = |dx: f32, t: f64| -top(&flinch(&at(dx), st, HEAD, 1.0, t))[0];
         let t = 1.0 + 1.0 / TREMBLE_HZ;
         assert!(lean(0.3, t) > lean(1.0, t) && lean(1.0, t) > 0.0, "nearer flinches more");
-        assert_eq!(flinch(&at(6.0 * (REACH + 0.01).tan()), st, HEAD, t).face, st.face, "out of reach");
+        assert_eq!(flinch(&at(6.0 * (REACH + 0.01).tan()), st, HEAD, 1.0, t).face, st.face, "out of reach");
         assert!(lean(0.3, t) > lean(0.3, 1.2), "fades");
-        assert_eq!(flinch(&at(0.3), st, HEAD, 1.0 + f64::from(STARTLE_SECS)).face, st.face, "over");
+        assert_eq!(flinch(&at(0.3), st, HEAD, 1.0, 1.0 + f64::from(STARTLE_SECS)).face, st.face, "over");
         // Reduce Motion stands still.
         let calm = Stance { beat: None, ..st };
-        assert_eq!(flinch(&at(0.3), calm, HEAD, 1.05).face, calm.face);
+        assert_eq!(flinch(&at(0.3), calm, HEAD, 1.0, 1.05).face, calm.face);
         assert!(STARTLE_SECS <= crate::debris::MAX_SECS);
     }
 
@@ -204,7 +209,7 @@ mod tests {
     fn a_shot_creatures_neighbour_flinches_away_on_its_point_and_a_mine_reaches_further() {
         // Two cells apart, only a mine's blast reaches.
         for (first, cell, reached) in [("tap 960 1 any c2", "d2", true), ("tap 960 1 any d2", "c2", true), ("mine 960 1 - c2", "e2", true), ("tap 960 1 any c2", "e2", false)] {
-            let mut p = chart(&format!("{first}\ntap 1200 2 any {cell}\n"));
+            let mut p = chart(&format!("{first}\ntap 1440 2 any {cell}\n"));
             let hit = a(p.judge.position(&p.judge.targets()[0], p.judge.targets()[0].frame));
             let t = 2.0;
             shoot(&mut p, t);
@@ -216,8 +221,11 @@ mod tests {
                 let u = math::quat_rotate(i.rot, [0.0, 1.0, 0.0]);
                 [i.pos[0] + u[0], i.pos[1] + u[1], i.pos[2] + u[2]]
             };
+            // As the player sees it: the waiting one is still far behind the hit.
+            let across = |i: &Instance| [up(i)[0], up(i)[1], 0.0];
+            let across_hit = [hit[0], hit[1], 0.0];
             if reached {
-                assert!(dist(up(&flinched), hit) > dist(up(&still), hit) + 0.02, "{first} / {cell}: leans away");
+                assert!(dist(across(&flinched), across_hit) > dist(across(&still), across_hit) + 0.02, "{first} / {cell}: leans away");
             } else {
                 assert_eq!(flinched.rot, still.rot, "{first} / {cell}: out of reach");
             }

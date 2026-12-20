@@ -458,6 +458,11 @@ impl Record {
         self.no_fail || self.assist
     }
 
+    /// The same best result, however often the chart was played since.
+    fn same_best(&self, other: &Record) -> bool {
+        *self == Record { plays: self.plays, ..*other }
+    }
+
     /// Folds another result for the same chart into this best (a finished
     /// run, or a duplicate `best` row in a hand-edited file); true when
     /// `new` takes over the score. Plays are the caller's to count.
@@ -626,6 +631,12 @@ pub struct Profile {
     /// keeps that clamped value, so going back to the newer build finds its
     /// choice. Not the offsets: those follow the audio route.
     pub beyond: std::collections::BTreeMap<Key, i32>,
+    /// Grade labels a newer build wrote on a `best` row that this build
+    /// does not have ("SS", "A+"): `best <song> <difficulty>` -> the record
+    /// as read and the label. The record plays at the nearest grade we have
+    /// (`grade_near`); the label is written back while the best result is
+    /// unchanged (plays may grow), so going back to the newer build finds its grade.
+    pub grades: std::collections::BTreeMap<String, (Record, String)>,
 }
 
 // Number of fields we write and length of the identifying prefix.
@@ -690,6 +701,30 @@ pub enum ProfileError {
 
 fn grade_from(s: &str) -> Option<Grade> {
     [Grade::F, Grade::D, Grade::C, Grade::B, Grade::A, Grade::S, Grade::SPlus].into_iter().find(|g| g.label() == s)
+}
+
+/// The grade of a cleared run at this accuracy, the thresholds of
+/// `ScoreState::grade`: what a newer build's unknown grade label plays as.
+/// Its stars, score and the Expert unlock (Hard at C or better) stay.
+fn grade_near(acc_bp: u32, full_combo: bool) -> Grade {
+    match acc_bp {
+        9_800.. if full_combo => Grade::SPlus,
+        9_500.. => Grade::S,
+        9_000.. => Grade::A,
+        8_000.. => Grade::B,
+        7_000.. => Grade::C,
+        _ => Grade::D,
+    }
+}
+
+/// A label a newer build could have added: short, letters first, then
+/// letters, digits, `+` or `-`. Anything else on a `best` row is damage.
+fn grade_label(s: &str) -> bool {
+    s.len() <= 3 && s.starts_with(|c: char| c.is_ascii_uppercase()) && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-')
+}
+
+fn best_key(song: &str, d: Difficulty) -> String {
+    format!("best {song} {}", d.name())
 }
 
 /// Set `bits` in the row of one chart; returns the ones that are new.
@@ -905,7 +940,7 @@ impl Profile {
                 r.chart_hash,
                 r.score,
                 r.acc_bp,
-                r.grade.label(),
+                self.grades.get(&best_key(id, r.difficulty)).filter(|(read, _)| read.same_best(r)).map_or(r.grade.label(), |(_, label)| label.as_str()),
                 u8::from(r.full_combo),
                 u8::from(r.no_fail),
                 r.plays,
@@ -1080,13 +1115,15 @@ impl Profile {
                     if !matches!(rest.first(), Some(&"0" | &"1")) {
                         width -= 1;
                     }
+                    let theirs = (grade_from(grade).is_none() && grade_label(grade)).then_some(*grade);
                     let r = (|| {
+                        let acc_bp = acc.parse::<u32>().ok()?.min(10_000);
                         Some(Record {
                             difficulty: Difficulty::from_name(diff)?,
                             chart_hash: u64::from_str_radix(hash, 16).ok()?,
                             score: score.parse().ok()?,
-                            acc_bp: acc.parse::<u32>().ok()?.min(10_000),
-                            grade: grade_from(grade)?,
+                            acc_bp,
+                            grade: grade_from(grade).or_else(|| theirs.map(|_| grade_near(acc_bp, *fc == "1")))?,
                             full_combo: *fc == "1",
                             no_fail: *nf == "1",
                             plays: plays.parse().ok()?,
@@ -1108,6 +1145,14 @@ impl Profile {
                             }
                         }
                         None => p.insert(id, r),
+                    }
+                    // A newer build's grade stands with its row. The record
+                    // as it is now: a later row that changes it ends it.
+                    let key = best_key(id, r.difficulty);
+                    match (theirs, p.record(id, r.difficulty)) {
+                        (Some(label), Some(now)) if stands => drop(p.grades.insert(key, (*now, label.to_string()))),
+                        _ if stands => drop(p.grades.remove(&key)),
+                        _ => {}
                     }
                 }
                 ["practice", id, diff, bar, acc, fc, rest @ ..] => {
@@ -1202,6 +1247,18 @@ impl Profile {
                 p.tails.insert(row_key(&f), f[width..].join(" "));
             }
         }
+        // A losing duplicate can still raise stars or FC: then our grade is
+        // written. One that only raised the plays keeps theirs, as read now.
+        // Ours is also written after a merge whose grade is not the one the label reads as
+        // (an FC from the other row): the next load must find the same.
+        let records = &p.records;
+        p.grades.retain(|k, (read, _)| match records.iter().find(|(id, r)| best_key(id, r.difficulty) == *k) {
+            Some((_, r)) if r.same_best(read) && r.grade == grade_near(r.acc_bp, r.full_combo) => {
+                *read = *r;
+                true
+            }
+            _ => false,
+        });
         Ok(p)
     }
 }
@@ -1813,6 +1870,8 @@ mod duplicates;
 mod fuzz;
 #[cfg(test)]
 mod disk_fuzz;
+#[cfg(test)]
+mod grades;
 
 #[cfg(test)]
 mod recovery {

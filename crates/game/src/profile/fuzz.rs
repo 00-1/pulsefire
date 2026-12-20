@@ -7,7 +7,7 @@ use super::round_trip::{build, Rng};
 use super::*;
 
 /// Values a hand edit or a newer build might leave in a field.
-const ODD: [&str; 14] = ["0", "1", "2", "-1", "007", "+3", "4294967296", "99999", "x", "expert", "hard", "endless", "glasswork", "ffff"];
+const ODD: [&str; 15] = ["SS", "0", "1", "2", "-1", "007", "+3", "4294967296", "99999", "x", "expert", "hard", "endless", "glasswork", "ffff"];
 
 /// Rows to draw from: every older form, and what the game itself writes.
 fn pool(r: &mut Rng) -> Vec<String> {
@@ -17,6 +17,8 @@ fn pool(r: &mut Rng) -> Vec<String> {
         rows.extend(build(&mut Rng(seed)).to_text().lines().skip(1).map(str::to_string));
     }
     rows.extend(["guess 3", "guess x 2", "set future_knob 4", "orbit 1 2 3", "route theremin", "offsets theremin 9 9"].map(String::from));
+    // A newer build's grades on known charts.
+    rows.extend(["best glasswork hard 00000000000000aa 990000 9910 SS 1 0 4 3 0", "best glasswork normal 0000000000000001 500000 9000 A+ 0 0 2 2 0 tag"].map(String::from));
     rows
 }
 

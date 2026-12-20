@@ -15,6 +15,7 @@ mod clearance;
 mod deflect;
 mod dodge;
 mod escape;
+mod gnaw;
 mod grade;
 mod demo;
 pub(crate) mod hit_body;
@@ -23,9 +24,12 @@ pub mod hud_back;
 mod hold_input;
 mod listener;
 mod neck;
+#[cfg(test)]
+mod one_window;
 mod overdrive;
 mod plate_ring;
 mod popups;
+mod posture;
 mod rest;
 mod rival;
 mod scoring;
@@ -1513,6 +1517,7 @@ impl Play {
                     let ms = (remaining - 20).clamp(8, 96) as u32;
                     cues.push(Cue::Hold { hand: h as usize, amplitude: 0.35, ms, progress: variant as u8 });
                 }
+                self.gnaw(o, t);
                 return;
             }
             // Dropped ticks arrive in bulk after a break or missed head.
@@ -1608,8 +1613,8 @@ impl Play {
                     _ => [0.6, 0.6, 0.7],
                 };
                 // Ring, shards and sound tell a Perfect from a Great. Without
-                // the moving ones the word stays.
-                if o.judgement == Judgement::Good || self.view.reduce_motion {
+                // the shards a Great says so, and no word means Perfect.
+                if o.judgement == Judgement::Good || (o.judgement == Judgement::Great && self.view.reduce_motion) {
                     self.push_fx(Fx { kind: FxKind::Mark(o.judgement), pos: p, t0: t, colour: c });
                 }
                 // GAME_DESIGN §8: white flash ring, ring, dim ring (all under 40% of a target).
@@ -2084,23 +2089,21 @@ impl Play {
                         id: tg.id,
                     };
                     let seat = st.face;
-                    let st = startle::flinch(&self.startles, st, head, t);
-                    let st = cower::cower(st, hands, cower::feared(tg.kind), to_hit, t);
-                    let st = partner_at.map_or(st, |(_, q)| twin_lean::lean(st, q, to_hit));
-                    let st = if calm { st } else { self.burst_line(i, frame).map_or(st, |d| surge::surge(st, d, tg.sub, to_hit)) };
+                    let st = self.posture(i, frame, st, hands, partner_at.map(|(_, q)| q), to_hit, t);
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
-                            // leans out from behind the shield.
+                            // leans out from behind the shield. Both keep their
+                            // places when it flinches or cowers, as the shield does.
                             let sign = if side == Hand::Left { -1.0 } else { 1.0 };
                             let at = |x: f32, z: f32| {
-                                let o = math::quat_rotate(st.face, [x * size, 0.0, z * size]);
+                                let o = math::quat_rotate(seat, [x * size, 0.0, z * size]);
                                 [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
                             };
                             enemies::draw_timed(scene, s, &Stance { pos: at(sign * GUARD_BODY, -0.5), ..st }, Some(to_hit));
                             let (steel, face) = self.shield_pose(p, size, side, &self.clangs, i, t);
                             enemies::shield(scene, &Stance { face, ..st }, steel);
-                            let spot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
+                            let spot = math::quat_mul(seat, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
                             scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
                         }
                         _ => shell_scene(scene, self.view.shell, s, &st, to_hit),
@@ -3702,7 +3705,8 @@ mod tests {
         p.shoot(frame, Hand::Left, pose, 1.0, &mut cues);
         p.update(frame + 10, 1.0, &mut cues);
         assert!(p.particles.is_empty() && !p.tracers.is_empty());
-        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::Perfect))));
+        assert!(!p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(_))), "no word for a Perfect");
+        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Shock { .. })), "its ring stays");
         assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, ms: 25, .. })));
         let draw = |p: &Play| {
             let mut sc = Scene::default();
@@ -4393,7 +4397,7 @@ mod tests {
         assert_eq!(s.len(), 6);
     }
 
-    const HOLD_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 960 1 R d2 dur=960 path=d2>f2\ntap 3840 2 any d2\n";
+    pub(super) const HOLD_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 960 1 R d2 dur=960 path=d2>f2\ntap 3840 2 any d2\n";
 
     /// Press the hold head, follow the cursor with the right hand each frame
     /// and let go at `release`. Returns the play and the scene mid-hold.
@@ -4760,7 +4764,7 @@ mod tests {
     #[test]
     fn a_hold_pays_off_at_its_end_and_thuds_when_it_breaks() {
         let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(3), Judgement::Perfect);
-        assert_eq!((shards, buzz), (0, [0.0, 0.35]));
+        assert_eq!((shards, buzz), (debris::FLAKES, [0.0, 0.35]));
         assert_eq!(sounds, [(Sfx::HoldTick, 0.5)]);
         let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(4), Judgement::Perfect);
         assert_eq!((shards, buzz), (debris::BEAM_VOXELS, [0.0, 0.8]));

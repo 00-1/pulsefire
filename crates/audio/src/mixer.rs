@@ -347,7 +347,7 @@ impl FrameEvent {
     /// SFX bus and wait until the callback containing their first sample.
     fn scheduled_sfx(self) -> Option<Sfx> {
         match self.patch {
-            Patch::Sfx(s @ (Sfx::Obstacle(_) | Sfx::BossRise | Sfx::Gunship(_))) => Some(s),
+            Patch::Sfx(s @ (Sfx::Obstacle(_) | Sfx::BossRise | Sfx::Gunship(_) | Sfx::Rush)) => Some(s),
             _ => None,
         }
     }
@@ -444,6 +444,8 @@ pub struct Mixer {
     layer_bus: [Box<[f32]>; 3],
     /// Gain of each layer: 1 while its heat is reached, else fading to 0.
     layer_gain: [f32; LAYERS],
+    /// Level of a tune note whose target is not hit yet (LAB: TUNE WAITS).
+    tune_wait: f32,
     /// Scratch for the voices that dip under the kick.
     duck_bus: Box<[f32]>,
     /// Kick and bass on their own, for `speaker` (unused while it is off).
@@ -616,6 +618,7 @@ impl Mixer {
             room_send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             layer_bus: std::array::from_fn(|_| vec![0.0; 2 * MAX_CHUNK].into_boxed_slice()),
             layer_gain: [0.0; LAYERS],
+            tune_wait: 1.0,
             duck_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             kick_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             bass_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
@@ -828,8 +831,39 @@ impl Mixer {
             }
         };
         self.music[slot].start(e.patch, e.freq, e.vel, e.gate, e.pan, e.var, self.serial);
+        if self.tune_wait < 1.0 && matches!(e.patch, Patch::Instr(Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck)) {
+            // The tune's note on a target is the player's to play: faint until
+            // the target is hit, unless it is about to be (`body`).
+            if let Some(hit) = self.controls.bodies.tune(e.frame, e.freq) {
+                let level = if hit { 1.0 } else { self.tune_wait };
+                self.music[slot].asked = Some(e.frame);
+                self.music[slot].set_level(Some(level), level);
+            }
+        }
         if e.patch == Patch::Instr(Instr::Riser) && e.frame < self.frame {
             self.music[slot].resume_riser((self.frame - e.frame) as f32 * self.dt);
+        }
+    }
+
+    /// Opens the tune notes whose targets were hit since the last callback.
+    fn open_tune(&mut self) {
+        for v in self.music.iter_mut().filter(|v| v.active) {
+            if v.asked.is_some_and(|at| self.controls.bodies.earned(at)) {
+                v.asked = None;
+                v.set_level(None, 1.0);
+            }
+        }
+    }
+
+    /// The shot that the tune note at song frame `at` started in full for has
+    /// not come, unless another target there answers it. A late shot still
+    /// opens it.
+    fn close_tune(&mut self, at: i64) {
+        if self.controls.bodies.answered(at) {
+            return;
+        }
+        for v in self.music.iter_mut().filter(|v| v.active && v.asked == Some(at)) {
+            v.set_level(None, self.tune_wait);
         }
     }
 
@@ -1008,6 +1042,12 @@ impl Mixer {
         self.speaker.set(c.speaker());
         self.set_layers(heat);
         let split_low = self.speaker.active();
+        // Before the music, so that a hit opens its note in this callback.
+        self.tune_wait = match knobs::get(Knob::LeadDuck) {
+            db if db > 0.0 => 10f32.powf(-db / 20.0),
+            _ => 1.0,
+        };
+        self.open_tune();
         let frames = (out.len() / 2) as i64;
         let mut pos = 0i64;
         let first_frame = self.frame;
@@ -1127,7 +1167,7 @@ impl Mixer {
         // even when a warning splits a chunk. Finish clipping each chunk
         // before polling again so arrivals during limiting also get in.
         let controls = self.controls.clone();
-        let cut = controls.bodies.take_cancelled();
+        let cut = controls.bodies.take_cancelled(|at| self.close_tune(at));
         let mut done = 0;
         let mut start = 0;
         let mut finish_to = |m: &mut Self, end: usize| {
@@ -1183,6 +1223,7 @@ impl Mixer {
                 let voice = if muted(self, frame) || !controls.bodies.wants_voice(i) { None } else { self.sfx_slot(Sfx::HitPerfect) };
                 let Some(voice) = voice else {
                     controls.bodies.skip(i);
+                    self.close_tune(frame);
                     continue;
                 };
                 if let Some(c) = controls.bodies.start(i) {
@@ -1191,6 +1232,7 @@ impl Mixer {
                 } else {
                     // Given up this very moment. The voice was made free for it.
                     self.sfx[voice].active = false;
+                    self.close_tune(frame);
                 }
                 continue;
             }
@@ -1209,7 +1251,7 @@ impl Mixer {
                 // These deterministic cues need no random seed. Leave
                 // the serial used for instrument timbres unchanged.
                 self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
-                if !matches!(sfx, Sfx::BossRise | Sfx::Gunship(_)) {
+                if !matches!(sfx, Sfx::BossRise | Sfx::Gunship(_) | Sfx::Rush) {
                     self.sfx[slot].cap_len(self.sfx_tail);
                 }
             }

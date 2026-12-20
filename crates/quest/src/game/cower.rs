@@ -45,8 +45,7 @@ fn strength(st: &Stance, hands: &[HandPose; 2], fears: [bool; 2], to_hit: f32) -
         let k = ((FAR - miss) / (FAR - NEAR)).clamp(0.0, 1.0);
         most = most.max(k * k * (3.0 - 2.0 * k));
     }
-    let late = (to_hit / STRAIGHTEN_SECS).clamp(0.0, 1.0);
-    most * late * late
+    most * posture::left(to_hit, STRAIGHTEN_SECS)
 }
 
 /// `st` as it stands at display time `t`, `to_hit` seconds before its beat,

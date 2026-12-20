@@ -625,6 +625,12 @@ impl Tutorial {
         !self.done() && self.stage() == Stage::Overdrive
     }
 
+    /// `lesson` was played and ran out of tries. Matched by lesson: solo
+    /// skips two stages and DODGE is optional.
+    fn ran_out(&self, lesson: Stage) -> bool {
+        self.stages.iter().zip(&self.results).any(|(&stage, &passed)| stage == lesson && !passed)
+    }
+
     /// Chart for the current stage's next attempt starting at `start_bar`.
     pub fn chart(&self, start_bar: u64) -> Chart {
         let mut chart = attempt_chart(self.stage(), start_bar, self.hold_drill, self.hand.is_some());
@@ -724,9 +730,7 @@ impl Tutorial {
             }
         }
         if self.stage() == Stage::Mix {
-            // Match by lesson: solo skips two stages and DODGE is optional.
-            let missed = |lesson| self.stages.iter().zip(&self.results)
-                .any(|(&stage, &passed)| stage == lesson && !passed);
+            let missed = |lesson| self.ran_out(lesson);
             let holds = missed(Stage::Holds);
             let twins = missed(Stage::Twins);
             mix::revisit(&mut chart.notes, start_bar, missed);
@@ -757,9 +761,13 @@ impl Tutorial {
 
     /// Obstacles of the attempt starting at `start_bar`, none but in the
     /// DODGE lesson, a wall each way, then a beam (seated: a wall again),
-    /// and the SLUG lesson, one from each side with time to aim.
+    /// the SLUG lesson, one from each side with time to aim, and MIX, walls
+    /// among its targets ([`mix_walls`]) when DODGE was taught.
     pub fn obstacles(&self, start_bar: u64, rate: u32, seated: bool) -> Vec<Obstacle> {
         let tempo = TempoMap::constant(practice_spec().bpm_milli);
+        if self.stage() == Stage::Mix && self.stages.contains(&Stage::Dodge) {
+            return mix_walls::obstacles(start_bar, self.first, self.ran_out(Stage::Dodge), &tempo, rate, seated);
+        }
         if self.stage() == Stage::Slug {
             return slug::obstacles(start_bar, self.slow_slugs, &tempo, rate, seated);
         }
@@ -893,6 +901,8 @@ impl Tutorial {
 
 #[path = "tutorial/mix.rs"]
 mod mix;
+#[path = "tutorial/mix_walls.rs"]
+mod mix_walls;
 #[path = "tutorial/overdrive.rs"]
 mod overdrive;
 #[path = "tutorial/slug.rs"]
