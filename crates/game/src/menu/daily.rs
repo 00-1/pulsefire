@@ -2,7 +2,7 @@
 //! difficulty completes the day; days completed in a row make a streak.
 
 use super::*;
-use crate::profile::Daily;
+use crate::profile::{Daily, Record};
 
 /// 2026-12-13, before any build with DAILY was released.
 const FIRST_DAY: u32 = 20_800;
@@ -25,10 +25,11 @@ fn mix(day: u32) -> u64 {
 /// modifier, but a single miss ends 1 LIFE, so look for an FC there.
 /// An S (with the same conditions) shows the level is mastered: the
 /// next one up is offered once it has nothing left to give, so a player
-/// who only plays DAILY still climbs.
+/// who only plays DAILY still climbs. A fail it has not beaten since
+/// steps the offer back down one level, so the streak is not lost twice.
 fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
-    let ready = |r: &crate::profile::Record| !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo);
-    let mastered = |r: &crate::profile::Record| ready(r) && r.grade >= Grade::S;
+    let ready = |r: &Record| proven(r, m);
+    let mastered = |r: &Record| ready(r) && r.grade >= Grade::S;
     if p.records.iter().any(|(id, _)| id == song.id) {
         // Highest missing medal first. With no medal to chase, give
         // a proven chart with stars left another turn before a maxed one.
@@ -55,17 +56,39 @@ fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
         return match highest {
             Some((d, true)) => step_up(p, song, d).unwrap_or(d),
             Some((d, false)) => d,
-            None => Difficulty::Easy,
+            // Only fails here: one level below the lowest, no higher than
+            // a fresh song would start.
+            None => {
+                let failed = Difficulty::ALL.into_iter().position(|d| p.record(song.id, d).is_some_and(open_fail)).unwrap_or(0);
+                fresh_level(p, song, m).min(Difficulty::ALL[failed.saturating_sub(1)])
+            }
         };
     }
-    // On an unfamiliar song leave one level of headroom below a level
-    // only cleared, none below a level mastered.
+    fresh_level(p, song, m)
+}
+
+/// Shown at the level on these terms: no aim assist or No-Fail, a B or
+/// better, and an FC for 1 LIFE.
+fn proven(r: &Record, m: Modifier) -> bool {
+    !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo)
+}
+
+/// A plain fail that is still the chart's best: never cleared since.
+fn open_fail(r: &Record) -> bool {
+    !r.flagged() && r.grade == Grade::F
+}
+
+/// On an unfamiliar song leave one level of headroom below a level only
+/// cleared, none below a level mastered. A level with an open fail on
+/// any chart counts as only cleared until that chart is beaten.
+fn fresh_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     for (i, d) in Difficulty::ALL.into_iter().enumerate().rev() {
         let mut at_d = p.records.iter().map(|(_, r)| r).filter(|r| r.difficulty == d);
-        if at_d.clone().any(mastered) && progress::difficulty_unlocked(p, song, d) {
+        let mastered = at_d.clone().any(|r| proven(r, m) && r.grade >= Grade::S) && !at_d.clone().any(open_fail);
+        if mastered && progress::difficulty_unlocked(p, song, d) {
             return d;
         }
-        if i > 0 && at_d.any(ready) {
+        if i > 0 && at_d.any(|r| proven(r, m)) {
             return Difficulty::ALL[i - 1];
         }
     }
@@ -539,6 +562,43 @@ mod tests {
         }
         assert_eq!(daily_level(&at("normal 0 990 9800 S 0 0 1 3"), song, Modifier::OneLife), Difficulty::Easy);
         assert_eq!(daily_level(&at("normal 0 990 9800 S 1 0 1 3"), song, Modifier::OneLife), Difficulty::Normal);
+    }
+
+    #[test]
+    fn a_failed_offer_steps_daily_back_down_one_level() {
+        let d = Driver::new();
+        let (other, song, third) = (d.fe.songs[1].id, &d.fe.songs[2], &d.fe.songs[3]);
+        let at = |rows: &str| Profile::parse(&format!("pulsefire-profile 1\nbest {other} hard 0 990 9800 S 0 0 1 3\n{}", rows.replace("ID", song.id))).unwrap();
+        assert_eq!(daily_level(&at(""), song, Modifier::None), Difficulty::Hard);
+        // Hard failed on the offered song: one level down, not back to Easy.
+        let failed = at("best ID hard 0 100 3000 F 0 0 1 0\n");
+        assert_eq!(daily_level(&failed, song, Modifier::None), Difficulty::Normal);
+        // The open fail also holds the next fresh song back a level.
+        assert_eq!(daily_level(&failed, third, Modifier::None), Difficulty::Normal);
+        // A Normal fail as well: Easy on this song.
+        assert_eq!(daily_level(&at("best ID normal 0 100 3000 F 0 0 1 0\nbest ID hard 0 100 3000 F 0 0 1 0\n"), song, Modifier::None), Difficulty::Easy);
+        // Once that chart is cleared, mastery elsewhere counts again.
+        assert_eq!(daily_level(&at("best ID hard 0 500 7000 B 0 0 2 1\n"), third, Modifier::None), Difficulty::Hard);
+        // An assisted or No-Fail fail is not held against the player.
+        assert_eq!(daily_level(&at("best ID hard 0 100 3000 F 0 1 1 0\n"), third, Modifier::None), Difficulty::Hard);
+    }
+
+    #[test]
+    fn a_failed_daily_is_offered_a_level_lower_the_next_time() {
+        let mut d = Driver::new();
+        d.fe.profile = Profile::parse(&format!("pulsefire-profile 1\ntutorial 1\nbest {} hard 0 990 9800 S 0 0 1 3\n", d.fe.songs[1].id)).unwrap();
+        d.fe.set_day(20_900);
+        d.frame(MenuInput::default());
+        let day = d.fe.profile.daily.clone().unwrap();
+        let song = d.fe.songs.iter().position(|s| s.id == day.song).unwrap();
+        d.click(Act::Daily);
+        let offered = d.fe.difficulty;
+        assert!(offered >= Difficulty::Hard, "{offered:?}");
+        let r = RunResult { modifier: d.fe.modifier, ..crate::progress::tests::run(song, offered, Grade::F, 100, false) };
+        assert_eq!(d.fe.daily_song_finished(&r), None);
+        progress::record_result(&mut d.fe.profile, &d.fe.songs, &r);
+        let again = daily_level(&d.fe.profile, &d.fe.songs[song], day.modifier);
+        assert_eq!(Some(again), Difficulty::ALL.into_iter().rev().find(|&x| x < offered), "{offered:?} then {again:?}");
     }
 
     #[test]
