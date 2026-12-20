@@ -32,6 +32,7 @@ mod mission_rows;
 mod next;
 pub mod players;
 mod presses;
+mod edge;
 mod recall;
 mod retrace;
 mod records;
@@ -182,6 +183,8 @@ pub enum Feedback {
     Select,
     /// Pressed a disabled button.
     Denied,
+    /// The stick pushed against the end of a list: focus stays put.
+    Edge,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -395,6 +398,8 @@ pub struct FrontEnd {
     recall: recall::Recall,
     /// The stick's latest moves, to retrace them (`retrace.rs`).
     trail: retrace::Trail,
+    /// The way the stick last bumped an edge (`edge.rs`).
+    bumped: Option<(f32, f32)>,
     record_focus: Option<usize>,
     stick_armed: bool,
     /// When a held stick next moves focus (`held.rs`).
@@ -627,6 +632,7 @@ impl FrontEnd {
             focus: None,
             recall: recall::Recall::default(),
             trail: retrace::Trail::default(),
+            bumped: None,
             record_focus: None,
             stick_armed: true,
             stick_repeat: None,
@@ -1042,8 +1048,12 @@ impl FrontEnd {
 
         self.repeat_settings(input, cmds);
         self.repeat_confirm(input, cmds);
+        if navigate.is_none() && self.stick_armed {
+            self.bumped = None;
+        }
         if let Some((dx, dy)) = navigate {
             let next = self.stick_target(dx, dy);
+            self.bump_edge(next, (dx, dy), cmds);
             if next != self.focus {
                 self.focus = next;
                 if self.screen == Screen::Rewards {
@@ -2342,6 +2352,7 @@ mod tests {
     mod held;
     mod practice_reset;
     mod presses;
+    mod edge;
     mod recall;
     mod retrace;
     mod replay;

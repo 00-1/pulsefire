@@ -113,6 +113,8 @@ pub enum Sfx {
     MineHit,
     /// Rising accent on combo milestones (variant = step).
     Milestone,
+    /// Menu focus moved: a 1200 Hz tick. [`Sfx::UI_EDGE`] makes it the
+    /// dull 500 Hz bump of a stick pushed against the end of a list.
     UiMove,
     UiSelect,
     /// Results only, in the outro preview key.
@@ -319,6 +321,15 @@ impl Sfx {
     /// Pitch in Hz carried by a [`Sfx::tuned_variant`], else 0 (untuned).
     pub fn tuned_hz(variant: u32) -> f32 {
         if variant & TUNED == 0 { 0.0 } else { midi_to_hz((variant >> 24 & 0x7F) as f32) }
+    }
+
+    /// The [`Sfx::UiMove`] of a stick that met the end of a list. A high
+    /// bit: the tutorial's retry tick carries a key in the low ones.
+    pub const UI_EDGE: u32 = 1 << 30;
+
+    /// Pitch in Hz of a [`Sfx::UiMove`]: a bump sits well below a move.
+    pub fn ui_move_hz(variant: u32) -> f32 {
+        if variant & Self::UI_EDGE != 0 { 500.0 } else { 1200.0 }
     }
 
     /// Pitch factor of a shot click (GAME_DESIGN §8: left hand 10% lower).
@@ -1041,7 +1052,10 @@ impl Voice {
                 let f = self.freq * if t < 0.07 { 1.0 } else { 1.4983071 };
                 (sine(adv(&mut self.ph[0], f, dt)) * 0.7 + tri(adv(&mut self.ph[1], f * 2.0, dt)) * 0.15) * decay(t, 0.2) * v * 0.3
             }
-            Patch::Sfx(Sfx::UiMove) => sine(adv(&mut self.ph[0], 1200.0, dt)) * decay(t, 0.015) * v * 0.25,
+            Patch::Sfx(Sfx::UiMove) => {
+                let f = if self.freq > 0.0 { self.freq } else { 1200.0 };
+                sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.015) * v * 0.25
+            }
             Patch::Sfx(Sfx::UiSelect) => {
                 let f = 800.0 + 800.0 * (1.0 - decay(t, 0.03));
                 sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.06) * v * 0.3

@@ -924,6 +924,7 @@ impl Mixer {
             },
             Sfx::Shot => Sfx::shot_pitch(c.variant),
             Sfx::Whoosh => Sfx::whoosh_hz(c.variant),
+            Sfx::UiMove => Sfx::ui_move_hz(c.variant),
             Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Split | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
             _ => 0.0,
         };
@@ -1786,6 +1787,25 @@ mod tests {
         let right: f32 = buf.chunks(2).map(|f| f[1].abs()).sum();
         assert!(left > 1.0 && right < 1e-4, "hard-left pan: {left} {right}");
         assert_eq!(m.stream_frame(), 8000 + 256);
+    }
+
+    #[test]
+    fn a_menu_edge_bump_sits_well_below_a_move() {
+        // Sign changes in the first 10 ms of the left channel: two per cycle.
+        let pitch = |variant| {
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(48_000, q.clone());
+            q.push(SfxCmd { sfx: Sfx::UiMove, pan: 0.0, gain: 1.0, variant });
+            let out = render_all(&mut m, 480, 240);
+            let left: Vec<f32> = out.chunks(2).map(|f| f[0]).filter(|x| x.abs() > 1e-6).collect();
+            assert!(left.len() > 400, "variant {variant} sounds");
+            left.windows(2).filter(|w| (w[0] > 0.0) != (w[1] > 0.0)).count() as f32 * 50.0
+        };
+        let (moved, bumped, retry) = (pitch(0), pitch(Sfx::UI_EDGE), pitch(3));
+        assert!((moved - 1200.0).abs() < 150.0, "move at {moved} Hz");
+        assert!((bumped - 500.0).abs() < 150.0, "bump at {bumped} Hz");
+        // The tutorial's retry tick carries a key; it stays a plain move.
+        assert_eq!(retry, moved);
     }
 
     #[test]
