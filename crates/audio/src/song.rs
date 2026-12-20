@@ -935,10 +935,10 @@ const EARLY_SHARE: [(&str, [usize; 4]); 11] = [
     ("static-bloom", [95, 100, 65, 95]),
     ("copper-circuit", [95, 100, 95, 100]),
     ("undertow", [85, 75, 100, 75]),
-    ("parallax-engine", [100, 100, 95, 90]),
+    ("parallax-engine", [100, 90, 95, 90]),
     ("moth-parade", [75, 90, 65, 100]),
     ("salt-radio", [100, 100, 100, 100]),
-    ("second-wind", [100, 100, 100, 80]),
+    ("second-wind", [100, 100, 100, 100]),
     ("night-courier", [100, 90, 95, 80]),
     ("tin-carousel", [95, 90, 85, 100]),
 ];
