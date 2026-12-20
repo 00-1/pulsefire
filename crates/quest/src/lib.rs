@@ -61,6 +61,7 @@ pub mod stats;
 pub mod terrain;
 pub mod title;
 pub mod title_tone;
+pub mod torn_tone;
 pub mod tracer_tone;
 pub mod transport;
 pub mod trigger;
