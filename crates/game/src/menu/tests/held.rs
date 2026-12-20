@@ -135,7 +135,10 @@ fn quit_on_pause_takes_a_hold_not_a_pull() {
     }
     let mut quads = Vec::new();
     d.fe.build_hold(&mut quads);
-    assert_eq!(quads.len(), 1, "QUIT fills while held");
+    // A third of a hold: two of the six blocks full, only a front block
+    // after them may be dimmer (`fill_steps`).
+    assert!((2..=3).contains(&quads.len()), "QUIT fills while held: {quads:?}");
+    assert!(quads[..2].iter().all(|q| q.colour[..3] == crate::ui::WARN), "{quads:?}");
     while d.fe.screen() == Screen::Paused {
         d.frame(on(false));
         assert!(d.t - t0 < 2.0 * HOLD_SECS);
@@ -242,12 +245,13 @@ fn text_of(d: &Driver, act: Act) -> String {
     d.fe.layout().buttons[d.fe.layout().find(act).expect("on screen")].text.clone()
 }
 
-/// The width of the fill quad drawn over a held or let-go button, if any.
+/// The light of the fill blocks drawn over a held or let-go button, if any:
+/// each block's width times its tone.
 fn fill_width(d: &Driver) -> Option<f32> {
     let mut quads = Vec::new();
     d.fe.build_hold(&mut quads);
-    assert!(quads.len() <= 1);
-    quads.first().map(|q| q.size[0])
+    assert!(quads.len() <= crate::menu::fill_steps::BLOCKS);
+    (!quads.is_empty()).then(|| quads.iter().map(|q| q.size[0] * q.colour[1] / crate::ui::WARN[1]).sum())
 }
 
 #[test]
@@ -270,6 +274,8 @@ fn a_quit_let_go_too_soon_says_hold_and_drains_back() {
     assert_eq!(text_of(&d, Act::QuitSong), HINT);
     let b = &d.fe.layout().buttons[d.fe.layout().find(Act::QuitSong).unwrap()];
     assert_eq!(b.icon, Some(Icon::Quit));
+    // A frame later the fill has stepped down at least one flat tone.
+    d.frame(on(false, false));
     let draining = fill_width(&d).expect("drains back");
     assert!(draining < held, "{draining} < {held}");
     let t0 = d.t;
@@ -296,8 +302,11 @@ fn a_hold_after_the_hint_fills_from_empty_and_still_quits_on_time() {
     let ray = d.ray_at(Act::QuitSong);
     let t0 = d.t;
     d.frame(MenuInput { rays: [None, Some(ray)], trigger_down: [false, true], trigger_held: [false, true], ..Default::default() });
-    let start = fill_width(&d).expect("fills");
+    let start = fill_width(&d).unwrap_or(0.0);
     assert!(start < 0.05, "a new hold starts empty: {start}");
+    d.frame(MenuInput { rays: [None, Some(ray)], trigger_held: [false, true], ..Default::default() });
+    let first = fill_width(&d).expect("fills");
+    assert!(first > start && first < 0.05, "then its first block shows dim: {first}");
     while d.fe.screen() == Screen::Paused {
         assert_eq!(text_of(&d, Act::QuitSong), HINT, "the word stays while held");
         d.frame(MenuInput { rays: [None, Some(ray)], trigger_held: [false, true], ..Default::default() });

@@ -33,6 +33,7 @@ mod next;
 pub mod players;
 mod presses;
 mod edge;
+mod fill_steps;
 mod flip;
 mod recall;
 mod retrace;

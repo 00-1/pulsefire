@@ -170,12 +170,16 @@ impl FrontEnd {
         }
     }
 
-    /// The held button fills from the left; a let-go one drains back.
+    /// The held button fills from the left in blocks and flat tones
+    /// (`fill_steps`); a let-go one drains back down the same steps.
     pub(super) fn build_hold(&self, out: &mut Vec<Quad>) {
         let Some((act, k)) = self.shown_fill() else { return };
         let Some(b) = self.layout.buttons.iter().find(|b| b.act == act) else { return };
         let left = b.rect.x - b.rect.hw;
-        let p = self.pose.to_world(pulsefire_core::geom::v3(left + b.rect.hw * k, b.rect.y, 0.011 + crate::ui::HOVER_LIFT));
-        out.push(Quad { pos: [p.x, p.y, p.z], size: [b.rect.hw * 2.0 * k, b.rect.hh * 2.0, 0.004], rot: self.pose.quat(), colour: [ui::WARN[0], ui::WARN[1], ui::WARN[2], 0.9] });
+        for (l, r, tone) in fill_steps::blocks(k, b.rect.hw * 2.0) {
+            let p = self.pose.to_world(pulsefire_core::geom::v3(left + (l + r) / 2.0, b.rect.y, 0.011 + crate::ui::HOVER_LIFT));
+            let c = [ui::WARN[0] * tone, ui::WARN[1] * tone, ui::WARN[2] * tone, 0.9];
+            out.push(Quad { pos: [p.x, p.y, p.z], size: [r - l, b.rect.hh * 2.0, 0.004], rot: self.pose.quat(), colour: c });
+        }
     }
 }
