@@ -23,8 +23,12 @@ fn mix(day: u32) -> u64 {
 
 /// Start within reach on this song. A B shows some margin for a
 /// modifier, but a single miss ends 1 LIFE, so look for an FC there.
+/// An S (with the same conditions) shows the level is mastered: the
+/// next one up is offered once it has nothing left to give, so a player
+/// who only plays DAILY still climbs.
 fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     let ready = |r: &crate::profile::Record| !r.flagged() && r.grade >= Grade::B && (m != Modifier::OneLife || r.full_combo);
+    let mastered = |r: &crate::profile::Record| ready(r) && r.grade >= Grade::S;
     if p.records.iter().any(|(id, _)| id == song.id) {
         // Highest missing medal first. With no medal to chase, give
         // a proven chart with stars left another turn before a maxed one.
@@ -38,20 +42,41 @@ fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
             if m != Modifier::None && p.medals(song.id, d) & m.medal_bit() == 0 {
                 return d;
             }
-            highest.get_or_insert(d);
+            highest.get_or_insert((d, mastered(r)));
             if r.stars < 3 {
                 stars.get_or_insert(d);
             }
         }
-        return stars.or(highest).unwrap_or(Difficulty::Easy);
+        if let Some(d) = stars {
+            return d;
+        }
+        // Every proven chart is maxed: step up from a mastered top onto
+        // a level of this song not yet tried, never onto a failed one.
+        return match highest {
+            Some((d, true)) => step_up(p, song, d).unwrap_or(d),
+            Some((d, false)) => d,
+            None => Difficulty::Easy,
+        };
     }
-    // On an unfamiliar song leave one level of headroom.
-    for pair in Difficulty::ALL.windows(2).rev() {
-        if p.records.iter().any(|(_, r)| r.difficulty == pair[1] && ready(r)) {
-            return pair[0];
+    // On an unfamiliar song leave one level of headroom below a level
+    // only cleared, none below a level mastered.
+    for (i, d) in Difficulty::ALL.into_iter().enumerate().rev() {
+        let mut at_d = p.records.iter().map(|(_, r)| r).filter(|r| r.difficulty == d);
+        if at_d.clone().any(mastered) && progress::difficulty_unlocked(p, song, d) {
+            return d;
+        }
+        if i > 0 && at_d.any(ready) {
+            return Difficulty::ALL[i - 1];
         }
     }
     Difficulty::Easy
+}
+
+/// The level above `d` on this song, if it is open and has no record yet.
+fn step_up(p: &Profile, song: &SongInfo, d: Difficulty) -> Option<Difficulty> {
+    let i = Difficulty::ALL.iter().position(|&x| x == d)?;
+    let up = *Difficulty::ALL.get(i + 1)?;
+    (progress::difficulty_unlocked(p, song, up) && p.record(song.id, up).is_none()).then_some(up)
 }
 
 fn missing_medals<'a>(p: &'a Profile, song: &'a SongInfo) -> impl Iterator<Item = Modifier> + Clone + 'a {
@@ -467,6 +492,68 @@ mod tests {
         assert_eq!(daily_level(p, &songs[2], Modifier::OneLife), Difficulty::Easy);
         progress::record_result(p, songs, &crate::progress::tests::run(2, Difficulty::Normal, Grade::F, 100, false));
         assert_eq!(daily_level(p, &songs[2], Modifier::Mirror), Difficulty::Easy);
+    }
+
+    #[test]
+    fn a_mastered_and_maxed_chart_steps_daily_up_one_level() {
+        let d = Driver::new();
+        let song = &d.fe.songs[1];
+        let id = song.id;
+        let at = |rows: &str| Profile::parse(&format!("pulsefire-profile 1\n{}", rows.replace("ID", id))).unwrap();
+        let s_easy = "best ID easy 0 990 9800 S 0 0 1 3\n";
+        assert_eq!(daily_level(&at(s_easy), song, Modifier::None), Difficulty::Normal);
+        // Mastery needs an S: an A with every star stays put.
+        assert_eq!(daily_level(&at("best ID easy 0 990 9000 A 0 0 1 3\n"), song, Modifier::None), Difficulty::Easy);
+        // A chart with stars left still gets its turn first.
+        assert_eq!(daily_level(&at(&format!("{s_easy}best ID normal 0 900 8000 B 0 0 1 2\n")), song, Modifier::None), Difficulty::Normal);
+        // Never onto a level already tried and failed.
+        assert_eq!(daily_level(&at(&format!("{s_easy}best ID normal 0 100 3000 F 0 0 1 0\n")), song, Modifier::None), Difficulty::Easy);
+        // Assisted or No-Fail mastery proves nothing.
+        assert_eq!(daily_level(&at("best ID easy 0 990 9800 S 0 1 1 3\n"), song, Modifier::None), Difficulty::Easy);
+        // A Hard S opens Expert, so DAILY can offer it.
+        assert_eq!(daily_level(&at("best ID hard 0 990 9800 S 0 0 1 3\n"), song, Modifier::None), Difficulty::Expert);
+        // 1 LIFE needs the FC too, and its medal is chased first.
+        let mut p = at(s_easy);
+        assert_eq!(daily_level(&p, song, Modifier::OneLife), Difficulty::Easy);
+        p.record_mut(id, Difficulty::Easy).unwrap().full_combo = true;
+        assert_eq!(daily_level(&p, song, Modifier::OneLife), Difficulty::Easy);
+        p.add_medals(id, Difficulty::Easy, Modifier::OneLife.medal_bit());
+        assert_eq!(daily_level(&p, song, Modifier::OneLife), Difficulty::Normal);
+    }
+
+    #[test]
+    fn an_unplayed_song_starts_at_a_level_mastered_elsewhere() {
+        let d = Driver::new();
+        let (other, song) = (d.fe.songs[1].id, &d.fe.songs[2]);
+        let at = |row: &str| Profile::parse(&format!("pulsefire-profile 1\nbest {other} {row}\n")).unwrap();
+        for (row, want) in [
+            ("easy 0 990 9800 S 0 0 1 3", Difficulty::Easy),
+            ("normal 0 990 9000 A 0 0 1 3", Difficulty::Easy),
+            ("normal 0 990 9800 S 0 0 1 3", Difficulty::Normal),
+            ("normal 0 990 9800 S 0 1 1 3", Difficulty::Easy),
+            ("hard 0 990 9800 S+ 1 0 1 3", Difficulty::Hard),
+            // Expert stays locked on a song with no Hard clear.
+            ("expert 0 990 9800 S 0 0 1 3", Difficulty::Hard),
+        ] {
+            assert_eq!(daily_level(&at(row), song, Modifier::None), want, "{row}");
+        }
+        assert_eq!(daily_level(&at("normal 0 990 9800 S 0 0 1 3"), song, Modifier::OneLife), Difficulty::Easy);
+        assert_eq!(daily_level(&at("normal 0 990 9800 S 1 0 1 3"), song, Modifier::OneLife), Difficulty::Normal);
+    }
+
+    #[test]
+    fn a_player_who_only_plays_daily_is_offered_more_than_easy() {
+        let mut d = Driver::new();
+        let mut rows = String::from("pulsefire-profile 1\ntutorial 1\n");
+        for s in d.fe.songs.iter().filter(|s| !s.tutorial) {
+            rows += &format!("best {} easy 0 990 10000 S+ 1 0 1 3\n", s.id);
+        }
+        d.fe.profile = Profile::parse(&rows).unwrap();
+        d.fe.set_day(20_900);
+        d.frame(MenuInput::default());
+        d.click(Act::Daily);
+        assert_eq!(d.fe.screen(), Screen::SongSelect);
+        assert_eq!(d.fe.difficulty, Difficulty::Normal);
     }
 
     #[test]
