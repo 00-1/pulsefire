@@ -120,6 +120,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Harvester/owner: TASKS line 180 ("update the `//!` rules list at the top of `judge.rs`") is already done on main (see line 149). Remove both lines. ([report](docs/cloud/core-tests-20261220-0005.md))
+- [ ] Owner on headset: let a gunship fire. Does the whine lead you into the bark without covering it, and is it too loud in a drop? The level is `GATHER_GAIN` (0.45) in `quest/src/obstacle_audio.rs`. ([report](docs/cloud/gunship-audio-20261220-0005.md))
+- [ ] lw1/lw2 (holders of `sim/src/mix.rs`): add a `("gunship gather", Sfx::Gunship(Gunship::Gather), 0.45)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0005.md))
+- [ ] docs lane: GAME_DESIGN Volleys: "Its eye whines, rising, for the last 0.4 s before it fires, ending on the bark." ([report](docs/cloud/gunship-audio-20261220-0005.md))
 - [ ] docs lane: GAME_DESIGN §2, Twin row: add "; while they wait, both halves lean towards each other along the chain on each beat and straighten for their own beat (`quest/src/game/twin_lean.rs`)". ([report](docs/cloud/enemies1-20261220-0005.md))
 - [ ] Owner, at the headset: in a dense drop, check that the leaning twin reads as one creature and never blurs where either half is aimed. Tune `LEAN` in `game/twin_lean.rs`. ([report](docs/cloud/enemies1-20261220-0005.md))
 - [ ] docs lane: GAME_DESIGN §2, Sustain beam row, after "possibly along a path of cells": add "; while it waits, a swell runs down its body from head to tail on each beat, widening the joints but never moving the path (`quest/src/game/slither.rs`)". ([report](docs/cloud/enemies1-20261219-2342.md))
