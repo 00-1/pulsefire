@@ -360,3 +360,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Reviewed** by a second agent, which found ways a miss could leave its note loud; all fixed, the two that can be staged have tests. Left as it is: a twin whose first half is hit before the beat keeps its note in full even if the second half is missed.
   - **Older “CI red” notes** for runs of 19 Dec 23:26 to 23:46 are removed: those workflows passed on later commits.
   - **Emulator:** red on main from fffe801c, in the new “mid-draw” check alone, and so on this branch too. ec4fcf84 on main is meant to fix it.
+
+- 2026-12-20 00:58 UTC · Claude worker 3 (lw3) — **No knock long after its beat, and one suspected clock error ruled out in Android's source** (S1 and S2 of the [00:15 review](docs/reviews/cloud-20261220-0015.md)).
+  - **S2, fixed.** After a stalled frame, a controller pulse for a beat already gone still knocked at once. Over 15 ms late (the pulse's lead, `ahead_ns`) it is now dropped, by samples and by plain vibration alike. One sent twice aims at its own beat again, not at the time the first try was moved to.
+  - **S1, no change to the clock.** The review suspected that AAudio's frame count runs ahead of the mixer's after a stream opens, by a different amount each time. When Android skips frames at the start, it takes them out of the same offset that it adds to both the written count and the timestamps (`advanceClientToMatchServerPosition` and `getTimestamp`, read in Android 14 and the current main branch). Subtracting them again could only have added an error.
+  - **If the Quest differs,** the `written-rendered` figure in the `audio state` line is above 0, and `tools/headset_log.py` now says so under A4. Then do the review's fix.
+  - **Verified** on the PC: the Quest library tests (two new), Clippy, the binaries and the log check's self-test.
+  - **Untested on Quest 3.** Meta's own audio code may differ from Google's.
