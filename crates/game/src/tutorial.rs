@@ -14,6 +14,7 @@
 use pulsefire_audio::song::{Section, SongSpec, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty, Hand, NoteKind, Shape, MAX_PATH};
 use pulsefire_core::geom::{v3, Vec3};
+use pulsefire_core::judge::Judge;
 use pulsefire_core::obstacle::{Kind, Obstacle};
 use pulsefire_core::score::ScoreState;
 use pulsefire_core::tempo::PPQ;
@@ -534,6 +535,11 @@ pub struct Tutorial {
     /// The last OVERDRIVE attempt kept its charge: a bar to look first,
     /// and a charge in MIX if that was the last try.
     charge_kept: bool,
+    /// What the attempt being played missed, once the host has
+    /// [`Tutorial::review`]ed it.
+    reviewed: Option<tough::Misses>,
+    /// What the last TOUGH attempt missed: its retry eases that ([`tough`]).
+    tough_misses: Option<tough::Misses>,
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
     flash: Option<(Verdict, f64)>,
@@ -558,6 +564,8 @@ impl Tutorial {
             isolate_dodges: false,
             slow_slugs: false,
             charge_kept: false,
+            reviewed: None,
+            tough_misses: None,
             results: Vec::new(),
             flash: None,
         }
@@ -691,16 +699,7 @@ impl Tutorial {
             });
         }
         if self.stage() == Stage::Tough && self.tries > 0 {
-            // Practise the extra trigger pulls without changing aim between
-            // suits. Repeat left-first so both crossings finish on the
-            // first guard's side. Keep the rows distinct as they approach.
-            for note in &mut chart.notes {
-                match &mut note.shape {
-                    Shape::Armour { .. } => (note.col, note.row) = (3, 3.0),
-                    Shape::Split { dir, .. } => dir.0 = -1.0,
-                    _ => {}
-                }
-            }
+            tough::retry(&mut chart.notes, self.tough_misses);
         }
         if self.stage() == Stage::Dodge && self.tries > 0 {
             // Keep the opening pulse and the return shot after the last
@@ -796,8 +795,24 @@ impl Tutorial {
             .collect()
     }
 
+    /// The attempt is over: what its judge says was missed, called just
+    /// before [`Tutorial::finish`]. Only TOUGH uses it, to retry what
+    /// slipped ([`tough`]); without it the retry eases plates and shards.
+    pub fn review(&mut self, judge: &Judge) {
+        if !self.done() && self.stage() == Stage::Tough {
+            self.review_misses(tough::Misses::of(judge));
+        }
+    }
+
+    fn review_misses(&mut self, misses: tough::Misses) {
+        if !self.done() && self.stage() == Stage::Tough {
+            self.reviewed = Some(misses);
+        }
+    }
+
     /// The attempt is over (all its notes judged). `t` is the effects clock.
     pub fn finish(&mut self, score: &ScoreState, t: f64) -> Verdict {
+        let reviewed = self.reviewed.take();
         if self.done() {
             return Verdict::Done;
         }
@@ -826,6 +841,9 @@ impl Tutorial {
             }
             if stage == Stage::Slug {
                 self.slow_slugs = score.obstacles_hit > 0;
+            }
+            if stage == Stage::Tough {
+                self.tough_misses = reviewed;
             }
             self.tries += 1;
         } else {
@@ -923,6 +941,8 @@ mod mix_walls;
 mod overdrive;
 #[path = "tutorial/slug.rs"]
 mod slug;
+#[path = "tutorial/tough.rs"]
+mod tough;
 
 #[cfg(test)]
 #[path = "tutorial/first_tests.rs"]

@@ -1549,6 +1549,7 @@ impl App {
                     // queue the next attempt on a bar the targets can reach.
                     let beat = r.prep.beat_frames(self.rate);
                     if r.play.finished() && now > r.last_note + beat {
+                        tut.review(&r.play.judge);
                         let v = tut.finish(&r.play.score, input.t);
                         let (sfx, gain) = match v {
                             Verdict::Passed | Verdict::Done => (Sfx::Milestone, 0.6),
@@ -2939,6 +2940,7 @@ mod tests {
     mod regrip;
     mod lessons;
     mod overdrive_lesson;
+    mod tough_lesson;
     mod bosses;
     mod effects;
     mod blaster;
