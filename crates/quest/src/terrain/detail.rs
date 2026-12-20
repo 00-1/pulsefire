@@ -2,7 +2,8 @@
 //! tufts, stones, low mounds, and the clutter of the place (bales, crates,
 //! barrels, duckboards, dropped hoopla rings and tent pegs at the fair, bollards, kerb stones, manholes, drains, cones,
 //! bins and hydrants in the streets, gorse, flints, fence lengths, creels and
-//! driftwood on the downs by the sea, aerials in the snow, toadstools, logs, stumps,
+//! driftwood on the downs by the sea, aerials, ice holes, tipped
+//! drums, sledge tracks and young firs in the snow, toadstools, logs, stumps,
 //! ferns, roots and fallen leaves in the wood, vents, pipes,
 //! rail lengths, fallen cogs, valve wheels and coal heaps on the engine's plates, dry scrub, cable drums, lightning rods,
 //! fallen insulators, cable runs, junction boxes and copper ore on the
@@ -173,6 +174,15 @@ enum Bit {
     Root,
     /// Fallen leaves lying flat, and a twig among them.
     Litter,
+    /// A hole cut in the river's ice: a rim of ice round dark water, and the
+    /// snow dug out of it.
+    Hole,
+    /// A fuel drum tipped on its side in the snow, snow on top.
+    Drum,
+    /// Two sledge runners' tracks along the way, pressed dark into the snow.
+    Tracks,
+    /// A young fir in two tiers, snow on its tip.
+    Fir,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -190,7 +200,10 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Dark things on the pale chalk; nothing lit, as before C17.
         10 => (&[(Tuft, 3.0), (Gorse, 2.0), (Flint, 2.0), (Stone, 1.5), (Mound, 1.5), (Fence, 1.0), (Drift, 1.0), (Creel, 0.8)], DOWNS_SHARE),
         // Salt Radio: snow over the frozen river, the station's aerials.
-        9 => (&[(Bank, 4.0), (Shard, 2.0), (Stone, 1.5), (Aerial, 1.0)], 0.04),
+        // Banks are pale on the pale snow and hardly show, so they give way to
+        // darker things: the ice holes' water, drums, tracks and firs. Nothing
+        // new is lit: no more light in a drop before C17.
+        9 => (&[(Tracks, 2.5), (Bank, 1.5), (Shard, 1.5), (Stone, 1.5), (Fir, 1.0), (Hole, 1.2), (Drum, 0.8), (Aerial, 0.6)], SNOW_SHARE),
         // Moth Parade: the floor of a wood at night.
         // Nothing new is lit: no more light in a drop before C17.
         8 => (&[(Toadstool, 3.0), (Tuft, 1.5), (Log, 1.5), (Fern, 1.5), (Litter, 1.5), (Stump, 1.0), (Root, 1.0), (Stone, 0.8)], WOOD_SHARE),
@@ -227,6 +240,13 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
 /// new kinds, 42.9k after (44.2k in a drop), under Undertow's 43.1k, so the
 /// most any biome draws does not rise. At 0.03 it drew 45.2k.
 const FAIR_SHARE: f32 = 0.025;
+
+/// Share of Salt Radio's level columns that get something. Its snow had
+/// banks, shards, stones and aerials on 4% of its columns, and drew the most
+/// of any biome in a drop (45.2k vertices). The tracks and the ice holes'
+/// water are single faces, so the busier set draws less: 42.1k in view (was
+/// 42.6k) and 44.8k in a drop. At 0.043 it drew 45.2k in a drop again.
+const SNOW_SHARE: f32 = 0.042;
 
 /// Share of Moth Parade's level columns that get something. The wood had
 /// toadstools, tufts, logs and stones on 3% of its columns, and room in the
@@ -418,6 +438,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Fern => [0.44, 0.31],
         Bit::Root => [0.4, 0.32],
         Bit::Litter => [0.36, 0.36],
+        Bit::Hole => [0.31, 0.39],
+        Bit::Drum => [0.33, 0.43],
+        Bit::Tracks => [0.26, 0.47],
+        Bit::Fir => [0.25, 0.25],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -949,6 +973,40 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             }
             f.block([x - 0.02, y + 0.03, z - 0.02], [0.5, 0.04, 0.04], Mat::Dark);
         }
+        Bit::Hole => {
+            // The rim a hair above the snow; the water a face on it.
+            f.block([x, y + 0.02, z], [0.62, 0.04, 0.62], Mat::Leaf);
+            f.level([x - 0.18, x + 0.18], y + 0.05, [z - 0.18, z + 0.18], 1.0, Mat::Dark);
+            if r(3) < 0.6 {
+                // The dug snow, heaped on the far side, low.
+                f.block([x + 0.1 * (r(4) - 0.5), y + 0.07, z - 0.32], [0.5, 0.14, 0.14], Mat::Pale);
+            }
+        }
+        Bit::Drum => {
+            // On its side across the way, its end to the player's side.
+            let w = 0.56 + 0.1 * r(3);
+            f.block([x, y + 0.17, z], [w, 0.34, 0.34], Mat::Dark);
+            f.block([x - 0.04, y + 0.36, z], [w * 0.7, 0.04, 0.3], Mat::Pale);
+            if r(4) < 0.4 {
+                // A second, stood on end beside it, its lid white.
+                f.block([x + 0.08, y + 0.2, z + 0.28], [0.3, 0.4, 0.3], Mat::Dark);
+                f.block([x + 0.08, y + 0.41, z + 0.28], [0.26, 0.02, 0.26], Mat::Pale);
+            }
+        }
+        Bit::Tracks => {
+            // Pressed into the snow: two dark lines on it, never a shape. Only
+            // their tops are drawn, a quarter of what two thin blocks cost.
+            for s in [-1.0f32, 1.0] {
+                f.level([x + 0.22 * s - 0.04, x + 0.22 * s + 0.04], y + 0.01, [z - 0.47, z + 0.47], 1.0, Mat::Rock);
+            }
+        }
+        Bit::Fir => {
+            // Two tiers narrowing up, and the snow on its tip.
+            let h = 0.3 + 0.1 * r(3);
+            f.block([x, y + h / 2.0, z], [0.5, h, 0.5], Mat::Leaf);
+            f.block([x, y + 1.4 * h, z], [0.28, 0.8 * h, 0.28], Mat::Leaf);
+            f.block([x, y + 1.8 * h + 0.05, z], [0.12, 0.1, 0.12], Mat::Pale);
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -1002,6 +1060,19 @@ mod tests {
             // Every kind of the biome's set turns up somewhere along the way.
             assert!(kit(theme).0.iter().all(|k| kinds.contains(&k.0)), "theme {theme}: only {kinds:?}");
         }
+    }
+
+    #[test]
+    fn salt_radios_tracks_are_only_their_tops() {
+        let (theme, piece) = (9, 0);
+        let all = bits(theme, piece, &grid(theme, piece));
+        let (n, &(bit, at, cover)) = all.iter().enumerate().find(|b| b.1 .0 == Bit::Tracks).expect("tracks in piece 0");
+        let mut f = Faces::default();
+        put(&mut f, theme, piece, n, bit, at, cover);
+        // Two quads of two triangles, both facing up, a hair above the snow.
+        assert!(f.back.is_empty());
+        assert_eq!(f.front.len(), 2 * 6);
+        assert!(f.front.iter().all(|v| v.pos[1] == at[1] + 0.01 && v.nrm[1] > 0.0));
     }
 
     #[test]
