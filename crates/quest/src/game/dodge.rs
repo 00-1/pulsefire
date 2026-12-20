@@ -119,9 +119,12 @@ impl Play {
         }
         let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.4, 18) };
         // A beam ducked under goes over and behind, buzzing as it leaves; a
-        // wall and a beam pass in the biome's tone, as their rush came.
+        // slug flies on past with a falling zip; each passes in the biome's
+        // tone, as their rush or engine came.
         let tone = crate::obstacle_audio::engine_tone(self.view.theme);
-        let variant = if hit { o.frame as u32 } else { Sfx::toned_whoosh(Sfx::whoosh_variant(o.kind == Kind::Beam, o.frame as u32), tone) };
+        let seed = o.frame as u32;
+        let pass = if o.is_slug() { Sfx::slug_variant(seed) } else { Sfx::whoosh_variant(o.kind == Kind::Beam, seed) };
+        let variant = if hit { seed } else { Sfx::toned_whoosh(pass, tone) };
         cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant }));
         if hit && !o.is_slug() {
             // Under the crunch, what hit: the wall coming apart, or the
@@ -225,11 +228,11 @@ mod tests {
     }
 
     #[test]
-    fn a_wall_and_a_beam_and_its_posts_pass_in_the_biomes_tone() {
+    fn a_wall_a_beam_and_its_posts_and_a_slug_pass_in_the_biomes_tone() {
         for id in ["undertow", "ember-relay", "salt-radio"] {
             let theme = pulsefire_game::catalogue::theme(id);
             let tone = crate::obstacle_audio::engine_tone(theme);
-            for kind in [Kind::WallLeft, Kind::Beam] {
+            for kind in [Kind::WallLeft, Kind::Beam, Kind::Slug { az: -12, el: 4 }] {
                 let (_, mut play, first) = run();
                 play.view.theme = theme;
                 let o = Obstacle { kind, ..first };
@@ -246,7 +249,13 @@ mod tests {
                 for s in heard {
                     // The tone, as the rush before it had, to the byte.
                     assert!((Sfx::whoosh_tone(s.variant) - tone).abs() < 0.5 / 127.0, "{id} {kind:?}: {s:?}");
-                    assert_eq!(Sfx::whoosh_hz(s.variant) > 0.0, kind == Kind::Beam);
+                    // A slug dodged zips on past from its own side; it is
+                    // no wall gone by (`synth/overhead/zip.rs`).
+                    let zip = Sfx::whoosh_hz(Sfx::slug_variant(0));
+                    match kind {
+                        Kind::Slug { .. } => assert_eq!((Sfx::whoosh_hz(s.variant), s.pan), (zip, obstacles::pan(&o)), "{id}"),
+                        _ => assert_eq!(Sfx::whoosh_hz(s.variant) > 0.0, kind == Kind::Beam),
+                    }
                 }
             }
         }

@@ -7,21 +7,28 @@
 //! beam goes over, each post passes with a short, dark thump of air, heard
 //! hard left and hard right: a gate gone through, not a wall gone past.
 //!
-//! All three take the biome's tone, as the rush before them does
+//! A slug dodged flies on past the head with a short zip ([`zip`]).
+//!
+//! All four take the biome's tone, as the rush before them does
 //! ([`Sfx::rush_var`]): darker and smoother over sea and snow, brighter over
 //! furnaces and steel, where a wall's air stays grainy and a beam's buzz keeps
 //! its raw edge. So a wall's rush runs straight into its whoosh in every biome.
 
 use super::{onepole, pulse, sine, Sfx, Voice};
 
+mod zip;
+pub(crate) use zip::ZIP_HZ;
+
 /// Marks a [`Sfx::Whoosh`] variant for a beam passed overhead.
 const OVERHEAD: u32 = 1 << 30;
 /// Marks a [`Sfx::Whoosh`] variant for one of a beam's posts going by.
 const POST: u32 = 1 << 29;
+/// Marks a [`Sfx::Whoosh`] variant for a slug dodged, flying on past.
+const SLUG: u32 = 1 << 31;
 /// The biome's tone, a signed byte (-127 airy to 127 gritty), in these bits.
 const TONE_SHIFT: u32 = 21;
 const TONE: u32 = 0xFF << TONE_SHIFT;
-const FLAGS: u32 = OVERHEAD | POST | TONE;
+const FLAGS: u32 = SLUG | OVERHEAD | POST | TONE;
 /// A whoosh's voice `var` is the tone plus a multiple of this, which carries
 /// the seed into the voice's noise.
 const SEED_STEP: f32 = 3.0;
@@ -49,6 +56,12 @@ impl Sfx {
         (seed & !FLAGS) | POST
     }
 
+    /// [`Sfx::Whoosh`] variant for a slug dodged: it flies on past the
+    /// head with a zip that falls as it goes; `seed` varies the air.
+    pub fn slug_variant(seed: u32) -> u32 {
+        (seed & !FLAGS) | SLUG
+    }
+
     /// Whether a whoosh variant is a beam's post going by.
     pub fn whoosh_post(variant: u32) -> bool {
         variant & POST != 0
@@ -74,9 +87,11 @@ impl Sfx {
     }
 
     /// The tone a whoosh starts from: [`BUZZ_HZ`] overhead, [`POST_HZ`]
-    /// for a post, 0 for a wall.
+    /// for a post, [`ZIP_HZ`] for a slug, 0 for a wall.
     pub fn whoosh_hz(variant: u32) -> f32 {
-        if variant & POST != 0 {
+        if variant & SLUG != 0 {
+            ZIP_HZ
+        } else if variant & POST != 0 {
             POST_HZ
         } else if variant & OVERHEAD != 0 {
             BUZZ_HZ
@@ -117,9 +132,12 @@ impl Voice {
         air * self.vel * 0.6
     }
 
-    /// One sample of a beam passing overhead, or of one of its posts
-    /// (`self.freq` > 0).
+    /// One sample of a beam passing overhead, of one of its posts, or of a
+    /// slug flying past (`self.freq` > 0).
     pub(super) fn overhead_whoosh(&mut self, t: f32, dt: f32) -> f32 {
+        if self.freq > BUZZ_HZ {
+            return self.slug_zip(t, dt);
+        }
         if self.freq < BUZZ_END {
             return self.post_whoosh(t, dt);
         }
@@ -194,8 +212,10 @@ mod tests {
 
     #[test]
     fn the_flag_survives_any_seed_and_only_marks_overhead() {
-        for seed in [0, 7, u32::MAX, 1 << 30, 1 << 29, 0xBEEF] {
+        for seed in [0, 7, u32::MAX, 1 << 31, 1 << 30, 1 << 29, 0xBEEF] {
             assert_eq!(Sfx::whoosh_hz(Sfx::whoosh_variant(true, seed)), BUZZ_HZ);
+            assert_eq!(Sfx::whoosh_hz(Sfx::slug_variant(seed)), ZIP_HZ);
+            assert!(!Sfx::whoosh_post(Sfx::slug_variant(seed)));
             assert_eq!(Sfx::whoosh_hz(Sfx::whoosh_variant(false, seed)), 0.0);
             assert_eq!(Sfx::whoosh_hz(Sfx::post_variant(seed)), POST_HZ);
             assert!(Sfx::whoosh_post(Sfx::post_variant(seed)));
@@ -265,9 +285,10 @@ mod tests {
 
     #[test]
     fn the_tone_rides_in_the_variant_beside_the_flags_and_the_seed() {
-        for seed in [0, 7, u32::MAX, 1 << 30, 1 << 29, 0xBEEF, 0x1FF_FFFF] {
+        for seed in [0, 7, u32::MAX, 1 << 31, 1 << 30, 1 << 29, 0xBEEF, 0x1FF_FFFF] {
             for t in [-1.0, -0.6, 0.0, 0.3, 1.0] {
-                for (v, hz) in [(Sfx::whoosh_variant(false, seed), 0.0), (Sfx::whoosh_variant(true, seed), BUZZ_HZ), (Sfx::post_variant(seed), POST_HZ)] {
+                let kinds = [(Sfx::whoosh_variant(false, seed), 0.0), (Sfx::whoosh_variant(true, seed), BUZZ_HZ), (Sfx::post_variant(seed), POST_HZ), (Sfx::slug_variant(seed), ZIP_HZ)];
+                for (v, hz) in kinds {
                     assert_eq!(Sfx::whoosh_tone(v), 0.0, "untoned is as designed");
                     let toned = Sfx::toned_whoosh(v, t);
                     assert!((Sfx::whoosh_tone(toned) - t).abs() < 0.5 / 127.0);
