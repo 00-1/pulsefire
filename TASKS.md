@@ -131,6 +131,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Before pushing anything that adds notes to a song's drops (everyone, cloud lanes too): run `cargo run --release -p pulsefire-sim -- layers SONG-ID`. It exits 0 even over a limit: look for a line after the table. Moth Parade has 0.2 dB left before its layers cover hits, so anything new there needs something else lowered.
 
 ## From cloud agents
+- [ ] Owner: a slug shot down early is worth the multiplier at the shot, not at its beat, so it can be worth less than dodging it (at most 1,800 points per chart seen). Should a shot slug score at `factor_at(o.frame)` the way a dodge does (`core/src/score.rs`, Part::Obstacle)? That needs a `judge::RULES` bump. ([report](docs/cloud/sim-20261220-0207.md))
+- [ ] docs: GAME_DESIGN §2 Volleys, "Both give 100 × multiplier": add "at the moment it is passed or shot", unless the scoring is changed. ([report](docs/cloud/sim-20261220-0207.md))
+- [ ] docs lane: add the §7 lesson 8 DODGE sentence above. ([report](docs/cloud/tutorial-20261220-0207.md))
+- [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "On SETTINGS a sideways stick push along the tabs opens the tab it lands on; up from the rows lands on the open tab." ([report](docs/cloud/menus-20261220-0207.md))
 - [ ] Docs lane: in GAME_DESIGN §5, after the burst hand-off sentence, add: "On Expert, a burst of six pips or more breaks after its first half; after a short breath the rest comes back mirrored from the other side." ([report](docs/cloud/charts-20261220-0207.md))
 - [ ] Owner/harvester: tick off the TASKS.md line "Redo cloud patch … gunship-audio-A7TkFEfz" once this lands. ([report](docs/cloud/gunship-audio-20261220-0207.md))
 - [ ] Holders of `sim/src/mix.rs`: add a `("obstacle smash", Sfx::Smash, 0.45)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0207.md))
