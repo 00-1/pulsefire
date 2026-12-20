@@ -1415,7 +1415,7 @@ fn gunner(cam: &mut Camera, out: &Path, id: &str, chart: &pulsefire_core::Chart,
     }
 }
 
-/// A hit breaking up, a miss crumbling and the labels over a new multiplier
+/// A hit breaking up (also one struck near its edge), a miss crumbling and the labels over a new multiplier
 /// and a combo milestone, as `debris-<what>.png`.
 fn debris_gallery(cam: &mut Camera, out: &Path) {
     let song = Song::generate(find("static-bloom").expect("static-bloom"));
@@ -1429,10 +1429,12 @@ fn debris_gallery(cam: &mut Camera, out: &Path) {
         let music = pulses.at(beat);
         matches!(g.role, pulsefire_core::judge::Role::Note) && music.backdrop < 0.05 && music.kick < 0.05
     }).expect("Static Bloom tap between accents") + 1;
-    for (name, shots, ms) in [("hit-40", 12, 0), ("hit-120", 12, 80), ("hit-250", 12, 210), ("miss", 0, 60), ("quiet-40", quiet, 0), ("tier", 10, 60), ("milestone", 25, 60)] {
+    for (name, shots, ms) in [("hit-40", 12, 0), ("hit-120", 12, 80), ("hit-250", 12, 210), ("edge-120", 12, 80), ("miss", 0, 60), ("quiet-40", quiet, 0), ("tier", 10, 60), ("milestone", 25, 60)] {
         let mut play = Play::new(&chart, RATE, HEAD);
         play.view = pulsefire::app::view_of(&Profile::default(), "static-bloom");
-        let mut frame = render_frame(&mut play, shots);
+        // Struck near its right edge, a target flies off to the left.
+        let off = if name == "edge-120" { 0.8 } else { 0.0 };
+        let mut frame = render_frame_off(&mut play, shots, off);
         while shots == 0 && play.score.miss == 0 {
             frame += i64::from(RATE) / 90;
             play.update(frame, frame as f64 / f64::from(RATE), &mut Vec::new());
@@ -1587,6 +1589,11 @@ fn shots_for(chart: &pulsefire_core::Chart) -> Vec<(&'static str, usize)> {
 /// (40 ms after the last shot so the hit burst and tracer are visible), or a
 /// frame just before the first note for the approach view.
 fn render_frame(play: &mut Play, count: usize) -> i64 {
+    render_frame_off(play, count, 0.0)
+}
+
+/// The same, with the last shot `off` hit radii right of the target's middle.
+fn render_frame_off(play: &mut Play, count: usize, off: f32) -> i64 {
     let mut cues = Vec::new();
     let targets = play.judge.targets().to_vec();
     if count == 0 {
@@ -1602,7 +1609,11 @@ fn render_frame(play: &mut Play, count: usize) -> i64 {
             continue;
         }
         let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
-        let pose = aim(play, i, tg.frame, hand);
+        let mut pose = aim(play, i, tg.frame, hand);
+        if off != 0.0 && shot + 1 == count {
+            let (c, o) = (play.judge.position(tg, tg.frame), pose.pos);
+            pose.rot = math::quat_look([c.x + off * play.judge.radius - o[0], c.y - o[1], c.z - o[2]]);
+        }
         let t = tg.frame as f64 / f64::from(RATE);
         play.update(tg.frame - 1, t, &mut cues);
         play.shoot(tg.frame, hand, pose, t, &mut cues);
