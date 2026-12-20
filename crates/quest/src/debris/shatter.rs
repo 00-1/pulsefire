@@ -36,15 +36,14 @@ impl Voxel {
     }
 
     /// Centre `age` seconds after the hit.
+    #[cfg(test)]
     fn at(&self, age: f32) -> [f32; 3] {
-        // Closed-form linear drag on all axes, including the fall.
-        let age = (age - self.hold).max(0.0);
-        let glide = (1.0 - (-DRAG * age).exp()) / DRAG;
-        [
-            self.pos[0] + self.vel[0] * glide,
-            self.pos[1] + self.vel[1] * glide - (GRAVITY / DRAG) * (age - glide),
-            self.pos[2] + self.vel[2] * glide,
-        ]
+        self.along(Flight::after((age - self.hold).max(0.0)))
+    }
+
+    /// Centre after `f`, its own drag curve or one of its burst's.
+    fn along(&self, f: Flight) -> [f32; 3] {
+        [self.pos[0] + self.vel[0] * f.glide, self.pos[1] + self.vel[1] * f.glide - f.sink, self.pos[2] + self.vel[2] * f.glide]
     }
 
     /// A voxel of another breakage in `debris` that lives `secs` and loses
@@ -59,18 +58,68 @@ impl Voxel {
         Voxel { hold, ..self }
     }
 
+    /// This voxel alone at `t`, with a drag curve of its own.
+    #[cfg(test)]
     pub fn draw(&self, t: f64, scene: &mut Scene) {
-        let age = (t - self.t0).max(0.0) as f32;
+        draw_all(std::slice::from_ref(self), t, scene);
+    }
+
+    /// Draw it at `age`, if still alive. `flight` is the last drag curve
+    /// worked out, under the throw's time and hit-stop: a burst shares both.
+    fn draw_at(&self, age: f32, flight: &mut Option<((f64, f32), Flight)>, scene: &mut Scene) {
         let k = age / self.secs;
         if k >= 1.0 {
             return;
         }
+        let key = (self.t0, self.hold);
+        let f = match *flight {
+            Some((last, f)) if last == key => f,
+            _ => {
+                let f = Flight::after((age - self.hold).max(0.0));
+                *flight = Some((key, f));
+                f
+            }
+        };
         // Hold the first 40 ms, then dither between adjacent tones. The
         // last tone dissolves one shrinking cube at a time (see secs).
         let tones = STEPS * (1.0 - self.dims * (age - 0.04));
         let level = (tones + self.threshold).floor().clamp(1.0, STEPS) / STEPS;
         let swell = if age < self.hold { HOLD_SWELL } else { 1.0 };
-        cube(scene, self.at(age), self.size * swell * (1.0 - k * k), self.colour, level);
+        cube(scene, self.along(f), self.size * swell * (1.0 - k * k), self.colour, level);
+    }
+}
+
+/// How far a voxel has come along its drag curve, for its velocity, and how
+/// far it has fallen. The same for every voxel thrown at one instant.
+#[derive(Clone, Copy, Debug)]
+struct Flight {
+    glide: f32,
+    sink: f32,
+}
+
+#[cfg(test)]
+thread_local! {
+    static FLIGHTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Flight {
+    /// `age` seconds after it started flying (after the hit-stop).
+    fn after(age: f32) -> Flight {
+        #[cfg(test)]
+        FLIGHTS.set(FLIGHTS.get() + 1);
+        // Closed-form linear drag on all axes, including the fall.
+        let glide = (1.0 - (-DRAG * age).exp()) / DRAG;
+        Flight { glide, sink: (GRAVITY / DRAG) * (age - glide) }
+    }
+}
+
+/// Draw every voxel at `t`. A burst's voxels lie together and start flying
+/// at one instant, so a run of them shares one drag curve: one exponential a
+/// burst a frame instead of one a voxel.
+pub fn draw_all(voxels: &[Voxel], t: f64, scene: &mut Scene) {
+    let mut flight = None;
+    for v in voxels {
+        v.draw_at((t - v.t0).max(0.0) as f32, &mut flight, scene);
     }
 }
 
@@ -248,6 +297,55 @@ mod tests {
 
     fn cubes(s: &Scene) -> &[Instance] {
         &s.lists[MeshId::Cube as usize]
+    }
+
+    /// A busy moment: six hits a tenth of a second apart, two of them held
+    /// by the hit-stop, and an unravelled beam whose joints each wait their
+    /// own time: about 225 voxels.
+    fn busy() -> Vec<Voxel> {
+        let mut v = Vec::new();
+        for k in 0..6u32 {
+            let b = Burst { hold: if k % 3 == 0 { 0.06 } else { 0.0 }, seed: k * 13 + 1, ..hit(36) };
+            shatter(&mut v, 512, &b, 2.0 + 0.1 * f64::from(k));
+        }
+        let beam = crate::debris::Beam { joints: std::array::from_fn(|k| [0.3 * k as f32, 1.4, -6.0]), along: [0.0, 0.0, -1.0], radius: 0.2, colour: [0.4, 0.9, 0.3], seed: 7 };
+        crate::debris::unravel(&mut v, 512, &beam, 2.45);
+        v
+    }
+
+    #[test]
+    fn a_burst_shares_one_drag_curve_and_draws_as_each_voxel_did_alone() {
+        let v = busy();
+        // Runs of voxels that start flying at one instant.
+        let runs = 1 + v.windows(2).filter(|w| (w[0].t0, w[0].hold) != (w[1].t0, w[1].hold)).count();
+        for t in [2.0, 2.03, 2.07, 2.31, 2.5, 2.62, 2.9, 3.4] {
+            let mut alone = Scene::default();
+            for x in &v {
+                x.draw(t, &mut alone);
+            }
+            let mut shared = Scene::default();
+            FLIGHTS.set(0);
+            draw_all(&v, t, &mut shared);
+            assert!(FLIGHTS.get() <= runs, "t {t}: {} drag curves for {runs} runs", FLIGHTS.get());
+            let (a, b) = (cubes(&alone), cubes(&shared));
+            assert_eq!(a.len(), b.len(), "t {t}");
+            for (x, y) in a.iter().zip(b) {
+                assert_eq!((x.pos, x.scale, x.color), (y.pos, y.scale, y.color), "t {t}");
+            }
+        }
+    }
+
+    #[test]
+    fn drag_curve_budget() {
+        // One exponential per burst a frame, not one per voxel: the
+        // beam's end bits share one and its joints, each waiting its own time, one each.
+        let v = busy();
+        let mut s = Scene::default();
+        FLIGHTS.set(0);
+        draw_all(&v, 2.52, &mut s);
+        let drawn = cubes(&s).len();
+        assert!(drawn > 150, "{drawn} drawn");
+        assert!(FLIGHTS.get() <= 6 + 1 + crate::debris::BEAM_JOINTS, "{} drag curves for {drawn} voxels", FLIGHTS.get());
     }
 
     #[test]

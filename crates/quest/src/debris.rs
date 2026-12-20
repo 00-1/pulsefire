@@ -13,7 +13,7 @@ use crate::mesh::MeshId;
 use crate::show::Show;
 
 mod shatter;
-pub use shatter::{embers, fall_apart, shatter, Burst, Giant, Made, Voxel, MAX_SECS};
+pub use shatter::{draw_all, embers, fall_apart, shatter, Burst, Giant, Made, Voxel, MAX_SECS};
 mod snap;
 pub use snap::{link, snap, Chain, LINKS};
 mod blast;

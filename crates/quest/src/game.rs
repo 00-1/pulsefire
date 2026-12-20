@@ -2193,9 +2193,7 @@ impl Play {
         }
         self.rival_scene(frame, live, scene);
 
-        for p in &self.particles {
-            p.draw(t, scene);
-        }
+        debris::draw_all(&self.particles, t, scene);
         let clock = self.fight_clock(frame);
         shed::shed_scene(&self.sheds, clock, self.rate, scene);
         topple::topple_scene(&self.topples, clock, self.rate, scene);
