@@ -15,6 +15,7 @@ mod clearance;
 mod deflect;
 mod dodge;
 mod escape;
+mod gnaw;
 mod grade;
 mod demo;
 pub(crate) mod hit_body;
@@ -1516,6 +1517,7 @@ impl Play {
                     let ms = (remaining - 20).clamp(8, 96) as u32;
                     cues.push(Cue::Hold { hand: h as usize, amplitude: 0.35, ms, progress: variant as u8 });
                 }
+                self.gnaw(o, t);
                 return;
             }
             // Dropped ticks arrive in bulk after a break or missed head.
@@ -4395,7 +4397,7 @@ mod tests {
         assert_eq!(s.len(), 6);
     }
 
-    const HOLD_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 960 1 R d2 dur=960 path=d2>f2\ntap 3840 2 any d2\n";
+    pub(super) const HOLD_CHART: &str = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\nhold 960 1 R d2 dur=960 path=d2>f2\ntap 3840 2 any d2\n";
 
     /// Press the hold head, follow the cursor with the right hand each frame
     /// and let go at `release`. Returns the play and the scene mid-hold.
@@ -4762,7 +4764,7 @@ mod tests {
     #[test]
     fn a_hold_pays_off_at_its_end_and_thuds_when_it_breaks() {
         let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(3), Judgement::Perfect);
-        assert_eq!((shards, buzz), (0, [0.0, 0.35]));
+        assert_eq!((shards, buzz), (debris::FLAKES, [0.0, 0.35]));
         assert_eq!(sounds, [(Sfx::HoldTick, 0.5)]);
         let (shards, sounds, buzz) = felt(HOLD_CHART, Part::Tick(4), Judgement::Perfect);
         assert_eq!((shards, buzz), (debris::BEAM_VOXELS, [0.0, 0.8]));
