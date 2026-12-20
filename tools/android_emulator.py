@@ -402,8 +402,10 @@ def closed_mid_draw(log, out, headset):
     shoot(headset, 2)
     after_stall(log, headset, song)
     log.mark()
-    # Long enough for adb to remove the task while the frame is still held.
-    headset.say("fault end 2500")
+    # Long enough for adb to remove the task while the frame is still held, and
+    # short enough for Android: it stops waiting for the pause 0.5 s after the
+    # close and kills the process at 1.0 s (seen in logcat), whatever it does.
+    headset.say("fault end 700")
     log.wait(r"injected end frame stall", "mid-draw: a drawn frame held by the runtime", must=True)
     if not close_task(headset, hide=False):
         return
