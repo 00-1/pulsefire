@@ -130,6 +130,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner/harvester: tick off TASKS lines 132 (docs redo), 134, 135, 136, 141, 143 and 147 (the "docs lane:" lines), plus 131. ([report](docs/cloud/docs-20261220-0056.md))
 - [ ] docs lane: the two GAME_DESIGN sentences above (§2 Obstacles "Seated", §7 item 11). ([report](docs/cloud/tutorial-20261220-0130.md))
 - [ ] docs lane: add the GAME_DESIGN.md §7 Daily sentence above. ([report](docs/cloud/progression-20261220-0100.md))
 - [ ] Docs lane: in GAME_DESIGN §5 "Signature moments", add: "The bar before it gives way: its last shots go until two hands can reach the moment's first." ([report](docs/cloud/charts-20261220-0115.md))
