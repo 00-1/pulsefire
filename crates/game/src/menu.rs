@@ -2363,6 +2363,7 @@ mod tests {
     mod replay;
     mod results_plots;
     mod routes;
+    mod run_goals;
 
     use crate::progress::tests::{run, songs};
     use pulsefire_core::geom::v3;

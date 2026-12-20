@@ -4,6 +4,7 @@
 //! starting difficulty (drops cleared, then score) is kept like a tour's.
 
 use super::*;
+use super::results_news::{goal_line, goal_width};
 use crate::profile::{TourBest, ENDLESS_KEY, ENDLESS_ONE_HAND_KEY, SHELL_ENDLESS_RUNS};
 use pulsefire_core::score::ScoreState;
 
@@ -272,10 +273,17 @@ impl FrontEnd {
                 l.icon(Icon::Chain, -0.08, -0.0765, ui::SMALL_PX, ui::DIM);
                 l.label(r.max_combo.to_string(), 0.0, -0.083, ui::SMALL_PX, Align::Left, ui::DIM);
                 if let Some(shell) = r.shell().filter(|_| r.new_shell) {
-                    l.label(format!("+ SHELL {}", SHELLS[shell].0), 0.76, -0.083, ui::SMALL_PX, Align::Right, ui::GOLD);
+                    l.label(format!("+ SHELL {}", SHELLS[shell].0), tour::GOAL_RIGHT, tour::GOAL_Y, ui::SMALL_PX, Align::Right, ui::GOLD);
                 }
             }
-            None => l.icon(Icon::Endless, -4.5 * 0.022, 0.15, 0.022, ui::ACCENT),
+            None => {
+                l.icon(Icon::Endless, -4.5 * 0.022, 0.15, 0.022, ui::ACCENT);
+                // The next shell a run deep enough opens, and its drops.
+                if let Some(&(i, drops)) = SHELL_ENDLESS_RUNS.iter().find(|s| !progress::shell_unlocked(p, s.0)) {
+                    let (head, what) = (format!("@{drops}"), format!("SHELL {}", SHELLS[i].0));
+                    goal_line(&mut l, &head, Icon::Endless, &what, tour::GOAL_RIGHT - goal_width(&head, &what), tour::GOAL_Y);
+                }
+            }
         }
         self.tour_header(&mut l, run.is_some(), endless_key(self.one_hand_runs));
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {
