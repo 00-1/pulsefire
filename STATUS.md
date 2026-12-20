@@ -424,8 +424,8 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Untested on Quest 3:** the time it saves. Pass A5 (“What the GPU spends”) shows it.
 - 2026-12-20 · Claude worker 7 (lw7) — **DAILY does not stay easy after one bad song, and the task list can be read again** (S7 and S8 of the [01:15 review](docs/reviews/cloud-20261220-0115.md)).
   - **DAILY.** One failed chart held every song not yet played a level lower until that very chart was beaten. Now a level counts as mastered when more songs have an S there than charts have a fail. A level only scraped through (a C or D) is offered again once the one below is mastered; before, DAILY never went back to it.
+- 2026-12-20 · Claude worker 7 (lw7) — **The task list can be read again, and charts are checked for overlapping targets.** Nothing in the game changed.
   - **Hand order** (the [core-tests report](docs/cloud/core-tests-20261220-0045.md)): no rules change. None of the 556 pairs of targets due together in the setlist overlap, even at AIM ASSIST's double size, so no good shot can go to the wrong target. The sim now fails if a new chart breaks that.
   - **TASKS.md.** Of 240 lines from cloud agents, 112 were done or claimed and are gone, each checked by a search of the code or docs. 39 questions moved to [headset-checks](docs/headset-checks.md). The rest is split into what the owner decides and what any worker can do. GAME_DESIGN took 14 sentences that were waiting there.
   - **Emulator.** The CI step now stops 15 s after the script's own limit, not 5 s, which leaves time to clean up.
-  - **Verified:** the game crate's 402 tests and `tools/check.sh` on the PC; on GitHub runners the [sim and core tests](https://github.com/00-1/pulsefire/actions/runs/50565651322) and all 1068 [Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50565651296).
-  - **Untested on Quest 3.** The step limit has not been needed yet.
+  - **Verified:** the new check passes on every chart (`cargo test -p pulsefire-sim --test assist`, on the PC), and the [sim and core tests](https://github.com/00-1/pulsefire/actions/runs/50565651322) passed on a GitHub runner.
