@@ -140,9 +140,9 @@ struct Pulse {
     ms: u32,
     /// When it should start (monotonic). Once sent, when it did.
     at_ns: i64,
+    /// When the cue asked for it: lateness counts from here.
+    due_ns: i64,
     sent: bool,
-    /// It went out before, and only its silence was taken.
-    again: bool,
 }
 
 /// Per-hand PCM rates and this frame's mixed one-shots.
@@ -230,9 +230,10 @@ impl PcmHaptics {
     /// A cue to start at `at_ns` (monotonic). The wait becomes silence in
     /// front of it when the frame is sent ([`PcmHaptics::dispatch`]), so it
     /// lands on time between two frames whatever the frame still has to do.
-    /// Vibration cannot wait and plays at once.
+    /// Vibration cannot wait and plays at once. Over [`ahead_ns`] late, it is
+    /// dropped.
     pub fn pulse(&mut self, hand: usize, amplitude: f32, ms: u32, at_ns: i64) {
-        self.pulse[hand] = Some(Pulse { amplitude, ms, at_ns, sent: false, again: false });
+        self.pulse[hand] = Some(Pulse { amplitude, ms, at_ns, due_ns: at_ns, sent: false });
     }
 
     /// Put the hand's pulse into this frame's buffer: a new one after its
@@ -243,7 +244,7 @@ impl PcmHaptics {
         let rate = self.rate[hand];
         if !p.sent {
             // The frame stalled meanwhile: a knock off its beat is worse than none.
-            if p.again && now_ns - p.at_ns > ahead_ns() {
+            if now_ns - p.due_ns > ahead_ns() {
                 self.pulse[hand] = None;
                 return;
             }
@@ -253,7 +254,7 @@ impl PcmHaptics {
             let alone = self.buzz_ms[hand] == 0;
             self.peak[hand] = self.peak[hand].max(p.amplitude.min(self.limit));
             self.buzz_ms[hand] = self.buzz_ms[hand].max(p.ms);
-            p.at_ns = p.at_ns.clamp(now_ns, now_ns + MAX_WAIT_NS);
+            p.at_ns = p.due_ns.clamp(now_ns, now_ns + MAX_WAIT_NS);
             if rate > 0.0 {
                 // As `mix` does: one that would not fit waits less.
                 let room = BUFFER.saturating_sub(len(p.ms, rate)) as f64 / f64::from(rate);
@@ -390,7 +391,6 @@ impl PcmHaptics {
                 if let Some(p) = self.pulse[hand].as_mut().filter(|p| p.sent) {
                     let wait = ((p.at_ns - now_ns) as f32 / 1e9 * rate).round();
                     p.sent = wait < consumed as f32;
-                    p.again = !p.sent;
                 }
             } else {
                 // Buzzed instead, or not at all: nothing is left to play on.
@@ -623,6 +623,35 @@ mod tests {
             assert_eq!(b.iter().any(|&x| x != 0.0), knocks, "{stall}");
             assert_eq!(p.pulse[0].is_some(), knocks);
         }
+    }
+
+    #[test]
+    fn a_pulse_first_sent_long_after_its_beat_is_dropped() {
+        for rate in [0.0, 2000.0] {
+            for (late, knocks) in [(ahead_ns(), true), (ahead_ns() + 1, false), (50_000_000, false)] {
+                let mut p = PcmHaptics::default();
+                p.set_rate(0, rate);
+                p.pulse(0, 0.5, 20, 10_000_000);
+                let mut pcm = false;
+                let buzz = p.dispatch(0, true, 10_000_000 + late, |b, _| {
+                    pcm = b.iter().any(|&x| x != 0.0);
+                    (Ok::<_, ()>(()), b.len() as u32)
+                });
+                assert_eq!((pcm, buzz.is_some()), (knocks && rate > 0.0, knocks && rate == 0.0), "{rate} Hz, {late}");
+                assert_eq!(p.pulse[0].is_some(), pcm);
+            }
+        }
+    }
+
+    /// The first frame cut its wait short. Sent again, it has its own beat.
+    #[test]
+    fn a_pulse_sent_again_goes_back_to_its_own_beat() {
+        let mut p = PcmHaptics::default();
+        p.set_rate(0, 2000.0);
+        p.pulse(0, 0.5, 20, 30_000_000);
+        p.dispatch(0, true, 0, |_, _| (Ok::<_, ()>(()), 5));
+        let b = sent(&mut p, 20_000_000);
+        assert_eq!(b.iter().position(|&x| x != 0.0), Some(20));
     }
 
     #[test]

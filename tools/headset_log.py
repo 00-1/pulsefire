@@ -137,6 +137,7 @@ class Log:
         self.audio_failures = []
         self.audio_rate = None
         self.xruns_total = self.mixed_xruns = 0
+        self.frames_ahead = set()
         self.xrun_transition = False
         self.mixed_callbacks = False
         self.mixed_over = 0
@@ -243,6 +244,11 @@ class Log:
             old, new = got["relaxed"]
             self.resizes.append(f"audio buffer given back after a clean stretch: {old} -> {new} frames")
         sample = got.get("resize") or got.get("audio_perf")
+        # A block still on its way reads as minus its length. AAudio counting
+        # frames the mixer never made would shift the song clock by as much.
+        ahead = re.search(r"written-rendered (\d+)fr", s)
+        if ahead and int(ahead[1]):
+            self.frames_ahead.add(int(ahead[1]))
         if "state" in got or sample:
             x = num(got["state"][2] if "state" in got else sample[0])
             d = grown(self.xruns, x)
@@ -445,6 +451,8 @@ def checks(log):
         add("A4", "LOOK", resize)
     if h["state"] or h["audio_perf"] or h["resize"]:
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
+    if log.frames_ahead:
+        add("A4", "LOOK", f"AAudio counts frames the mixer never made, the song clock is off by them: {sorted(log.frames_ahead)}")
     if log.mixed_xruns:
         add("A4", "LOOK", f"audio xruns across playback transitions: {log.mixed_xruns:.0f}")
     if not h["opened"]:
@@ -525,7 +533,7 @@ def sample():
             f" | edge->sync p50 6.0 p99 11.0ms | fov {fov}")
 
     def audio(xruns):
-        say(f"audio state Started Exclusive xruns {xruns} grows 0 epoch 1 written-rendered 96fr buffer 192 sfx dropped 0 waits 0 timeouts 0 max 0ns output latency ~9.0ms"
+        say(f"audio state Started Exclusive xruns {xruns} grows 0 epoch 1 written-rendered -96fr buffer 192 sfx dropped 0 waits 0 timeouts 0 max 0ns output latency ~9.0ms"
             " | clock resid max 0.80ms resets 0 rejected 0 stale 0 | src ts switches 0 ts age max 12ms cb lat 9.0ms jump max 0.10ms split max 0.40ms | anchor true | xr->mono Some(0)")
 
     say("pulsefire 0.1.0 (3af3447aa) starting")
@@ -703,6 +711,11 @@ def self_test():
     modes.line(state(0))
     assert ("B3", "LOOK", "sharing at audio open 2: Shared (requested Exclusive first)") in checks(modes)
     assert ("B3", "PASS", "exclusive audio state samples: 1 of 1") in checks(modes)
+    for delta in ["0", "-96", "n/a"]:
+        modes.line(f"{state(0)} written-rendered {delta}fr buffer 192")
+    assert not modes.frames_ahead
+    modes.line(f"{state(0)} written-rendered 192fr buffer 192")
+    assert any(b == "A4" and v == "LOOK" and "[192]" in t for b, v, t in checks(modes))
     for failure in ["initial audio open failed: AAudio start: Error", "audio recovery exhausted; continuing silent",
                     "audio disabled: AAudio start: Error", "audio reopen failed: AAudio open: Error",
                     "audio reopen worker: no resources", "audio reopen worker panicked",
