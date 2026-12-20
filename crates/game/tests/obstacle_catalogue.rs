@@ -12,6 +12,7 @@ use pulsefire_core::geom::{v3, Ray, Vec3};
 use pulsefire_core::judge::{Arena, Form, Input, InputKind, Judge, Judgement, Outcome, Part};
 use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, EVEN_PACE_RULES, LEAN_SEATED_M, M_PER_BEAT, VARIETY_RULES};
 use pulsefire_core::tempo::PPQ;
+use pulsefire_game::practice::{self, PracticeSection};
 use pulsefire_game::authored;
 
 const RATE: u32 = 48_000;
@@ -209,20 +210,26 @@ fn dodge_passes(c: &Chart, arena: Arena, name: &str) {
 fn short_early_or_wrong_way_dodges_hit_every_obstacle() {
     // Every song once, its hardest chart: the paths do not depend on notes.
     for (name, c) in charts().into_iter().filter(|(_, c)| c.difficulty == Difficulty::Expert) {
-        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
-            let arena = Arena { obstacles: level, seated, ..Arena::default() };
-            let j = Judge::new(&c, RATE, arena);
-            let n = j.obstacles().list().len();
-            let cases: [(&str, Path, f32, f32); 3] = [("two centimetres short", lean, -0.02, 1.0), ("back too soon", back_too_soon, 0.06, 1.0), ("the wrong way", lean, 0.06, -1.0)];
-            for (what, path, spare, sign) in cases {
-                let out = play(&mut Judge::new(&c, RATE, arena), heads(&j, path, |o| o.clear + spare, sign));
-                let want: Vec<_> = j.obstacles().list().iter().map(|o| if o.is_slug() && sign < 0.0 { Judgement::MinePassed } else { Judgement::MineHit }).collect();
-                assert_eq!((dodges(&out), want.len()), (want, n), "{name} {level:?} seated {seated}: {what}");
-            }
-            // Standing still, head tracked.
-            let still = play(&mut Judge::new(&c, RATE, arena), heads(&j, lean, |_| 0.0, 1.0));
-            assert_eq!(dodges(&still), vec![Judgement::MineHit; n], "{name} {level:?} seated {seated}: still");
+        dodges_that_fail_hit(&c, &name);
+    }
+}
+
+/// Short, back too soon, the wrong way and standing still hit every
+/// obstacle of `c`'s runs, at each level and seat.
+fn dodges_that_fail_hit(c: &Chart, name: &str) {
+    for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+        let arena = Arena { obstacles: level, seated, ..Arena::default() };
+        let j = Judge::new(c, RATE, arena);
+        let n = j.obstacles().list().len();
+        let cases: [(&str, Path, f32, f32); 3] = [("two centimetres short", lean, -0.02, 1.0), ("back too soon", back_too_soon, 0.06, 1.0), ("the wrong way", lean, 0.06, -1.0)];
+        for (what, path, spare, sign) in cases {
+            let out = play(&mut Judge::new(c, RATE, arena), heads(&j, path, |o| o.clear + spare, sign));
+            let want: Vec<_> = j.obstacles().list().iter().map(|o| if o.is_slug() && sign < 0.0 { Judgement::MinePassed } else { Judgement::MineHit }).collect();
+            assert_eq!((dodges(&out), want.len()), (want, n), "{name} {level:?} seated {seated}: {what}");
         }
+        // Standing still, head tracked.
+        let still = play(&mut Judge::new(c, RATE, arena), heads(&j, lean, |_| 0.0, 1.0));
+        assert_eq!(dodges(&still), vec![Judgement::MineHit; n], "{name} {level:?} seated {seated}: still");
     }
 }
 
@@ -506,4 +513,96 @@ fn walls_and_beams_ride_in_at_the_pace_of_the_land() {
     }
     slid.sort_unstable();
     assert_eq!(slid, ["moth-parade", "second-wind", "tin-carousel"]);
+}
+
+/// ENDLESS plays one DROP at a time and plans its walls and beams on that
+/// drop's notes alone (`quest/src/app.rs`: "keeps its drop-local plan"),
+/// so they fall on other beats than in the whole song, which the tests
+/// above check. Each of [`ways`] cut to each of its song's drops, as
+/// `menu/endless.rs` picks them: FADE leaves the chart as it is.
+/// Each comes with its drop.
+fn endless_drops() -> Vec<(Way, PracticeSection)> {
+    ways()
+        .into_iter()
+        .flat_map(|w| {
+            let drops: Vec<_> = practice::sections(&w.chart.song).into_iter().filter(|s| s.label.starts_with("DROP")).collect();
+            drops.into_iter().map(move |s| {
+                let way = Way {
+                    what: format!("{} ENDLESS {}", w.what, s.label),
+                    how: w.how.clone(),
+                    chart: practice::section_chart(&w.chart, &s),
+                    speed_pct: w.speed_pct,
+                    lean: w.lean,
+                };
+                (way, s)
+            })
+        })
+        .collect()
+}
+
+/// An ENDLESS drop's walls and beams stay on its beats, spaced out, clear
+/// of its first two bars and its last one, and inside the drop, where the
+/// run ends (`EndlessDrop` cuts it one beat after the drop). And the
+/// drops do get some: at FULL standing, most of them.
+#[test]
+fn endless_drops_get_walls_and_beams_on_their_beats_inside_the_drop() {
+    let beat = u64::from(PPQ);
+    let (mut drops, mut with) = (0, 0);
+    for (w, drop) in endless_drops().into_iter().filter(|(w, _)| w.how == "as charted" && w.lean != Some(Hand::Left)) {
+        let c = &w.chart;
+        let (Some(first), Some(end)) = (c.notes.first().map(|n| n.tick), c.notes.iter().map(|n| n.end_tick()).max()) else {
+            panic!("{}: a drop without notes", w.what)
+        };
+        assert!(first >= drop.start_tick() && end < drop.end_tick(), "{}: notes outside the drop", w.what);
+        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            let j = Judge::new(c, RATE, w.arena(level, seated));
+            let list: Vec<_> = j.obstacles().list().iter().filter(|o| !o.is_slug()).copied().collect();
+            let ticks: Vec<u64> = list
+                .iter()
+                .map(|o| (first / beat..=end / beat).map(|b| b * beat).find(|&t| c.tempo.tick_to_frame(t, RATE) == o.frame).unwrap_or_else(|| panic!("{} {level:?}: off the beat or outside the drop at {}", w.what, o.frame)))
+                .collect();
+            let gap = spacing_beats(c.difficulty, level) * beat;
+            assert!(ticks.windows(2).all(|t| t[1] - t[0] >= gap), "{} {level:?} seated {seated}: {ticks:?}", w.what);
+            assert!(ticks.iter().all(|&t| t >= first + 8 * beat && t + 4 * beat <= end), "{} {level:?} seated {seated}: in the first two bars or the last one: {ticks:?}", w.what);
+            if (level, seated) == (Level::Full, false) {
+                drops += 1;
+                with += usize::from(!list.is_empty());
+            }
+        }
+    }
+    assert!(drops > 0 && with * 2 > drops, "{with} of {drops} drops have walls or beams");
+}
+
+/// ENDLESS: a person-shaped dodge passes every wall, beam and slug of
+/// every drop without costing a shot, in every way it is played.
+#[test]
+fn a_person_shaped_dodge_passes_every_endless_drop_obstacle() {
+    for (w, _) in endless_drops().into_iter().filter(|(w, _)| w.speed_pct == 100) {
+        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            // Some dense drops have none (the count test above).
+            if !Judge::new(&w.chart, RATE, w.arena(level, seated)).obstacles().list().is_empty() {
+                dodge_passes(&w.chart, w.arena(level, seated), &format!("{} {level:?} seated {seated}", w.what));
+            }
+        }
+    }
+}
+
+/// ENDLESS: short, early, wrong-way and still heads hit every obstacle of
+/// each Expert drop, where ENDLESS spends most of its run.
+#[test]
+fn short_early_or_wrong_way_dodges_hit_every_endless_drop_obstacle() {
+    for (w, _) in endless_drops().into_iter().filter(|(w, _)| w.how == "as charted" && w.chart.difficulty == Difficulty::Expert) {
+        dodges_that_fail_hit(&w.chart, &w.what);
+    }
+}
+
+/// ENDLESS: targets, shards and hold cursors stay in sight past each
+/// drop's walls and beams, under every way and NOTE SPEED.
+#[test]
+fn endless_drop_targets_stay_in_sight_past_their_walls_and_beams() {
+    for (w, _) in endless_drops() {
+        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            in_sight_everywhere(&Judge::new(&w.chart, RATE, w.arena(level, seated)), &format!("{} {level:?} seated {seated}", w.what));
+        }
+    }
 }
