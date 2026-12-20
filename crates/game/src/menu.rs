@@ -33,6 +33,7 @@ mod next;
 pub mod players;
 mod presses;
 mod edge;
+mod flip;
 mod recall;
 mod retrace;
 mod records;
@@ -1055,7 +1056,7 @@ impl FrontEnd {
         if navigate.is_none() && self.stick_armed {
             self.bumped = None;
         }
-        if let Some((dx, dy)) = navigate {
+        if let Some((dx, dy)) = navigate.filter(|&(dx, dy)| !self.flip_stick(dx, dy, cmds)) {
             let next = self.stick_target(dx, dy);
             self.bump_edge(next, (dx, dy), cmds);
             if next != self.focus {
@@ -2364,6 +2365,7 @@ mod tests {
     mod practice_reset;
     mod presses;
     mod edge;
+    mod flip;
     mod recall;
     mod retrace;
     mod replay;

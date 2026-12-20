@@ -20,10 +20,17 @@ fn round_trips(d: &mut Driver, what: &str) {
     assert!(acts.len() > 1, "{what}: a panel to walk");
     for act in acts {
         for dir in DIRS {
+            let chart = (d.fe.song, d.fe.difficulty, d.fe.section);
             d.fe.focus = d.fe.layout().find(act);
             push(d, dir);
             let to = in_focus(d);
-            if to != Some(act) {
+            if d.fe.song != chart.0 {
+                // Out past a song arrow the stick flips songs (`flip.rs`),
+                // not focus: put the chart back for the next push.
+                (d.fe.song, d.fe.difficulty, d.fe.section) = chart;
+                d.fe.dirty = true;
+                d.frame(MenuInput::default());
+            } else if to != Some(act) {
                 push(d, (-dir.0, -dir.1));
                 assert_eq!(in_focus(d), Some(act), "{what}: {act:?} along {dir:?} went to {to:?} and did not come back");
             }

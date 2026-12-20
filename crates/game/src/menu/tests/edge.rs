@@ -55,12 +55,20 @@ fn dead_ends(d: &mut Driver, what: &str) -> usize {
     let mut bumps = 0;
     for act in acts {
         for (x, y) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let song = d.fe.song;
             let here = d.fe.layout().find(act);
             d.fe.focus = here;
             d.cmds.clear();
             d.frame(MenuInput { stick: [x, y], ..Default::default() });
             d.frame(MenuInput::default());
-            if d.fe.focus == here {
+            // Out past a song arrow the stick flips the song (`flip.rs`).
+            let flip = (act == Act::PrevSong && x < 0.0) || (act == Act::NextSong && x > 0.0);
+            if flip {
+                assert_eq!(kinds(d), [Feedback::Select], "{what}: {act:?} along ({x}, {y}) flips");
+                d.fe.song = song;
+                d.fe.dirty = true;
+                d.frame(MenuInput::default());
+            } else if d.fe.focus == here {
                 assert_eq!(kinds(d), [Feedback::Edge], "{what}: {act:?} along ({x}, {y})");
                 bumps += 1;
             } else {
