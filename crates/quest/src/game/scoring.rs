@@ -158,7 +158,7 @@ mod tests {
         let song = Song {
             spec: CATALOGUE[0],
             tempo: TempoMap::constant(120_000),
-            events: vec![SeqEvent { tick: 480, instr: Instr::Lead, note: 81, vel: 1.0, len: 120, section: Section::Verse, salience: 3 }],
+            events: vec![SeqEvent { tick: 480, instr: Instr::Lead, note: 81, vel: 1.0, len: 120, section: Section::Verse, salience: 3, octave: 0 }],
             bars: 1,
             bar_sections: vec![Section::Verse],
             bar_chords: vec![[48, 52, 55]],

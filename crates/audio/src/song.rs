@@ -2,6 +2,7 @@
 //! music and every difficulty's chart, so targets always land on sounds.
 
 mod hats;
+mod hook;
 pub(crate) mod mines;
 mod moments;
 
@@ -946,6 +947,11 @@ const EARLY_SHARE: [(&str, [usize; 4]); 11] = [
 
 /// Level of every drop before the last, which plays in full (-0.9 dB).
 const HELD_BACK: f32 = 0.9;
+/// Level of a verse's kick and bass against the rest of the verse (-3 dB).
+const VERSE_LOW: f32 = 0.7;
+/// Level of a build's kicks in its last bar: they give way to the roll, so
+/// the drop's first one lands on silence below.
+const BUILD_KICK: f32 = 0.5;
 /// Level of each song's verses, so that its first drop lands 2.5 LU above
 /// them. The sim's `balance` report prints where it does and fails under 2.
 const VERSE_LEVEL: [(&str, f32); 12] = [
@@ -1088,6 +1094,15 @@ pub struct SeqEvent {
     /// kicks and chord changes, 2 backbeats and accented lead, 1 other kicks,
     /// off-beat bass and lead, 0 hats and ghosts.
     pub salience: u8,
+    /// Octaves it sounds away from `note`, which is where charts place it.
+    pub octave: i8,
+}
+
+impl SeqEvent {
+    /// The note the mixer plays, before any change of key.
+    pub(crate) fn sounding(&self) -> u8 {
+        (i32::from(self.note) + 12 * i32::from(self.octave)).clamp(0, 127) as u8
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1214,6 +1229,8 @@ impl Song {
 
         // The band steps back for the moment before the last drop.
         let moment = moments::of(spec.id).zip(moment_tick(&bar_sections));
+        // Octaves the tune's bar is moved by.
+        let octave = std::cell::Cell::new(0);
         let mut ev = Vec::new();
         let mut push = |tick: u64, instr: Instr, note: u8, vel: f32, len: u64, section: Section, salience: u8| {
             if let Some((m, t0)) = moment.filter(|(_, t0)| (*t0..t0 + moments::SPAN).contains(&tick)) {
@@ -1222,7 +1239,7 @@ impl Song {
                     return;
                 }
             }
-            ev.push(SeqEvent { tick, instr, note, vel, len, section, salience });
+            ev.push(SeqEvent { tick, instr, note, vel, len, section, salience, octave: octave.get() });
         };
         let mut section_start = 0u32;
         let mut drops = 0u32;
@@ -1302,6 +1319,12 @@ impl Song {
                 // the roll alone, with the lights down.
                 let early = sec == Build && 2 * bar_in_sec < sec_len;
                 let hush = sec == Build && last_bar_of_sec;
+                let give = if early || sec != Build || spec.tutorial {
+                    1.0
+                } else {
+                    let half = sec_len / 2;
+                    1.0 - (1.0 - BUILD_KICK) * (bar_in_sec + 1 - half) as f32 / (sec_len - half) as f32
+                };
                 for &st in kick_steps(spec.groove, b / 2) {
                     if (early && st % 8 != 0) || (hush && st >= 12) {
                         continue;
@@ -1311,7 +1334,7 @@ impl Song {
                         continue;
                     }
                     let sal = if st == 0 || st == 8 { 3 } else { 1 };
-                    push(t0 + st * S16, Instr::Kick, 0, if st == 0 { 1.0 } else { 0.9 } * fade, S16, sec, sal);
+                    push(t0 + st * S16, Instr::Kick, 0, if st == 0 { 1.0 } else { 0.9 } * fade * give, S16, sec, sal);
                 }
                 if sec != Outro {
                     let sixteenths = sec == Drop && (spec.hats16 || (lift && bar_in_sec >= 8));
@@ -1371,7 +1394,11 @@ impl Song {
                     push(t0, Instr::Riser, 0, 0.9, 2 * BAR, sec, 0);
                 }
                 if sec == Drop && bar_in_sec == 0 {
-                    push(t0, Instr::SubDrop, 0, 1.0, BAR, sec, 0);
+                    push(t0, Instr::SubDrop, 0, if spec.tutorial { 1.0 } else { 1.3 }, BAR, sec, 0);
+                }
+                // A long drop lands a second time half way.
+                if sec == Drop && bar_in_sec > 0 && bar_in_sec % 8 == 0 && !spec.tutorial {
+                    push(t0, Instr::SubDrop, 0, 0.8, BAR, sec, 0);
                 }
                 if sec == Build {
                     if bar_in_sec >= sec_len / 2 && !last_bar_of_sec {
@@ -1440,12 +1467,15 @@ impl Song {
                 if sec == Drop {
                     // Every other phrase answers the hook with a run up the chord.
                     let answer = (bar_in_sec / 4) % 2 == 1;
+                    let turn = hook::turn(&spec, sec, bar_in_sec, (drops - 1, total_drops));
+                    octave.set(turn.octave);
+                    let voice = std::cell::Cell::new(turn.level());
                     let mut lead_note = |tick: u64, d: i32, len: u64, vel: f32| {
                         let sal = if vel > 0.9 || tick % (BEAT / 2) == 0 { 2 } else { 1 };
-                        push(tick, lead, spec.scale.note(lead_root, d), vel, len, sec, sal);
+                        push(tick, lead, spec.scale.note(lead_root, d), vel * voice.get(), len, sec, sal);
                         if lift {
                             // A third below, behind the tune.
-                            push(tick, lead, spec.scale.note(lead_root, d - 2), vel * 0.5, len, sec, 0);
+                            push(tick, lead, spec.scale.note(lead_root, d - 2), vel * 0.5 * voice.get(), len, sec, 0);
                         }
                     };
                     let run_from = if answer && bar_in_sec % 4 == 3 { t0 + BAR / 2 } else { u64::MAX };
@@ -1454,6 +1484,8 @@ impl Song {
                             lead_note(tick, d, len.min(run_from - tick), vel);
                         }
                     });
+                    octave.set(0);
+                    voice.set(1.0);
                     if run_from != u64::MAX {
                         let base = degree.rem_euclid(7);
                         if triple {
@@ -1512,7 +1544,9 @@ impl Song {
                     // The verse's tune, softer than a hook. On the beat it
                     // meets the drums, so Normal charts follow it without
                     // getting busier; its off-beats are for Hard.
+                    let voice = hook::turn(&spec, sec, bar_in_sec, (drops, total_drops)).level();
                     style.tune.emit(t0, bar_in_sec % 4, |tick, d, len, vel| {
+                        let vel = vel * voice;
                         let sal = if tick % BEAT == 0 { 2 } else { 1 };
                         push(tick, lead, spec.scale.note(lead_root, d), vel * 0.75, len, sec, sal);
                         if bar_in_sec >= 8 {
@@ -1607,20 +1641,23 @@ impl Song {
         let climb_tick = self.last_drop_tick().filter(|_| self.spec.key_lift > 0);
         let lift = |tick: u64| if climb_tick.is_some_and(|t| tick >= t) { self.spec.key_lift } else { 0 };
         let mut melody: Vec<(i64, u8)> = Vec::new();
-        let mut best = (u64::MAX, 0u8, 0.0f32);
+        let mut best = (u64::MAX, 0u8, 0u8, 0.0f32);
         for e in &self.events {
             // The lead over arps and plucks, then the loudest.
-            let rank = match e.instr {
-                i if i == self.spec.lead => 2,
-                Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck => 1,
+            // The tune may be played softly: it is told from an arp on its voice
+            // by salience, or by coming first.
+            let (rank, vel) = match e.instr {
+                i if i == self.spec.lead => (2, 0.0),
+                Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck => (1, e.vel),
                 _ => continue,
             };
+            let place = (rank, if rank == 2 { e.salience } else { 0 }, vel);
             let hit = (self.tempo.tick_to_frame(e.tick, rate), HitNotes::fold(e.note + lift(e.tick)));
             if e.tick != best.0 {
-                best = (e.tick, rank, e.vel);
+                best = (e.tick, place.0, place.1, place.2);
                 melody.push(hit);
-            } else if (rank, e.vel) > (best.1, best.2) {
-                best = (e.tick, rank, e.vel);
+            } else if place > (best.1, best.2, best.3) {
+                best = (e.tick, place.0, place.1, place.2);
                 *melody.last_mut().expect("a note on this tick") = hit;
             }
         }
@@ -1647,8 +1684,10 @@ impl Song {
             Some((tick - from) as f32 / (to - from).saturating_sub(BAR).max(1) as f32)
         };
         let mut stage = stage::Stage::default();
+        let extras = self.extras();
         let mut out: Vec<FrameEvent> = self.events
             .iter()
+            .chain(&extras)
             .map(|e| {
                 let chord = self.bar_chords.get((e.tick / BAR) as usize);
                 let pan = stage.pan(e.instr, chord.and_then(|c| c.iter().position(|n| n % 12 == e.note % 12)));
@@ -1660,10 +1699,12 @@ impl Song {
                     freq: if crate::kit::is_drum(e.instr) {
                         kit
                     } else {
-                        midi_to_hz(f32::from(e.note + if e.tick >= climb && e.note != 0 { self.spec.key_lift } else { 0 }))
+                        midi_to_hz(f32::from(e.sounding() + if e.tick >= climb && e.note != 0 { self.spec.key_lift } else { 0 }))
                     },
                     vel: match e.section {
                         Drop if e.tick < climb && !self.spec.tutorial => e.vel * HELD_BACK,
+                        // Low voices step further back: the drop brings the floor.
+                        Verse if matches!(e.instr, Instr::Kick | Instr::Bass | Instr::Reese) && !self.spec.tutorial => e.vel * self.spec.verse_level() * VERSE_LOW,
                         Verse => e.vel * self.spec.verse_level(),
                         _ => e.vel,
                     },
