@@ -120,6 +120,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] docs lane: GAME_DESIGN §2, Sustain beam row, after "possibly along a path of cells": add "; while it waits, a swell runs down its body from head to tail on each beat, widening the joints but never moving the path (`quest/src/game/slither.rs`)". ([report](docs/cloud/enemies1-20261219-2342.md))
+- [ ] Owner, at the headset: in a dense drop, check that the breathing hold body reads as alive and never makes the path harder to follow. Tune `SWELL` in `game/slither.rs`. ([report](docs/cloud/enemies1-20261219-2342.md))
 - [ ] Owner on headset: on a Hard song's last drop, watch the first targets of the boss fight. Do they read as coming up out of the rising boss? ([report](docs/cloud/enemies2-20261219-2327.md))
 - [ ] Owner on headset (pass C18): lean past a wall while turning to shoot a target on the wall's side, and duck a beam while looking up. Both should pass. The offsets are `EYE_UP_M` and `EYE_FWD_M` in `quest/src/game/neck.rs`. ([report](docs/cloud/obstacles-20261219-2332.md))
 - [ ] docs lane: add the §7 sentence above to "Lesson order", item 7. ([report](docs/cloud/tutorial-20261219-2327.md))
