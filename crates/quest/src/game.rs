@@ -3203,9 +3203,10 @@ fn error_readout(scene: &mut Scene, ms: f32, base: [f32; 3], scale: f32, fade: f
     let n = ms.abs().round().min(999.0) as u64;
     let digits = if n >= 100 { 3 } else if n >= 10 { 2 } else { 1 };
     let c = if n <= 5 { [0.9, 0.95, 1.0] } else if ms < 0.0 { [0.45, 0.7, 1.0] } else { [1.0, 0.65, 0.3] };
-    let col = [c[0], c[1], c[2], 0.3 + 0.7 * fade];
+    // It goes out in flat tones, the sign a dither ahead (`ms_tone`).
     let centre = [base[0] + 0.05 * k, base[1] - 0.95 * k, base[2]];
-    number(scene, n, digits, centre, h, col);
+    number(scene, n, digits, centre, h, [c[0], c[1], c[2], crate::ms_tone::level(false, fade)]);
+    let col = [c[0], c[1], c[2], crate::ms_tone::level(true, fade)];
     let w = h * 0.55;
     let t = h * 0.16;
     let x = centre[0] - w * 1.6 * (digits as f32 + 1.0) / 2.0 - w * 0.2;
@@ -4393,6 +4394,38 @@ mod tests {
         };
         // Digit bars, then: minus 1, plus 2, plus-minus 3.
         assert_eq!((cubes(-8.0), cubes(8.0), cubes(0.2), cubes(-0.2)), (7 + 1, 7 + 2, 6 + 3, 6 + 3));
+    }
+
+    /// The readout goes out in flat tones as `draw` fades it, its sign a
+    /// dither ahead of its digits, instead of dimming smoothly.
+    #[test]
+    fn the_timing_readout_goes_out_in_dithered_tone_steps() {
+        let (mut digit_tones, mut apart, mut last) = (Vec::<f32>::new(), 0, [f32::INFINITY; 2]);
+        for i in 0..600 {
+            let fade = (1.0 - f64::from(i) / 1000.0 / ERR_SHOW_SECS) as f32;
+            let mut s = Scene::default();
+            error_readout(&mut s, 12.0, [0.0; 3], 1.0, fade);
+            let one = |m: MeshId| {
+                let l = &s.lists[m as usize];
+                assert!(l.windows(2).all(|w| w[0].color[3] == w[1].color[3]), "one tone per part");
+                l[0].color[3]
+            };
+            let (digits, sign) = (one(MeshId::Tile), one(MeshId::Cube));
+            assert!(sign <= digits && digits - sign <= 0.175 + 1e-5, "{sign} {digits}");
+            assert!(digits <= last[0] && sign <= last[1], "never brighter later");
+            last = [digits, sign];
+            for v in [digits, sign] {
+                assert!((v - (0.3 + 0.7 * fade)).abs() <= 0.175 + 1e-5, "{v} near the old fade {fade}");
+            }
+            if digit_tones.last() != Some(&digits) {
+                digit_tones.push(digits);
+            }
+            if sign < digits {
+                apart += 1;
+            }
+        }
+        assert_eq!(digit_tones.len(), 5, "{digit_tones:?}");
+        assert!(apart > 200, "two tones side by side for {apart} ms");
     }
 
     #[test]

@@ -35,6 +35,7 @@ pub mod hold_tone;
 pub mod life_tone;
 pub mod lost_tone;
 pub mod mark_tone;
+pub mod ms_tone;
 pub mod shock_tone;
 pub mod spark_tone;
 pub mod input_poll;
