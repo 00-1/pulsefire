@@ -23,13 +23,19 @@ pub struct Bot {
     /// Probability of standing still as an obstacle passes instead of
     /// leaning or ducking out of its way (OBSTACLES LOW and FULL).
     pub dodge_miss: f32,
+    /// Probability of also shooting a slug down in the first quiet moment
+    /// of its flight, with a hand that is not holding (GAME_DESIGN §2,
+    /// Volleys). The bot still leans out of its way as `dodge_miss` says,
+    /// in case the shot goes wide. 0 for the stock bots, so every other
+    /// run is as before.
+    pub slug_shoot: f32,
     pub seed: u64,
 }
 
 impl Bot {
-    pub const PERFECT: Bot = Bot { sigma_ms: 0.0, bias_ms: 0.0, aim_sigma: 0.0, skip: 0.0, decoy_hit: 0.0, dodge_miss: 0.0, seed: 1 };
-    pub const GOOD: Bot = Bot { sigma_ms: 25.0, bias_ms: 8.0, aim_sigma: 0.12, skip: 0.02, decoy_hit: 0.05, dodge_miss: 0.03, seed: 2 };
-    pub const NOVICE: Bot = Bot { sigma_ms: 55.0, bias_ms: -20.0, aim_sigma: 0.3, skip: 0.12, decoy_hit: 0.3, dodge_miss: 0.2, seed: 3 };
+    pub const PERFECT: Bot = Bot { sigma_ms: 0.0, bias_ms: 0.0, aim_sigma: 0.0, skip: 0.0, decoy_hit: 0.0, dodge_miss: 0.0, slug_shoot: 0.0, seed: 1 };
+    pub const GOOD: Bot = Bot { sigma_ms: 25.0, bias_ms: 8.0, aim_sigma: 0.12, skip: 0.02, decoy_hit: 0.05, dodge_miss: 0.03, slug_shoot: 0.0, seed: 2 };
+    pub const NOVICE: Bot = Bot { sigma_ms: 55.0, bias_ms: -20.0, aim_sigma: 0.3, skip: 0.12, decoy_hit: 0.3, dodge_miss: 0.2, slug_shoot: 0.0, seed: 3 };
 }
 
 fn gauss(r: &mut Rng) -> f32 {
@@ -83,10 +89,54 @@ fn head_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
     out
 }
 
+/// Gap kept between a shot at a slug and any target due, so no target can
+/// take the shot first: the charter's own `FREE_MS`.
+const SLUG_FREE_MS: i64 = 200;
+
+/// Presses at the slugs the bot shoots at (`slug_shoot`): at the first
+/// 90 Hz moment after it has noticed one (0.25 s after it is fired, plus
+/// its timing error) with no target due within [`SLUG_FREE_MS`] and a hand
+/// not holding, aimed at where the slug is then with the bot's aim error.
+/// `held` is each hand's holds, press to release. Draws its own noise,
+/// seeded per slug, so the notes and the head are as without it.
+fn slug_inputs(judge: &Judge, bot: Bot, held: &[(Hand, i64, i64)]) -> Vec<Input> {
+    let rate = i64::from(judge.rate());
+    let ms = |m: i64| m * rate / 1000;
+    let step = rate / AIM_HZ;
+    let mut out = Vec::new();
+    for o in judge.obstacles().list().iter().filter(|o| o.is_slug()) {
+        let mut r = Rng::new(bot.seed ^ 0x3c6e_f372_fe94_f82b ^ (o.frame as u64).wrapping_mul(0xc4ce_b9fe_1a85_ec53));
+        if !r.chance(bot.slug_shoot) {
+            continue;
+        }
+        let notice = ms(250) + ((gauss(&mut r) * bot.sigma_ms + bot.bias_ms).abs() * rate as f32 / 1000.0) as i64;
+        let last = o.frame - ms(i64::from(pulsefire_core::obstacle::BEFORE_MS)) - 1;
+        let quiet = |f: i64| judge.targets().iter().all(|t| t.kind == NoteKind::Mine || (t.frame - f).abs() >= ms(SLUG_FREE_MS));
+        let free = |hand: Hand, f: i64| held.iter().all(|&(h, a, b)| h != hand || f < a || f > b);
+        let shot = (0..)
+            .map(|k| o.fired(judge.rate()) + notice + k * step)
+            .take_while(|&f| f <= last)
+            .filter(|&f| quiet(f))
+            .find_map(|f| [Hand::Right, Hand::Left].into_iter().find(|&h| free(h, f)).map(|h| (f, h)));
+        let Some((frame, hand)) = shot else { continue };
+        let Some(at) = o.slug_at(frame, judge.rate()) else { continue };
+        let origin = origin_for(judge, hand);
+        let target = judge.arena.head + at + Vec3 { x: gauss(&mut r) * bot.aim_sigma, y: gauss(&mut r) * bot.aim_sigma, z: 0.0 };
+        out.push(Input { frame, hand, kind: InputKind::Press, ray: Ray { origin, dir: target - origin } });
+    }
+    out
+}
+
+/// Where each hand's shots start, from the head at rest.
+fn origin_for(judge: &Judge, hand: Hand) -> Vec3 {
+    judge.arena.head + Vec3 { x: if hand == Hand::Left { -0.2 } else { 0.2 }, y: -0.3, z: -0.3 }
+}
+
 /// Produce the bot's inputs for a chart (song frames, with aim rays):
 /// presses for every note it plays, and for holds a stream of aim samples
 /// following the cursor plus a release at the end; with obstacles on, the
-/// head's dodges ([`head_inputs`]). Sorted by frame.
+/// head's dodges ([`head_inputs`]) and shots at slugs ([`slug_inputs`]).
+/// Sorted by frame.
 pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
     let rate = judge.rate();
     let rate_f = rate as f32;
@@ -100,7 +150,7 @@ pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
     let mut alt = Hand::Left;
     // Frame until which each hand is busy holding.
     let mut busy = [i64::MIN; 2];
-    let origin_for = |hand: Hand| judge.arena.head + Vec3 { x: if hand == Hand::Left { -0.2 } else { 0.2 }, y: -0.3, z: -0.3 };
+    let mut held = Vec::new();
     for t in judge.targets() {
         let jitter = gauss(&mut r) * bot.sigma_ms + bot.bias_ms;
         let decoy = t.kind == NoteKind::Mine;
@@ -121,7 +171,7 @@ pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
         if busy[hand as usize] >= frame {
             continue; // physically impossible for this bot; skip the note
         }
-        let origin = origin_for(hand);
+        let origin = origin_for(judge, hand);
         let target = judge.position(t, frame)
             + Vec3 { x: gauss(&mut r) * bot.aim_sigma, y: gauss(&mut r) * bot.aim_sigma, z: 0.0 };
         inputs.push(Input { frame, hand, kind: InputKind::Press, ray: Ray { origin, dir: target - origin } });
@@ -137,9 +187,13 @@ pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
             let release = h.end + i64::from(rate) / 50;
             inputs.push(Input { frame: release, hand, kind: InputKind::Release, ray: Ray { origin, dir: judge.hold_cursor(h, h.end) - origin } });
             busy[hand as usize] = release;
+            held.push((hand, frame, release));
         }
     }
     inputs.extend(head_inputs(judge, bot));
+    if bot.slug_shoot > 0.0 {
+        inputs.extend(slug_inputs(judge, bot, &held));
+    }
     inputs.sort_by_key(|s| (s.frame, s.hand, s.kind));
     inputs
 }

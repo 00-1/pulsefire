@@ -31,7 +31,7 @@ fn judgement_is_independent_of_sync_rate_and_delivery_delay() {
     // late must judge identically: scoring uses edge time, not poll time.
     // No misses, so combo order cannot differ between delivery schedules.
     // Centre on the Hard Perfect boundary. Bounded jitter stays within Great.
-    let bot = Bot { sigma_ms: 6.0, bias_ms: 32.0, aim_sigma: 0.04, skip: 0.0, decoy_hit: 0.0, dodge_miss: 0.0, seed: 9 };
+    let bot = Bot { sigma_ms: 6.0, bias_ms: 32.0, aim_sigma: 0.04, skip: 0.0, decoy_hit: 0.0, dodge_miss: 0.0, slug_shoot: 0.0, seed: 9 };
     let chart = Song::generate(CATALOGUE[3]).chart(Difficulty::Hard);
     let reference = play(&chart, bot, 48_000, 90, 0);
     assert_eq!(reference.score.miss, 0);

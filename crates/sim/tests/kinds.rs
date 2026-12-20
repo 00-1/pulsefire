@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 const RATE: u32 = 48_000;
 /// Times well, aims loosely (metres at the target), never skips.
-const SHAKY: Bot = Bot { sigma_ms: 20.0, bias_ms: 5.0, aim_sigma: 0.22, skip: 0.0, decoy_hit: 0.0, dodge_miss: 0.0, seed: 11 };
+const SHAKY: Bot = Bot { sigma_ms: 20.0, bias_ms: 5.0, aim_sigma: 0.22, skip: 0.0, decoy_hit: 0.0, dodge_miss: 0.0, slug_shoot: 0.0, seed: 11 };
 const SEEDS: u64 = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
