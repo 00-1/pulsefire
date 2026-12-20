@@ -70,7 +70,8 @@ mod tests {
                     for seated in [false, true] {
                         let t = at_mix(first, true, hand, failed);
                         let chart = t.chart(START);
-                        let walls = t.obstacles(START, RATE, seated);
+                        // The MIX slug has its own test (`mix_slug.rs`).
+                        let walls: Vec<_> = t.obstacles(START, RATE, seated).into_iter().filter(|o| !o.is_slug()).collect();
                         let want: &[_] = if first { &[FIRST_WALL] } else if failed.contains(&Stage::Dodge) { &WALLS[..1] } else { &WALLS };
                         assert_eq!(walls.len(), want.len());
                         let tempo = &chart.tempo;
@@ -87,7 +88,7 @@ mod tests {
     #[test]
     fn mix_walls_go_one_way_then_the_other_inside_the_run() {
         let t = at_mix(false, true, None, &[]);
-        let kinds: Vec<_> = t.obstacles(START, RATE, false).iter().map(|o| o.kind).collect();
+        let kinds: Vec<_> = t.obstacles(START, RATE, false).iter().filter(|o| !o.is_slug()).map(|o| o.kind).collect();
         assert_eq!(kinds, [Kind::WallLeft, Kind::WallRight]);
         // Two bars of targets before the first, and the last bar left free.
         let mix = Stage::Mix.bars() * 4;

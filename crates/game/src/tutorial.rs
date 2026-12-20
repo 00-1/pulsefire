@@ -762,11 +762,17 @@ impl Tutorial {
     /// Obstacles of the attempt starting at `start_bar`, none but in the
     /// DODGE lesson, a wall each way, then a beam (seated: a wall again),
     /// the SLUG lesson, one from each side with time to aim, and MIX, walls
-    /// among its targets ([`mix_walls`]) when DODGE was taught.
+    /// among its targets ([`mix_walls`]) when DODGE was taught and a slug
+    /// ([`mix_slug`]) when SLUG was.
     pub fn obstacles(&self, start_bar: u64, rate: u32, seated: bool) -> Vec<Obstacle> {
         let tempo = TempoMap::constant(practice_spec().bpm_milli);
         if self.stage() == Stage::Mix && self.stages.contains(&Stage::Dodge) {
-            return mix_walls::obstacles(start_bar, self.first, self.ran_out(Stage::Dodge), &tempo, rate, seated);
+            let mut out = mix_walls::obstacles(start_bar, self.first, self.ran_out(Stage::Dodge), &tempo, rate, seated);
+            if self.stages.contains(&Stage::Slug) {
+                out.push(mix_slug::slug(start_bar, self.ran_out(Stage::Slug), &tempo, rate, seated));
+                out.sort_by_key(|o| o.frame);
+            }
+            return out;
         }
         if self.stage() == Stage::Slug {
             return slug::obstacles(start_bar, self.slow_slugs, &tempo, rate, seated);
@@ -901,6 +907,8 @@ impl Tutorial {
 
 #[path = "tutorial/mix.rs"]
 mod mix;
+#[path = "tutorial/mix_slug.rs"]
+mod mix_slug;
 #[path = "tutorial/mix_walls.rs"]
 mod mix_walls;
 #[path = "tutorial/overdrive.rs"]

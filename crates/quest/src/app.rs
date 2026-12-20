@@ -3361,11 +3361,12 @@ mod tests {
     }
 
     #[test]
-    /// DODGE, SLUG, then MIX's walls among its targets (`tutorial/mix_walls.rs`).
+    /// DODGE, SLUG, then MIX's walls and slug among its targets
+    /// (`tutorial/mix_walls.rs`, `tutorial/mix_slug.rs`).
     fn the_obstacle_lessons_follow_seated_and_the_obstacles_setting() {
         use pulsefire_audio::synth::Patch;
         use pulsefire_core::obstacle::Kind;
-        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft, Kind::Slug { az: 14, el: 12 }, Kind::Slug { az: -14, el: 12 }, Kind::WallLeft, Kind::WallRight]), (0, 0, vec![])] {
+        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft, Kind::Slug { az: 14, el: 12 }, Kind::Slug { az: -14, el: 12 }, Kind::WallLeft, Kind::Slug { az: -28, el: 4 }, Kind::WallRight]), (0, 0, vec![])] {
             let mut rig = Rig::new();
             rig.app.fe.profile.settings.set(Key::Seated, seated);
             rig.app.fe.profile.settings.set(Key::Obstacles, level);
@@ -3379,7 +3380,7 @@ mod tests {
                 let Some(r) = rig.app.run.as_ref() else { break };
                 let t = r.tutorial.as_ref().unwrap();
                 assert!(t.results.iter().all(|&ok| ok), "a player who dodges passes: {:?}", t.results);
-                assert_eq!(r.play.score.obstacles_hit, 0, "the bot leans past MIX's walls too");
+                assert_eq!(r.play.score.obstacles_hit, 0, "the bot gets past MIX's walls and slug too");
                 if check_schedule {
                     // Allow one deck callback to pick up the new lesson.
                     let alerts: Vec<_> = rig.host.deck.mixer.events().iter().copied()
