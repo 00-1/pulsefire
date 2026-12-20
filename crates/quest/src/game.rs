@@ -743,6 +743,12 @@ pub struct Play {
     heat: Heat,
     /// Display-clock seconds the run failed at (health reached 0).
     fail_t: Option<f64>,
+    /// Furthest song frame the play has been updated to. What a decided
+    /// beat sets off (boss, shed plates, toppled shields) runs on
+    /// `frame.max(reached)` ([`Play::fight_clock`]): a pause holds it, and
+    /// a resume's count-in, which goes back over judged beats, does not
+    /// play it again.
+    reached: i64,
     /// Last judged frame of a whole song, for the HUD's progress line;
     /// None (tutorial, section loops, calibration) draws none.
     pub progress_end: Option<i64>,
@@ -862,6 +868,7 @@ impl Play {
             tempo: chart.tempo.clone(),
             heat: Heat::default(),
             fail_t: None,
+            reached: i64::MIN,
             progress_end: None,
             finale: None,
             boss: None,
@@ -1209,6 +1216,7 @@ impl Play {
     }
 
     fn judge_pending(&mut self, now: i64, t: f64, cues: &mut Vec<Cue>) {
+        self.reached = self.reached.max(now);
         if let Some(notes) = &self.hit_notes {
             self.milestone_key = notes.key_at(self.milestone_key_home, now);
         }
@@ -1353,8 +1361,9 @@ impl Play {
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
         // A resume counts in from before the strike: it must not flash twice.
         self.plate_rings.retain(|r| (0.0..f64::from(plate_ring::RING_SECS)).contains(&(t_now - r.t0)));
-        self.sheds.retain(|s| s.at(t_now).is_some());
-        self.topples.retain(|s| s.at(t_now).is_some());
+        let (clock, rate) = (self.fight_clock(now), self.rate);
+        self.sheds.retain(|s| s.at(clock, rate).is_some());
+        self.topples.retain(|s| s.at(clock, rate).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
         self.fleeing.retain(|f| f.at(t_now).is_some());
         self.startles.retain(|s| s.live(t_now));
@@ -1896,6 +1905,13 @@ impl Play {
         &self.outcomes
     }
 
+    /// The song frame what a decided beat set off is drawn at, when frame
+    /// `frame` is drawn or updated: never behind the furthest frame played,
+    /// so a pause or a resume's count-in holds it (`reached`).
+    fn fight_clock(&self, frame: i64) -> i64 {
+        frame.max(self.reached)
+    }
+
     /// Size/glow factor for live targets and hold tubes at display time `t`:
     /// 1 until the run fails, then easing to 0 over [`DISSOLVE_SECS`].
     fn live_scale(&self, t: f64) -> f32 {
@@ -2011,9 +2027,7 @@ impl Play {
         let head = a(self.judge.arena.head);
         if let Some(b) = &self.boss {
             let lunge = if self.view.reduce_motion { 0.0 } else { b.lunge(&self.judge, frame, self.rate) };
-            // The judge settles `late_grace` behind the frame it was polled to.
-            let judged = self.judge.settled().saturating_add(self.judge.windows.late_grace);
-            b.scene(frame, judged, self.rate, beat, &self.view, live, lunge, scene);
+            b.scene(frame, self.reached, self.rate, beat, &self.view, live, lunge, scene);
         }
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.
@@ -2178,8 +2192,9 @@ impl Play {
         for p in &self.particles {
             p.draw(t, scene);
         }
-        shed::shed_scene(&self.sheds, t, scene);
-        topple::topple_scene(&self.topples, t, scene);
+        let clock = self.fight_clock(frame);
+        shed::shed_scene(&self.sheds, clock, self.rate, scene);
+        topple::topple_scene(&self.topples, clock, self.rate, scene);
         if self.live_scale(t) > 0.0 {
             torn::torn_scene(&self.torn, t, scene);
         }

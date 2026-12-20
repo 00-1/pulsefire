@@ -17,7 +17,9 @@ pub(super) const MAX_TOPPLES: usize = 8;
 /// A left-behind shield falls as anything let go of does (m/s²).
 const DROP_G: f32 = 9.8;
 
-/// A shield let go of at display time `t0`.
+/// A shield let go of at song frame `f0`. It runs on the song clock
+/// ([`Play::fight_clock`]), so a pause holds it mid-fall and a resume's
+/// count-in does not drop it again.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Topple {
     /// Centre where it stood, and its facing then.
@@ -31,7 +33,7 @@ pub(super) struct Topple {
     /// Beaten (a hit): it topples outwards. Otherwise its owner got away
     /// and it drops straight down.
     beaten: bool,
-    t0: f64,
+    f0: i64,
 }
 
 /// The shield standing at `c`, facing `face`, turned `lean` radians over
@@ -46,10 +48,11 @@ fn toppled(c: [f32; 3], face: Quat, size: f32, out: f32, lean: f32) -> ([f32; 3]
 }
 
 impl Topple {
-    /// Centre, orientation and remaining scale at display time `t`, or
+    /// Centre, orientation and remaining scale at song frame `clock`, or
     /// `None` once it has gone.
-    pub(super) fn at(&self, t: f64) -> Option<([f32; 3], Quat, f32)> {
-        let u = (t - self.t0) as f32 / TOPPLE_SECS;
+    pub(super) fn at(&self, clock: i64, rate: u32) -> Option<([f32; 3], Quat, f32)> {
+        let age = (clock - self.f0) as f32 / rate as f32;
+        let u = age / TOPPLE_SECS;
         if !(0.0..1.0).contains(&u) {
             return None;
         }
@@ -59,7 +62,6 @@ impl Topple {
             toppled(self.pos, self.face, self.size, self.out, std::f32::consts::FRAC_PI_2 * fall * fall)
         } else {
             // Upright and let go of: it drops, under no one's hand.
-            let age = (t - self.t0) as f32;
             let [x, y, z] = self.pos;
             ([x, y - 0.5 * DROP_G * age * age, z], self.face)
         };
@@ -68,9 +70,9 @@ impl Topple {
     }
 }
 
-pub(super) fn topple_scene(topples: &[Topple], t: f64, scene: &mut Scene) {
+pub(super) fn topple_scene(topples: &[Topple], clock: i64, rate: u32, scene: &mut Scene) {
     for s in topples {
-        if let Some((pos, face, k)) = s.at(t) {
+        if let Some((pos, face, k)) = s.at(clock, rate) {
             let st = Stance { pos, face, size: s.size * k, body: s.trim, trim: s.trim, glow: 0.0, beat: None, id: 0 };
             enemies::shield(scene, &st, pos);
         }
@@ -111,7 +113,7 @@ impl Play {
         if self.topples.len() >= MAX_TOPPLES {
             self.topples.remove(0);
         }
-        self.topples.push(Topple { pos: c, face, size, trim, out, beaten, t0: t });
+        self.topples.push(Topple { pos: c, face, size, trim, out, beaten, f0: self.fight_clock(o.frame) });
     }
 }
 
@@ -136,6 +138,16 @@ mod tests {
             .filter(|g| g.color[..3] == enemies::STEEL && (g.scale[0] - 0.45 * g.scale[1]).abs() < 1e-5 && (g.scale[2] - 0.11 * g.scale[1]).abs() < 1e-5)
             .copied()
             .collect()
+    }
+
+    /// Song frames in `s` seconds.
+    fn secs(s: f32) -> i64 {
+        (s * RATE as f32) as i64
+    }
+
+    /// Where shield `s` is `age` seconds after it was let go of.
+    fn after(s: &Topple, age: f32) -> Option<([f32; 3], Quat, f32)> {
+        s.at(s.f0 + secs(age), RATE)
     }
 
     /// Shoot the guard's weak spot on its beat, or let it pass.
@@ -188,10 +200,9 @@ mod tests {
             let at = |g: &Instance| v([g.pos[0], g.pos[1], g.pos[2]]);
             assert!((at(&left[0]) - at(&standing[0])).len() <= KICK_M + 1e-3);
             // It drops straight down, faster and faster, and stays upright.
-            let secs = f64::from(TOPPLE_SECS);
-            let (p0, q0, k0) = s.at(10.0).unwrap();
-            let (p1, q1, _) = s.at(10.0 + secs * 0.3).unwrap();
-            let (p2, q2, k2) = s.at(10.0 + secs * 0.6).unwrap();
+            let (p0, q0, k0) = after(&s, 0.0).unwrap();
+            let (p1, q1, _) = after(&s, TOPPLE_SECS * 0.3).unwrap();
+            let (p2, q2, k2) = after(&s, TOPPLE_SECS * 0.6).unwrap();
             assert_eq!((q0, q1, q2, k0, k2), (s.face, s.face, s.face, 1.0, 1.0));
             assert!(p1[0] == p0[0] && p1[2] == p0[2] && p2[0] == p0[0] && p2[2] == p0[2], "{cell}: straight down");
             assert!(p0[1] - p1[1] > 0.0 && p1[1] - p2[1] > 2.0 * (p0[1] - p1[1]), "{cell}: it speeds up");
@@ -199,10 +210,10 @@ mod tests {
             // down near the end, and gone at the end.
             let height = enemies::SHIELD_BLOCKS[0].1[1] * s.size;
             assert!(p0[1] - p2[1] > 0.5 * height, "{cell}: {} m", p0[1] - p2[1]);
-            let (p3, _, late) = s.at(10.0 + secs * 0.9).unwrap();
+            let (p3, _, late) = after(&s, TOPPLE_SECS * 0.9).unwrap();
             assert!(p0[1] - p3[1] > height, "{cell}: {} m", p0[1] - p3[1]);
             assert!(late < 0.9 && late > 0.0);
-            assert!(s.at(10.0 + secs).is_none());
+            assert!(after(&s, TOPPLE_SECS).is_none());
         }
     }
 
@@ -213,10 +224,9 @@ mod tests {
             let mut p = guard(cell, shield);
             decide(&mut p, true, 10.0);
             let s = p.topples[0];
-            let secs = f64::from(TOPPLE_SECS);
-            let (start, face0, k0) = s.at(10.0).unwrap();
+            let (start, face0, k0) = after(&s, 0.0).unwrap();
             assert_eq!((face0, k0), (s.face, 1.0));
-            let (flat, face, k) = s.at(10.0 + secs * f64::from(FALL_SHARE)).unwrap();
+            let (flat, face, k) = after(&s, TOPPLE_SECS * FALL_SHARE).unwrap();
             assert!((k - 1.0).abs() < 1e-6, "{cell} {shield}: full size until it lies flat");
             // Its long side now lies level, to the outside (turned with the
             // enemy to face the player) and lower.
@@ -227,10 +237,10 @@ mod tests {
             let half = enemies::SHIELD_BLOCKS[0].1[1] * 0.5 * s.size;
             let foot = |c: [f32; 3], q: Quat| v(c) + v(math::quat_rotate(q, [0.0, -half, 0.0]));
             assert!((foot(flat, face) - foot(start, face0)).len() < 1e-4);
-            let (_, _, late) = s.at(10.0 + secs * 0.9).unwrap();
+            let (_, _, late) = after(&s, TOPPLE_SECS * 0.9).unwrap();
             assert!(late < 0.9 && late > 0.0);
-            assert!(s.at(10.0 + secs).is_none());
-            p.update(p.judge.targets()[0].frame + 1, 10.0 + secs, &mut Vec::new());
+            assert!(after(&s, TOPPLE_SECS).is_none());
+            p.update(s.f0 + secs(TOPPLE_SECS), 10.5, &mut Vec::new());
             assert!(p.topples.is_empty(), "cleared once gone");
         }
     }
@@ -266,10 +276,41 @@ mod tests {
         let mut p = guard("f2", "R");
         let tg = p.judge.targets()[0];
         for k in 0..=MAX_TOPPLES {
-            let o = Outcome { note_id: Some(tg.id), judgement: Judgement::Great, error: 0, hand: Some(Hand::Left), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part: Part::Note, bullseye: false };
+            let o = Outcome { note_id: Some(tg.id), judgement: Judgement::Great, error: 0, hand: Some(Hand::Left), frame: tg.frame + k as i64, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part: Part::Note, bullseye: false };
             p.topple_shield(&o, k as f64);
         }
         assert_eq!(p.topples.len(), MAX_TOPPLES);
-        assert_eq!(p.topples[0].t0, 1.0);
+        assert_eq!(p.topples[0].f0, tg.frame + 1);
+    }
+
+    /// A pause holds a falling shield with the targets, and the resume's
+    /// count-in, back over the judged beat, does not drop it again.
+    #[test]
+    fn a_pause_holds_it_mid_fall_and_the_count_in_does_not_drop_it_again() {
+        for shoot in [true, false] {
+            let mut p = guard("f2", "R");
+            decide(&mut p, shoot, 10.0);
+            let f0 = p.topples[0].f0;
+            let slab = |p: &Play, frame: i64, t: f64| {
+                let s = slabs(p, frame, t);
+                assert!(s.len() <= 1, "only the let-go shield: {}", s.len());
+                s.first().map(|g| (v([g.pos[0], g.pos[1], g.pos[2]]), g.rot))
+            };
+            let start = slab(&p, f0, 10.0).expect("falling").0;
+            let paused = f0 + secs(TOPPLE_SECS * 0.4);
+            p.update(paused, 10.2, &mut Vec::new());
+            let held = slab(&p, paused, 10.2).unwrap();
+            assert!(held.0.y < start.y - 0.05, "shoot {shoot}: on its way down");
+            assert_eq!(slab(&p, paused, 40.2), Some(held), "shoot {shoot}: thirty seconds paused hold it");
+            for back in [secs(2.0), secs(1.0), secs(0.1)] {
+                p.update(paused - back, 41.0, &mut Vec::new());
+                assert_eq!(slab(&p, paused - back, 41.0), Some(held), "shoot {shoot}: {back} frames back it waits");
+            }
+            assert!(slab(&p, paused + secs(0.1), 42.0).unwrap().0.y < held.0.y, "shoot {shoot}: then it falls on");
+            let gone = f0 + secs(TOPPLE_SECS);
+            assert_eq!(slab(&p, gone, 42.2), None);
+            p.update(gone, 42.2, &mut Vec::new());
+            assert!(p.topples.is_empty());
+        }
     }
 }

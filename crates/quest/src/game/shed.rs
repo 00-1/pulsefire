@@ -22,7 +22,9 @@ const GRAVITY: f32 = 9.8;
 const STEEL_GLOW: f32 = 0.55;
 const RIVET_GLOW: f32 = 0.5;
 
-/// A plate that left its enemy at display time `t0`.
+/// A plate that left its enemy at song frame `f0`. It runs on the song
+/// clock ([`Play::fight_clock`]), so a pause holds it in the air and a
+/// resume's count-in does not throw it again.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Shed {
     pos: [f32; 3],
@@ -32,14 +34,14 @@ pub(super) struct Shed {
     vel: [f32; 3],
     /// Signed end-over-end turn rate: it tips over the outer edge.
     spin: f32,
-    t0: f64,
+    f0: i64,
 }
 
 impl Shed {
-    /// Centre, orientation and remaining scale at display time `t`, or
+    /// Centre, orientation and remaining scale at song frame `clock`, or
     /// `None` once it has gone.
-    pub(super) fn at(&self, t: f64) -> Option<([f32; 3], Quat, f32)> {
-        let age = (t - self.t0) as f32;
+    pub(super) fn at(&self, clock: i64, rate: u32) -> Option<([f32; 3], Quat, f32)> {
+        let age = (clock - self.f0) as f32 / rate as f32;
         if !(0.0..SHED_SECS).contains(&age) {
             return None;
         }
@@ -64,9 +66,9 @@ fn shed_glow(k: f32) -> (f32, f32) {
     (STEEL_GLOW * crate::torn_tone::glow(1, gone), RIVET_GLOW * crate::torn_tone::glow(0, gone))
 }
 
-pub(super) fn shed_scene(sheds: &[Shed], t: f64, scene: &mut Scene) {
+pub(super) fn shed_scene(sheds: &[Shed], clock: i64, rate: u32, scene: &mut Scene) {
     for s in sheds {
-        if let Some((pos, face, k)) = s.at(t) {
+        if let Some((pos, face, k)) = s.at(clock, rate) {
             let (steel, rivet) = shed_glow(k);
             enemies::plate(scene, pos, face, s.size * k, s.rivets, rivet, steel);
         }
@@ -113,7 +115,7 @@ impl Play {
         if self.sheds.len() >= MAX_SHEDS {
             self.sheds.remove(0);
         }
-        self.sheds.push(Shed { pos: [pos[0] + off[0], pos[1] + off[1], pos[2] + off[2]], face, size, rivets, vel, spin: -out * spin, t0: t });
+        self.sheds.push(Shed { pos: [pos[0] + off[0], pos[1] + off[1], pos[2] + off[2]], face, size, rivets, vel, spin: -out * spin, f0: self.fight_clock(o.frame) });
     }
 }
 
@@ -140,6 +142,16 @@ mod tests {
             .filter(|g| g.color[..3] == enemies::STEEL && g.color[3] <= STEEL_GLOW && (g.scale[1] - 0.34 / 1.75 * g.scale[0]).abs() < 1e-5)
             .copied()
             .collect()
+    }
+
+    /// Song frames in `s` seconds.
+    fn secs(s: f32) -> i64 {
+        (s * RATE as f32) as i64
+    }
+
+    /// Where shed plate `s` is `age` seconds after it came off.
+    fn after(s: &Shed, age: f32) -> Option<([f32; 3], Quat, f32)> {
+        s.at(s.f0 + secs(age), RATE)
     }
 
     /// Shoot part `k` dead on its beat from the head, or let it pass.
@@ -172,11 +184,13 @@ mod tests {
         // The hit's kick carries body and plate back together.
         let near = |g: &Instance| (v([g.pos[0], g.pos[1], g.pos[2]]) - v([lower.pos[0], lower.pos[1], lower.pos[2]])).len() <= KICK_M + 1e-3;
         assert_eq!(now.iter().filter(|g| near(g)).count(), 1, "it starts where it was worn");
-        decide(&mut p, 1, true, 10.1);
-        assert_eq!(p.sheds.len(), 2);
+        // A beat later the first has gone and the second comes off.
+        decide(&mut p, 1, true, 10.5);
+        let second = p.judge.targets()[1].frame;
+        assert_eq!((p.sheds.len(), p.sheds[0].f0), (1, second));
         // The core has no plate to lose.
-        decide(&mut p, 2, true, 10.2);
-        assert_eq!((p.score.perfect, p.sheds.len()), (3, 2));
+        decide(&mut p, 2, true, 11.0);
+        assert_eq!((p.score.perfect, p.sheds.len()), (3, 0));
     }
 
     #[test]
@@ -189,15 +203,15 @@ mod tests {
             assert_eq!(miss.score.miss, 1);
             for (p, far) in [(&hit, true), (&miss, false)] {
                 let s = p.sheds[0];
-                let (start, face0, _) = s.at(10.0).unwrap();
-                let (mid, face, k) = s.at(10.0 + 0.6 * f64::from(SHED_SECS)).unwrap();
+                let (start, face0, _) = after(&s, 0.0).unwrap();
+                let (mid, face, k) = after(&s, 0.6 * SHED_SECS).unwrap();
                 let side = (mid[0] - start[0]) * out;
                 assert!(side > 0.0, "{cell}: away from the middle");
                 assert_eq!(side > 0.5, far, "{cell}: only a hit throws it far");
                 assert!(face != face0 && k > 0.99, "it tumbles at full size");
-                assert!(s.at(10.0 + f64::from(SHED_SECS)).is_none());
+                assert!(after(&s, SHED_SECS).is_none());
             }
-            let rise = |p: &Play| p.sheds[0].at(10.1).unwrap().0[1] - p.sheds[0].at(10.0).unwrap().0[1];
+            let rise = |p: &Play| after(&p.sheds[0], 0.1).unwrap().0[1] - after(&p.sheds[0], 0.0).unwrap().0[1];
             assert!(rise(&hit) > 0.0 && rise(&miss) < 0.0, "{cell}: a hit lifts it, a miss drops it");
         }
     }
@@ -206,12 +220,13 @@ mod tests {
     fn it_shrinks_away_and_is_cleared_with_the_kicks() {
         let mut p = armoured(1, "f2");
         decide(&mut p, 0, true, 10.0);
-        let frame = p.judge.targets()[1].frame;
-        let size = |t: f64| steel(&p, frame, t).iter().map(|g| g.scale[0]).fold(0.0, f32::max);
-        let worn = steel(&p, frame, 10.0).len();
-        assert!(size(10.4) < size(10.2));
-        assert_eq!(steel(&p, frame, 10.5).len(), worn - 1, "gone after {SHED_SECS} s");
-        p.update(frame, 10.5, &mut Vec::new());
+        let first = p.judge.targets()[0].frame;
+        let size = |age: f32| steel(&p, first + secs(age), 10.0).iter().map(|g| g.scale[0]).fold(0.0, f32::max);
+        let worn = steel(&p, first, 10.0).len();
+        assert!(size(0.4) < size(0.2));
+        let gone = first + secs(SHED_SECS);
+        assert_eq!(steel(&p, gone, 10.0).len(), worn - 1, "gone after {SHED_SECS} s");
+        p.update(gone, 10.5, &mut Vec::new());
         assert!(p.sheds.is_empty());
     }
 
@@ -226,10 +241,10 @@ mod tests {
         let s = p.sheds[0];
         let (mut steels, mut rivets, mut split) = (Vec::new(), Vec::new(), 0);
         for ms in 0..450 {
-            let t = 10.0 + f64::from(ms) / 1000.0;
-            let Some((_, _, k)) = s.at(t) else { continue };
+            let clock = s.f0 + i64::from(ms) * i64::from(RATE) / 1000;
+            let Some((_, _, k)) = s.at(clock, RATE) else { continue };
             let mut scene = Scene::default();
-            shed_scene(&p.sheds, t, &mut scene);
+            shed_scene(&p.sheds, clock, RATE, &mut scene);
             let cubes = &scene.lists[MeshId::Cube as usize];
             assert_eq!(cubes.len(), 3, "one plate and its two rivets");
             let steel = cubes[0].color[3] / STEEL_GLOW;
@@ -280,10 +295,48 @@ mod tests {
     fn the_oldest_plate_gives_way_at_the_cap() {
         let mut p = armoured(1, "f2");
         for k in 0..=MAX_SHEDS {
-            let o = Outcome { note_id: Some(1), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Left), frame: p.judge.targets()[0].frame, target_frame: p.judge.targets()[0].frame, pos: p.judge.position(&p.judge.targets()[0], 0), part: Part::Note, bullseye: false };
+            let o = Outcome { note_id: Some(1), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Left), frame: p.judge.targets()[0].frame + k as i64, target_frame: p.judge.targets()[0].frame, pos: p.judge.position(&p.judge.targets()[0], 0), part: Part::Note, bullseye: false };
             p.shed_plate(&o, k as f64);
         }
         assert_eq!(p.sheds.len(), MAX_SHEDS);
-        assert_eq!(p.sheds[0].t0, 1.0);
+        assert_eq!(p.sheds[0].f0, p.judge.targets()[0].frame + 1);
+    }
+
+    /// A pause stops the drawn frame and play while the display clock runs
+    /// on: the plate hangs in the air with the targets. The resume's
+    /// count-in goes back over the judged beat, and there it waits as the
+    /// pause left it instead of being thrown again.
+    #[test]
+    fn a_pause_holds_it_in_the_air_and_the_count_in_does_not_throw_it_again() {
+        let mut p = armoured(1, "f2");
+        let first = p.judge.targets()[0].frame;
+        decide(&mut p, 0, true, 10.0);
+        let plate = |p: &Play, frame: i64, t: f64| {
+            let s = steel(p, frame, t);
+            assert!(s.len() <= 1, "only the shed plate is steel: {}", s.len());
+            s.first().map(|g| v([g.pos[0], g.pos[1], g.pos[2]]))
+        };
+        // It leaves on the frame of the hit, without waiting a late grace.
+        let start = plate(&p, first, 10.0).expect("in the air");
+        assert!((plate(&p, first + secs(0.02), 10.02).unwrap() - start).len() > 0.02, "it moves straight away");
+        // Paused part way.
+        let paused = first + secs(0.2);
+        p.update(paused, 10.2, &mut Vec::new());
+        let held = plate(&p, paused, 10.2).unwrap();
+        assert!((held - start).len() > 0.3);
+        assert_eq!(plate(&p, paused, 40.2), Some(held), "thirty seconds paused hold it");
+        assert_eq!(p.sheds.len(), 1);
+        // The count-in starts beats back and plays up to the pause.
+        for back in [secs(2.0), secs(1.0), secs(0.1)] {
+            p.update(paused - back, 41.0, &mut Vec::new());
+            assert_eq!(plate(&p, paused - back, 41.0), Some(held), "{back} frames back it waits");
+        }
+        // Past the pause it flies on and is gone in time.
+        let on = plate(&p, paused + secs(0.1), 42.0).unwrap();
+        assert!((on - held).len() > 0.05);
+        let gone = first + secs(SHED_SECS);
+        assert_eq!(plate(&p, gone, 42.3), None);
+        p.update(gone, 42.3, &mut Vec::new());
+        assert!(p.sheds.is_empty());
     }
 }

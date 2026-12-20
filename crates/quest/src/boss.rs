@@ -289,8 +289,10 @@ impl Boss {
     }
 
     /// Draw it at song frame `frame`, lunging by `lunge` ([`Boss::lunge`]),
-    /// when the judge has been polled up to frame `judged`
-    /// ([`Judge::settled`] and the late grace it waits). What the fight does to it (flash, stagger,
+    /// when play has been updated up to frame `judged` (the furthest frame
+    /// played, not the judge's settled frame plus its late grace, which runs
+    /// ahead of play for a grace after every shot and held the stagger
+    /// still there). What the fight does to it (flash, stagger,
     /// ring, falling plates, turn and sink) runs from the frame that set it
     /// off to the later of the two. So a pause holds it with the targets,
     /// WATCH shows it as it was played, and through a resume's count-in,
@@ -785,6 +787,11 @@ mod tests {
             2.0 * giant.rot[0].atan2(giant.rot[3])
         };
         let reel = |play: &Play, still: &Play, frame: i64, t: f64| pitch(play, frame, t) - pitch(still, frame, t);
+        // It rears back all at once on the hit's frame and settles from the
+        // next: the judge's late grace does not hold it still at first.
+        let hit = targets[2].frame;
+        assert!((reel(&play, &still, hit, 1.0) + REEL_RAD).abs() < 1e-3, "all the way back on the hit");
+        assert!(reel(&play, &still, hit + secs(0.02), 1.0) > reel(&play, &still, hit, 1.0) + 1e-3, "settling straight away");
         // Paused half way through its stagger.
         let paused = targets[2].frame + secs(REEL_SECS / 2.0);
         play.update(paused, 1.2, &mut cues);
