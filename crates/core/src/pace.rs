@@ -158,9 +158,11 @@ impl Pace {
         }
     }
 
-    /// Count everything settled at song frame `now`.
+    /// Count everything settled at song frame `now`. A garbage stamp can
+    /// reach here as either end of `i64`: one from before time began settles
+    /// nothing (`tests/pace_wild.rs`).
     pub fn advance(&mut self, now: i64) {
-        self.edge = self.edge.max(now - self.settle);
+        self.edge = self.edge.max(now.saturating_sub(self.settle));
         self.count_best();
         let edge = self.edge;
         let (sum, started) = (&mut self.sum, &mut self.started);
@@ -192,7 +194,7 @@ impl Pace {
     pub fn shots(&self, now: i64, life: i64) -> &[RivalShot] {
         let shots = self.best.as_ref().map_or(&[][..], |b| &b.shots);
         let end = shots.partition_point(|s| s.frame <= now);
-        let start = shots.partition_point(|s| s.frame <= now - life);
+        let start = shots.partition_point(|s| s.frame <= now.saturating_sub(life));
         &shots[start.min(end)..end]
     }
 
