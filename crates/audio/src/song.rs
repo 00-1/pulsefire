@@ -1539,6 +1539,12 @@ impl Song {
                             push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d + 7), vel, u64::from(len) * S16, sec, 0);
                         }
                     }
+                    if spec.id == "night-courier" && bar_in_sec >= 4 && !(lift && bar_in_sec >= 8) {
+                        // A call sign tapped above the hook, until the last drop's arp.
+                        for (st, d, len, vel) in courier::signal(bar_in_sec, fill || last_bar_of_sec) {
+                            push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
+                        }
+                    }
                     if spec.id == "lantern-drift" && bar_in_sec >= 4 && !(lift && bar_in_sec >= 8) {
                         // Until the last drop's arp takes over.
                         for &(st, k, len, vel) in lantern::descant(bar_in_sec) {
