@@ -550,6 +550,8 @@ fn body_pose(s: Species, st: &Stance) -> (Quat, f32, f32) {
             Species::Pony => 0.0,
             // A signal swings on its wire to the snare.
             Species::Signal => courier::swing(Some(b), st.id),
+            // A sheep leans into the gust that turns the mill's sails.
+            Species::Sheep => downs::brace(Some(b)).0,
             _ => 0.14 * turn(b / 4.0 + phase).sin(),
         };
         if s == Species::Pufferfish {
@@ -559,6 +561,8 @@ fn body_pose(s: Species, st: &Stance) -> (Quat, f32, f32) {
         let squash = match s {
             Species::Bullfrog => paddy::breath(b),
             Species::Drum => tin::thump(b),
+            // It hunkers in the gust, and keeps the beat's crouch between.
+            Species::Sheep => downs::brace(Some(b)).1.max(0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp()),
             // Rigid housings keep their stops aligned with the moving parts.
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => 0.0,
             Species::Semaphore | Species::Boiler | Species::Flywheel => 0.0,

@@ -1,7 +1,8 @@
 //! Second Wind's chalk downs above the inlet: a herring gull off the
-//! harbour, a kite on its string, a sheep on the turf and, heavy, a tower
-//! windmill whose sails turn a quarter in a gust on every bar. Moving parts
-//! stay behind the bodies, so the timing ring is never crossed.
+//! harbour, a kite on its string, a sheep on the turf that braces against
+//! the wind and, heavy, a tower windmill whose sails turn a quarter in a
+//! gust on every bar. Moving parts stay behind the bodies, so the timing
+//! ring is never crossed.
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
@@ -54,6 +55,28 @@ pub(super) fn gust(beat: Option<f64>) -> f32 {
         })
 }
 
+/// How hard the bar's gust (the one that turns the sails, [`gust`]) leans on
+/// a sheep, 0 to 1: it rises fast just after the downbeat, peaks at `PEAK`
+/// beats and has died away well before the next bar. Reduce Motion: none.
+fn shove(beat: Option<f64>) -> f32 {
+    beat.map_or(0.0, |b| {
+        let x = (b.rem_euclid(4.0) / PEAK) as f32;
+        x * (1.0 - x).exp()
+    })
+}
+const PEAK: f64 = 0.3;
+
+/// A sheep braced against the gust: how far it leans into the wind,
+/// radians about its facing, and how low it hunkers (the squash its body
+/// takes, wider and shorter). The whole flock leans the same way, into one
+/// wind, and stands still between gusts instead of swaying.
+pub(super) fn brace(beat: Option<f64>) -> (f32, f32) {
+    let w = shove(beat);
+    (BRACE * w, HUNKER * w)
+}
+const BRACE: f32 = 0.12;
+const HUNKER: f32 = 0.08;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,6 +113,70 @@ mod tests {
     }
 
     #[test]
+    fn a_sheep_braces_in_each_bars_gust_and_stands_still_between() {
+        for bar in [0.0, 4.0, 1032.0] {
+            let at = |x: f64| brace(Some(bar + x));
+            // Upright on the downbeat, as the sails start to turn.
+            assert!(at(0.0).0.abs() < 1e-6 && at(0.0).1.abs() < 1e-6);
+            // Leaning hardest and lowest while the sails turn fastest.
+            let (lean, low) = at(PEAK);
+            assert!((lean - BRACE).abs() < 1e-5 && (low - HUNKER).abs() < 1e-5);
+            assert!(at(0.15).0 > 0.6 * BRACE, "it is shoved fast: {}", at(0.15).0);
+            // Settled by the second half of the bar, upright again before
+            // the next.
+            assert!(at(2.0).0 < 0.05 * BRACE && at(3.99).0 < 2e-3 * BRACE);
+            for k in 0..128 {
+                let (lean, low) = at(f64::from(k) / 32.0);
+                // Always into the one wind, never past the shared sway.
+                assert!((0.0..=0.14).contains(&lean) && (0.0..=0.09).contains(&low));
+            }
+        }
+        assert_eq!(brace(None), (0.0, 0.0));
+    }
+
+    /// A sheep's turn about its facing and its squash, from its body's instance.
+    fn lean_of(beat: Option<f64>, id: u32) -> (f32, [f32; 4]) {
+        let mut scene = Scene::default();
+        let stance = Stance {
+            pos: [0.0; 3],
+            face: math::QUAT_ID,
+            size: 1.0,
+            body: [1.0; 3],
+            trim: [0.0; 3],
+            glow: 1.0,
+            beat,
+            id,
+        };
+        enemies::draw(&mut scene, Sheep, &stance);
+        let body = scene.lists[BASE_MESHES + Sheep as usize][0];
+        let up = math::quat_rotate(body.rot, [0.0, 1.0, 0.0]);
+        assert!(up[2].abs() < 1e-5, "it leans across, never towards the ring: {up:?}");
+        (-up[0].atan2(up[1]), body.scale)
+    }
+
+    #[test]
+    fn a_drawn_flock_leans_together_into_the_gust_and_hunkers_low() {
+        let rest = lean_of(None, 0);
+        assert_eq!(rest.0, 0.0, "Reduce Motion leaves it standing");
+        for b in [0.0, 8.0, 1032.0] {
+            for k in 0..64 {
+                let x = b + f64::from(k) / 16.0;
+                let (roll, scale) = lean_of(Some(x), 0);
+                assert!((roll - brace(Some(x)).0).abs() < 1e-4, "{x}: {roll}");
+                // Neighbours lean the same way: one wind.
+                assert!((lean_of(Some(x), 5).0 - roll).abs() < 1e-6);
+                // Never taller or narrower than at rest.
+                assert!(scale[0] >= rest.1[0] - 1e-6 && scale[1] <= rest.1[1] + 1e-6);
+            }
+            // In the gust it is low and wide, lower than the beat's crouch.
+            let (_, low) = lean_of(Some(b + PEAK), 0);
+            assert!(low[1] < rest.1[1] * (1.0 - 0.9 * HUNKER), "{low:?}");
+            // Between gusts it stands without the shared sway.
+            assert!(lean_of(Some(b + 2.5), 0).0.abs() < 0.01);
+        }
+    }
+
+    #[test]
     fn the_downs_fit_the_previous_draw_budget_and_keep_the_ring_and_hand_marks_clear() {
         let theme = pulsefire_game::catalogue::theme("second-wind");
         let cast = enemies::BIOMES[theme as usize];
@@ -107,7 +194,7 @@ mod tests {
         let old = [(Owl, 3), (Sprout, 3), (Fish, 3), (Hopper, 1)];
         // Each common one costs no more than before; the heavy mill has one
         // more instance (its sails) than the Hopper, but the set as a whole
-        // costs less: sheep stand still.
+        // costs less: a sheep has no moving parts, only its body braces.
         let instances = [3, 2, 1, 2];
         assert!(instances.iter().sum::<usize>() < old.iter().map(|o| o.1).sum::<usize>());
         let mut scene = Scene::default();
@@ -173,7 +260,7 @@ mod tests {
                 }
             }
         }
-        // The wings beat, the tail swings, the sheep grazes still, the sails turn.
+        // The wings beat, the tail swings, the sails turn; the sheep has no limbs.
         assert_eq!(moved, [true, true, false, true]);
     }
 
