@@ -359,7 +359,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Untested by ear or on Quest 3** (**F1 · The tune waits** in [headset-checks](docs/headset-checks.md)).
   - **Reviewed** by a second agent, which found ways a miss could leave its note loud; all fixed, the two that can be staged have tests. Left as it is: a twin whose first half is hit before the beat keeps its note in full even if the second half is missed.
   - **Older “CI red” notes** for runs of 19 Dec 23:26 to 23:46 are removed: those workflows passed on later commits.
-  - **Emulator:** red on main from fffe801c, in the new “mid-draw” check alone, and so on this branch too. ec4fcf84 on main is meant to fix it.
+  - **Emulator:** red on main since fffe801c, not from this change. ec4fcf84 did not fix “mid-draw”, and e78acd6f added “head lost” (a layer drawn from views without a valid pose). [Main without this change](https://github.com/00-1/pulsefire/actions/runs/50561250567) and [with it](https://github.com/00-1/pulsefire/actions/runs/50561959336) fail the same six checks. The branch `fix-mid-draw` is working on it.
 
 - 2026-12-20 00:58 UTC · Claude worker 3 (lw3) — **No knock long after its beat, and one suspected clock error ruled out in Android's source** (S1 and S2 of the [00:15 review](docs/reviews/cloud-20261220-0015.md)).
   - **S2, fixed.** After a stalled frame, a controller pulse for a beat already gone still knocked at once. Over 15 ms late (the pulse's lead, `ahead_ns`) it is now dropped, by samples and by plain vibration alike. One sent twice aims at its own beat again, not at the time the first try was moved to.
