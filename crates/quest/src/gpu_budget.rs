@@ -12,6 +12,10 @@
 //! better, and the sky and glow shaders cost more per fragment than the land.
 //! Compare biomes with it, and before and after a change; for milliseconds
 //! use the headset's `perf` lines.
+//!
+//! [`songs`] measures the same in play: each biome's song on Expert with
+//! obstacles, every target shot on its beat, so creatures, bursts, tracers,
+//! show beams and gunships all draw. Its worst frame is the drop's peak.
 
 use crate::{
     game::{ambient_scene, HandPose, Instance, Scene},
@@ -270,6 +274,95 @@ pub fn biomes() -> Vec<[Cost; 2]> {
         .collect()
 }
 
+/// Seconds between measured frames of a played song. The play itself steps
+/// at [`PLAY_HZ`], so bursts and flashes live and fade as in a real run.
+const SAMPLE_SECS: f64 = 0.25;
+const PLAY_HZ: i64 = 30;
+const RATE: u32 = 48_000;
+
+/// The song each biome is the arena of: the first in the catalogue.
+pub fn song_of(theme: usize) -> Option<&'static str> {
+    pulsefire_game::catalogue::songs().into_iter().find(|s| usize::from(pulsefire_game::catalogue::theme(s.id)) == theme).map(|s| s.id)
+}
+
+/// One biome's song in play.
+#[derive(Clone, Copy, Debug)]
+pub struct Played {
+    /// The frame with the most fill (a wall passing the head fills much of
+    /// the view with solid, but hides the land and sky behind it), with the
+    /// most draws and triangles of any frame.
+    pub worst: Cost,
+    /// The most additive glow in any frame: the drop's show beams and flashes.
+    pub glow: f32,
+    /// Targets hit, of those shot at: a test can tell the bot still plays.
+    pub hit: usize,
+    pub shot: usize,
+}
+
+/// Each biome's song played through on Expert with obstacles, every target
+/// but the mines shot dead on its beat. One thread a biome.
+pub fn songs() -> Vec<Played> {
+    let meshes = MeshSet::build();
+    let boxes = ride_cull::bounds(&meshes);
+    let blocks = ride_cull::blocks(&meshes);
+    let (meshes, boxes, blocks) = (&meshes, &boxes[..], &blocks[..]);
+    std::thread::scope(|s| {
+        let runs: Vec<_> = (0..THEMES).map(|theme| s.spawn(move || play_song(theme, meshes, boxes, blocks))).collect();
+        runs.into_iter().map(|r| r.join().expect("a song measured")).collect()
+    })
+}
+
+fn play_song(theme: usize, meshes: &MeshSet, boxes: &[ride_cull::Bounds], blocks: &[ride_cull::Partition]) -> Played {
+    use pulsefire_core::{
+        chart::{Difficulty, Hand, NoteKind},
+        judge::{Arena, Judgement, TargetState},
+        obstacle::Level,
+    };
+    // Blasters held low in front, pointing ahead: their sights draw.
+    let hands = [-0.2, 0.2].map(|x| HandPose { pos: [x, 1.2, -0.3], rot: math::QUAT_ID, valid: true });
+    let mut scene = Scene::default();
+    let mut cues = Vec::new();
+    let id = song_of(theme).expect("every biome has a song");
+    let song = crate::songbank::Prepared::build(pulsefire_audio::song::find(id).expect("in the setlist"), RATE);
+    let mut play = crate::game::Play::with_arena(song.chart(Difficulty::Expert), RATE, Arena { obstacles: Level::Full, ..Arena::default() });
+    play.set_no_fail(true);
+    play.view.theme = theme as u8;
+    let step = i64::from(RATE) / PLAY_HZ;
+    let every = (SAMPLE_SECS * f64::from(RATE)) as i64 / step;
+    let (mut worst, mut glow, mut next, mut shot) = (Cost::default(), 0.0f32, 0, 0);
+    for (k, frame) in (0..song.end_frame).step_by(step as usize).enumerate() {
+        let t = frame as f64 / f64::from(RATE);
+        while let Some(&tg) = play.judge.targets().get(next).filter(|tg| tg.frame <= frame) {
+            next += 1;
+            if tg.kind == NoteKind::Mine {
+                continue;
+            }
+            let at = play.judge.position(&tg, tg.frame);
+            let aim = [at.x - HEAD[0], at.y - HEAD[1], at.z - HEAD[2]];
+            let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+            shot += 1;
+            play.shoot(tg.frame, hand, HandPose { pos: HEAD, rot: math::quat_look(aim), valid: true }, t, &mut cues);
+        }
+        play.update(frame, t, &mut cues);
+        cues.clear();
+        if k as i64 % every == 0 {
+            scene.clear();
+            play.build_scene_with(frame, t, song.tempo.beat_at_seconds(t), Some(&song.pulses), true, &hands, &mut scene);
+            let c = measure(&scene, meshes, boxes, blocks);
+            let (draws, triangles) = (worst.draws.max(c.draws), worst.triangles.max(c.triangles));
+            glow = glow.max(c.glow);
+            if c.fill() > worst.fill() {
+                worst = c;
+            }
+            (worst.draws, worst.triangles) = (draws, triangles);
+        }
+    }
+    let hit = (0..play.judge.targets().len())
+        .filter(|&i| matches!(play.judge.state(i), TargetState::Done(Judgement::Perfect | Judgement::Great | Judgement::Good)))
+        .count();
+    Played { worst, glow, hit, shot }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,15 +387,33 @@ mod tests {
         (27, 14_500, 1.27), // Tin Carousel
     ];
 
+    /// Per biome, by theme, the worst frame of its song in play: draws,
+    /// triangles, fill, and the additive glow's share of that fill (show
+    /// beams, flashes, tracers: what grows in a drop). Measured 20 Dec, plus
+    /// a little room (4 draws, about 8% of the triangles, 0.08 of fill, 0.06
+    /// of glow). Same rule as [`BUDGET`].
+    const PLAY_BUDGET: [(usize, usize, f32, f32); THEMES] = [
+        (33, 20_000, 1.44, 0.30), // First Light
+        (32, 20_000, 1.46, 0.35), // Glasswork
+        (35, 23_000, 1.44, 0.33), // Ember Relay
+        (35, 23_000, 1.47, 0.33), // Static Bloom
+        (38, 20_500, 1.44, 0.33), // Lantern Drift
+        (35, 21_500, 1.48, 0.34), // Copper Circuit
+        (40, 23_000, 1.44, 0.34), // Undertow
+        (33, 23_500, 1.49, 0.34), // Parallax Engine
+        (35, 23_000, 1.47, 0.35), // Moth Parade
+        (34, 21_500, 1.44, 0.32), // Salt Radio
+        (36, 25_000, 1.44, 0.34), // Second Wind
+        (38, 22_500, 1.44, 0.31), // Night Courier
+        (36, 23_500, 1.50, 0.33), // Tin Carousel
+    ];
+
     /// The land in mesh order shaded each pixel it covers 1.3 to 1.6 times;
     /// nearest first, 1.1 to 1.23.
     const LAND_SHADED: f32 = 1.3;
 
     fn name(theme: usize) -> &'static str {
-        pulsefire_game::catalogue::songs()
-            .iter()
-            .find(|s| usize::from(pulsefire_game::catalogue::theme(s.id)) == theme)
-            .map_or("?", |s| s.id)
+        song_of(theme).unwrap_or("?")
     }
 
     #[test]
@@ -321,6 +432,24 @@ mod tests {
             }
         }
         assert!(over.is_empty(), "over budget (BUDGET, LAND_SHADED):\n{}", over.join("\n"));
+    }
+
+    #[test]
+    fn every_song_keeps_to_its_gpu_budget_in_play() {
+        let mut over = Vec::new();
+        for (theme, (p, &(draws, triangles, fill, glow))) in songs().iter().zip(&PLAY_BUDGET).enumerate() {
+            let c = &p.worst;
+            let line = format!(
+                "{theme:2} {:16} draws {:3} tris {:6} fill {:.2} (land {:.2} solid {:.2} sky {:.2} glow {:.2}), glow peak {:.2}, hit {} of {}",
+                name(theme), c.draws, c.triangles, c.fill(), c.land, c.solid, c.sky, c.glow, p.glow, p.hit, p.shot
+            );
+            println!("{line}");
+            assert!(p.hit * 10 > p.shot * 9, "the bot misses, so the song's peaks go unmeasured: {line}");
+            if c.draws > draws || c.triangles > triangles || c.fill() > fill || p.glow > glow {
+                over.push(line);
+            }
+        }
+        assert!(over.is_empty(), "over budget in play (PLAY_BUDGET):\n{}", over.join("\n"));
     }
 
     #[test]
