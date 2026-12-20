@@ -261,3 +261,76 @@ fn a_drawn_frame_held_by_the_runtime_leaves_room_for_a_close() {
         state().misuse.truncate(misuse);
     }
 }
+
+#[test]
+fn a_head_lost_outright_gives_views_no_valid_pose() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let misuse = state().misuse.len();
+        let (stage, view) = (9_011, 9_012);
+        {
+            let mut s = state();
+            s.spaces.insert(stage, (Place::Stage, sys::Posef::IDENTITY));
+            s.spaces.insert(view, (Place::View, sys::Posef::IDENTITY));
+        }
+        let locate = || {
+            let info = sys::ViewLocateInfo {
+                ty: sys::ViewLocateInfo::TYPE,
+                next: ptr::null(),
+                view_configuration_type: sys::ViewConfigurationType::PRIMARY_STEREO,
+                display_time: sys::Time::from_nanos(1),
+                space: sys::Space::from_raw(stage),
+            };
+            let mut out: sys::ViewState = std::mem::zeroed();
+            out.ty = sys::ViewState::TYPE;
+            let mut views: [sys::View; 2] = std::mem::zeroed();
+            views.iter_mut().for_each(|v| v.ty = sys::View::TYPE);
+            let mut count = 0;
+            assert_eq!(locate_views(sys::Session::NULL, &info, &mut out, 2, &mut count, views.as_mut_ptr()), R::SUCCESS);
+            (out.view_state_flags, views[0].pose.orientation.w)
+        };
+        let head = || {
+            let mut out: sys::SpaceLocation = std::mem::zeroed();
+            out.ty = sys::SpaceLocation::TYPE;
+            assert_eq!(locate_space(sys::Space::from_raw(view), sys::Space::from_raw(stage), sys::Time::from_nanos(1), &mut out), R::SUCCESS);
+            out.location_flags
+        };
+        use sys::ViewStateFlags as V;
+        let valid = V::ORIENTATION_VALID | V::POSITION_VALID;
+        let tracked = V::ORIENTATION_TRACKED | V::POSITION_TRACKED;
+        assert_eq!(locate().0, valid | tracked);
+
+        // Cameras covered: the last pose stays, valid but untracked.
+        control::command(&["head", "off"]).unwrap();
+        assert_eq!(locate().0, valid);
+        assert!(head().contains(sys::SpaceLocationFlags::ORIENTATION_VALID));
+
+        // Lost outright: no valid bits, no pose to draw from.
+        assert_eq!(control::command(&["head", "lost"]).unwrap(), "ok");
+        let (flags, w) = locate();
+        assert_eq!(flags, V::EMPTY);
+        assert_eq!(w, 0.0, "an undefined pose is no rotation");
+        assert_eq!(head(), sys::SpaceLocationFlags::EMPTY);
+
+        with_frames(|end| {
+            // Ending a frame with nothing in it is what the game should do.
+            assert_eq!(end(false), R::SUCCESS);
+            assert_eq!(state().misuse.len(), misuse);
+            // Drawing one from views without a pose is the game's mistake.
+            assert_eq!(end(true), R::SUCCESS);
+            assert_eq!(state().misuse[misuse..], ["layer drawn from views without a valid pose".to_string()]);
+            state().misuse.truncate(misuse);
+
+            // Found again: valid and tracked, and drawing is fine.
+            control::command(&["head", "on"]).unwrap();
+            assert_eq!(locate().0, valid | tracked);
+            assert!(head().contains(sys::SpaceLocationFlags::POSITION_TRACKED));
+            assert_eq!(end(true), R::SUCCESS);
+            assert_eq!(state().misuse.len(), misuse, "{:?}", state().misuse);
+        });
+        let mut s = state();
+        s.spaces.remove(&stage);
+        s.spaces.remove(&view);
+        s.blind = false;
+    }
+}

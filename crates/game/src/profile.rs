@@ -76,6 +76,9 @@ pub enum Key {
     /// Walls and beams to dodge, index into [`OBSTACLES`].
     Obstacles,
     LargeMenu,
+    /// Speed of the land in a song, % of the music's (GAME_DESIGN §7
+    /// Comfort). Drawing only: targets and obstacles keep their times.
+    RideSpeed,
 }
 
 /// OBSTACLES choices, in setting order.
@@ -93,7 +96,7 @@ impl Key {
         value.clamp(lo, hi)
     }
 
-    pub const ALL: [Key; 30] = [
+    pub const ALL: [Key; 31] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -111,6 +114,7 @@ impl Key {
         Key::AimAngle,
         Key::Seated,
         Key::ReduceMotion,
+        Key::RideSpeed,
         Key::FloorGrid,
         Key::RecentreOnStart,
         Key::PerfHud,
@@ -157,6 +161,7 @@ impl Key {
             Key::JudgeOverlay => "judge_overlay",
             Key::Obstacles => "obstacles",
             Key::LargeMenu => "large_menu",
+            Key::RideSpeed => "ride_speed",
         }
     }
     pub fn label(self) -> &'static str {
@@ -191,6 +196,7 @@ impl Key {
             Key::JudgeOverlay => "JUDGE OVERLAY",
             Key::Obstacles => "OBSTACLES",
             Key::LargeMenu => "LARGE MENU",
+            Key::RideSpeed => "RIDE SPEED",
         }
     }
     /// Leads the row in SETTINGS; no two rows share one.
@@ -226,6 +232,7 @@ impl Key {
             Key::JudgeOverlay => Icon::Rings,
             Key::Obstacles => Icon::Wall,
             Key::LargeMenu => Icon::Zoom,
+            Key::RideSpeed => Icon::Ride,
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -238,6 +245,7 @@ impl Key {
             Key::Haptics => (0, 100, 10, 70),
             Key::MusicVolume | Key::SfxVolume => (0, 100, 10, 80),
             Key::ApproachSpeed => (80, 130, 5, 100),
+            Key::RideSpeed => (50, 100, 25, 100),
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
             Key::LargeMenu | Key::OneHand | Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart | Key::JudgeOverlay => (0, 1, 1, 0),
@@ -345,7 +353,11 @@ pub const SHELL_ENDLESS_RUNS: [(usize, u32); 2] = [(SHELL_ENDLESS, SHELL_ENDLESS
 /// Gun models (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. Most open past the last arena: the setlist holds 144 stars. The
 /// models are in `quest/src/blaster.rs`. Drawing only: they all aim alike.
-pub const BLASTERS: [(&str, u32); 6] = [("PULSE", 0), ("DRUM", 12), ("RAIL", 35), ("CAGE", 75), ("FANG", 100), ("DRAGON", 130)];
+pub const BLASTERS: [(&str, u32); 7] = [("PULSE", 0), ("DRUM", 12), ("RAIL", 35), ("CAGE", 75), ("FANG", 100), ("DRAGON", 130), ("HELIX", u32::MAX)];
+/// Index of the blaster a whole tour on [`BLASTER_TOUR_LEAST`] or harder
+/// opens, without aim assist: a goal for strong players after MINT.
+pub const BLASTER_TOUR: usize = 6;
+pub const BLASTER_TOUR_LEAST: Difficulty = Difficulty::Hard;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -403,7 +415,7 @@ impl Settings {
             Key::AimAngle if v == 0 => "0".into(),
             Key::AimAngle => format!("{v:+}"),
             Key::HitVolume | Key::WorldVolume if v == 0 => "OFF".into(),
-            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Brightness => format!("{v}%"),
+            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Brightness | Key::RideSpeed => format!("{v}%"),
             Key::ApproachSpeed => format!("X{}.{:02}", v / 100, v % 100),
             Key::DominantHand => (if v == 0 { "LEFT" } else { "RIGHT" }).into(),
             Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),
@@ -815,7 +827,11 @@ impl Profile {
     }
     /// A tour was cleared to its last song, on any difficulty, without assist.
     pub fn tour_cleared(&self) -> bool {
-        self.tours.iter().any(|t| !t.endless() && !t.assist && t.cleared as usize == t.songs.split(',').count())
+        self.tour_cleared_on(Difficulty::Easy)
+    }
+    /// A tour was cleared to its last song on `least` or harder, without assist.
+    pub fn tour_cleared_on(&self, least: Difficulty) -> bool {
+        self.tours.iter().any(|t| !t.endless() && !t.assist && t.difficulty >= least && t.cleared as usize == t.songs.split(',').count())
     }
 
     /// Modifier medals earned over every song and difficulty.
@@ -998,9 +1014,12 @@ impl Profile {
                             }
                         }
                         // Older builds' on/off toggle: OFF carries over as 0 %.
+                        // It is never written back, so neither are its fields.
                         None if *name == "hit_sounds" => {
+                            stands = false;
                             if value()? == 0 {
                                 p.settings.set(Key::HitVolume, 0);
+                                p.beyond.remove(&Key::HitVolume);
                             }
                         }
                         None => p.extra.push(l.to_string()),
@@ -1017,7 +1036,10 @@ impl Profile {
                     }
                 }
                 // An unknown live route is dropped: the host reports the route on start.
-                ["route", r, ..] => p.route = AudioRoute::from_key(r),
+                ["route", r, ..] => {
+                    p.route = AudioRoute::from_key(r);
+                    stands = p.route.is_some();
+                }
                 ["offsets", r, i, v, ..] => {
                     let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| k.clamp_value(x));
                     match AudioRoute::from_key(r) {
@@ -1167,6 +1189,15 @@ impl Profile {
                 [kind, ..] if !KNOWN_LINES.contains(kind) => p.extra.push(l.to_string()),
                 _ => return Err(err()),
             }
+            // A later row of a kind held once, or for the same setting,
+            // replaces the earlier one: so it does its trailing fields.
+            if p.extra.len() == extras {
+                match f[0] {
+                    "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "career" => p.tails.retain(|k, _| k.split(' ').next() != Some(f[0])),
+                    "set" => drop(p.tails.remove(&row_key(&f))),
+                    _ => {}
+                }
+            }
             if stands && p.extra.len() == extras && f.len() > width {
                 p.tails.insert(row_key(&f), f[width..].join(" "));
             }
@@ -1198,7 +1229,7 @@ impl LoadNote {
 
 /// Reserve the destination before renaming so even a full set of backups
 /// cannot cause us to replace an earlier player's data.
-fn recover(path: &Path, reason: String, repair: Option<(&str, &str)>) -> LoadNote {
+fn recover(path: &Path, reason: String, repair: Option<(&[u8], &str)>) -> LoadNote {
     use std::fs;
     let names = std::iter::once(path.with_extension("bad")).chain((1..1000).map(|n| path.with_extension(format!("bad{n}"))));
     for bad in names {
@@ -1207,7 +1238,7 @@ fn recover(path: &Path, reason: String, repair: Option<(&str, &str)>) -> LoadNot
                 if let Some((original, clean)) = repair {
                     // A slot may never be selected for saving. Keep the original
                     // in place until both the backup and replacement are synced.
-                    let result = backup.write_all(original.as_bytes()).and_then(|()| backup.sync_all());
+                    let result = backup.write_all(original).and_then(|()| backup.sync_all());
                     drop(backup);
                     if let Err(e) = result.and_then(|()| write_atomic(path, clean.as_bytes())) {
                         let _ = fs::remove_file(&bad);
@@ -1239,18 +1270,9 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
                 Ok(p) => return (p, LoadNote::Loaded),
                 Err(ProfileError::UnsupportedVersion(v)) => LoadNote::Kept(format!("unsupported profile version {v}")),
                 Err(e @ ProfileError::Syntax { .. }) => {
-                    // Only the error path pays for validating rows independently.
-                    // Parse survivors together in file order for merges and migrations.
-                    let mut clean = String::with_capacity(text.len());
-                    let mut header = true;
-                    for line in text.split_inclusive('\n') {
-                        if header || Profile::parse(&format!("pulsefire-profile {PROFILE_VERSION}\n{line}")).is_ok() {
-                            header &= line.trim().is_empty();
-                            clean.push_str(line);
-                        }
-                    }
+                    let clean = repaired(text);
                     match Profile::parse(&clean) {
-                        Ok(p) => return (p, recover(path, format!("{e:?}"), Some((text, &clean)))),
+                        Ok(p) => return (p, recover(path, format!("{e:?}"), Some((text.as_bytes(), &clean)))),
                         Err(_) => LoadNote::Kept(format!("{e:?}")),
                     }
                 }
@@ -1262,7 +1284,12 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
                 let prefix = std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap();
                 let header = prefix.split_inclusive('\n').find(|line| !line.trim().is_empty());
                 if header.is_some_and(|h| h.ends_with('\n') && Profile::parse(h).is_ok()) {
-                    recover(path, e.to_string(), None)
+                    // A damaged byte costs its own row, not the whole profile.
+                    let clean = repaired(&text_lines(&bytes));
+                    match Profile::parse(&clean) {
+                        Ok(p) => return (p, recover(path, e.to_string(), Some((&bytes, &clean)))),
+                        Err(_) => recover(path, e.to_string(), None),
+                    }
                 } else {
                     LoadNote::Kept(e.to_string())
                 }
@@ -1270,6 +1297,28 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
         },
     };
     (Profile::default(), note)
+}
+
+/// A damaged file without its damaged rows: the header and every row that
+/// parses on its own, as written. Only the error path pays for validating
+/// rows one by one; the survivors are then parsed together in file order
+/// for merges and migrations.
+fn repaired(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut header = true;
+    for line in text.split_inclusive('\n') {
+        if header || Profile::parse(&format!("pulsefire-profile {PROFILE_VERSION}\n{line}")).is_ok() {
+            header &= line.trim().is_empty();
+            clean.push_str(line);
+        }
+    }
+    clean
+}
+
+/// The lines of `bytes` that are text, in file order: the rows a damaged
+/// byte leaves whole.
+fn text_lines(bytes: &[u8]) -> String {
+    bytes.split_inclusive(|&b| b == b'\n').filter_map(|line| std::str::from_utf8(line).ok()).collect()
 }
 
 /// Atomic save: write `<path>.tmp`, fsync, rename over `path`.
@@ -1760,6 +1809,10 @@ mod round_trip;
 mod beyond;
 #[cfg(test)]
 mod duplicates;
+#[cfg(test)]
+mod fuzz;
+#[cfg(test)]
+mod disk_fuzz;
 
 #[cfg(test)]
 mod recovery {
@@ -1865,13 +1918,22 @@ mod recovery {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let mut bytes = old.as_bytes().to_vec();
             let start = old.find("career").unwrap();
-            bytes[start + seed as usize % (old.len() - start)] = 0xff;
+            let at = start + seed as usize % (old.len() - start);
+            bytes[at] = 0xff;
             fs::write(&path, &bytes).unwrap();
             let (fresh, note) = load(&path);
             assert!(note.saves_allowed());
             let LoadNote::Recovered(b, _) = note else { panic!("{note:?}") };
             assert_eq!(fs::read(b).unwrap(), bytes);
-            assert_eq!(fresh, Profile::default());
+            // Only the row holding the bad byte is lost; a bad line break
+            // joins two rows into one that no longer parses.
+            let rows = match at.cmp(&old.find("\npractice").unwrap()) {
+                std::cmp::Ordering::Less => "practice x easy 4 9700 1",
+                std::cmp::Ordering::Equal => "",
+                std::cmp::Ordering::Greater => "career 93 17",
+            };
+            assert_eq!(fresh, Profile::parse(&format!("pulsefire-profile 1\n{rows}")).unwrap(), "byte {at}");
+            assert!(matches!(load(&path).1, LoadNote::Loaded), "the repaired file is written back");
             player.career.add(seed.into(), n);
             save(&path, &player).unwrap();
             let (again, note) = load(&path);

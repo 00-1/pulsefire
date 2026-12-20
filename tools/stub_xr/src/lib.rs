@@ -469,6 +469,9 @@ unsafe extern "system" fn end_frame(_: sys::Session, info: *const sys::FrameEndI
     if (*info).environment_blend_mode != sys::EnvironmentBlendMode::OPAQUE {
         s.wrong("not opaque");
     }
+    if (*info).layer_count > 0 && s.blind {
+        s.wrong("layer drawn from views without a valid pose");
+    }
     for i in 0..(*info).layer_count as usize {
         let layer = *(*info).layers.add(i);
         if (*layer).ty != sys::CompositionLayerProjection::TYPE {
@@ -550,17 +553,24 @@ unsafe extern "system" fn locate_views(_: sys::Session, info: *const sys::ViewLo
         s.wrong("views in a destroyed space");
         return R::ERROR_HANDLE_INVALID;
     };
-    let (head, tracked) = (math::compose(math::inverse(base), s.head), s.tracked);
+    let (head, tracked, located) = (math::compose(math::inverse(base), s.head), s.tracked, s.located);
+    s.blind = !located;
     drop(s);
     for (i, side) in [-0.032f32, 0.032].into_iter().enumerate() {
         let v = views.add(i);
         typed!(v, sys::View);
-        (*v).pose = math::compose(head, math::pose([side, 0.0, 0.0], 0.0, 0.0));
+        // Undefined without the valid bits: no rotation at all, so that a
+        // layer drawn from it fails loudly.
+        (*v).pose = if located { math::compose(head, math::pose([side, 0.0, 0.0], 0.0, 0.0)) } else { std::mem::zeroed() };
         // About the Quest 3's: wider outwards than inwards.
         let (left, right) = if i == 0 { (-0.94, 0.70) } else { (-0.70, 0.94) };
         (*v).fov = sys::Fovf { angle_left: left, angle_right: right, angle_up: 0.73, angle_down: -0.96 };
     }
-    (*out).view_state_flags = sys::ViewStateFlags::ORIENTATION_VALID | sys::ViewStateFlags::POSITION_VALID;
+    (*out).view_state_flags = if located {
+        sys::ViewStateFlags::ORIENTATION_VALID | sys::ViewStateFlags::POSITION_VALID
+    } else {
+        sys::ViewStateFlags::EMPTY
+    };
     if tracked {
         (*out).view_state_flags |= sys::ViewStateFlags::ORIENTATION_TRACKED | sys::ViewStateFlags::POSITION_TRACKED;
     }

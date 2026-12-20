@@ -39,7 +39,7 @@ use pulsefire_core::chart::{Difficulty, Hand};
 use pulsefire_core::clock::Anchor;
 use pulsefire_core::geom::{Ray, Vec3};
 use pulsefire_core::calibration::drawn_frame;
-use pulsefire_game::calib::{CalCommand, Stimulus, VerifyResult};
+use pulsefire_game::calib::{CalCommand, VerifyResult};
 use pulsefire_game::tutorial::{self, Tutorial, Verdict};
 use pulsefire_game::{AudioFault, Command, Feedback, FrontEnd, Key, MenuInput, Profile, Quad, RunResult, Screen};
 
@@ -121,9 +121,9 @@ enum StartFacing {
 }
 
 /// Settings rows the Quest host applies, in row order within each tab
-/// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO; at most
+/// (`menu::SettingsGroup`: INPUT, VISUAL, COMFORT, AUDIO, SYSTEM; at most
 /// `menu::SETTINGS_ROWS` each).
-pub const VISIBLE_SETTINGS: [Key; 29] = [
+pub const VISIBLE_SETTINGS: [Key; 30] = [
     Key::InputOffset,
     Key::VisualOffset,
     Key::DominantHand,
@@ -144,15 +144,16 @@ pub const VISIBLE_SETTINGS: [Key; 29] = [
     Key::Obstacles,
     Key::RecentreOnStart,
     Key::ReduceMotion,
+    Key::RideSpeed,
     Key::FloorGrid,
-    Key::RefreshRate,
-    Key::PerfHud,
-    Key::JudgeOverlay,
     Key::MusicVolume,
     Key::SfxVolume,
     Key::HitVolume,
     Key::WorldVolume,
     Key::Haptics,
+    Key::RefreshRate,
+    Key::PerfHud,
+    Key::JudgeOverlay,
 ];
 
 /// Gameplay view options from the profile settings, with song `song_id`'s
@@ -170,6 +171,7 @@ pub fn view_of(p: &Profile, song_id: &str) -> game::View {
         show_ms: s.flag(Key::ShowMs),
         overlay: s.flag(Key::JudgeOverlay),
         grid: s.flag(Key::FloorGrid),
+        ride: s.get(Key::RideSpeed) as f32 / 100.0,
         shell: pulsefire_game::progress::shell_for(p) as u8,
         blaster: pulsefire_game::progress::blaster_for(p) as u8,
         ..game::View::default()
@@ -2800,13 +2802,10 @@ impl App {
                     self.cues.push(Cue::Haptic { hand: h as usize, amplitude: amp, ms });
                 }
             }
-            Command::Calibration(CalCommand::Start { stimulus, first, period, count }) => {
+            Command::Calibration(CalCommand::Start { first, period, count }) => {
                 self.cal_shots.clear();
-                // Song frame 0 = first rendered sample. Flash steps need only the clock.
-                let events: Arc<[pulsefire_audio::mixer::FrameEvent]> = match stimulus {
-                    Stimulus::Click => pulsefire_audio::song::click_track(first, period, count, 4).into(),
-                    _ => Vec::new().into(),
-                };
+                // Song frame 0 = first rendered sample.
+                let events: Arc<[pulsefire_audio::mixer::FrameEvent]> = pulsefire_audio::song::click_track(first, period, count, 4).into();
                 // Keep every calibration schedule alive: the callback must never free one.
                 self.cal_keep.push(events.clone());
                 self.preview = None;
@@ -4657,7 +4656,7 @@ mod tests {
             rig.step(&[], None, false);
             acts.extend(rig.app.fe.layout().buttons.iter().map(|b| b.act));
         }
-        assert_eq!(rig.app.fe.settings_pages(), 4, "INPUT, VISUAL, COMFORT, AUDIO");
+        assert_eq!(rig.app.fe.settings_pages(), 5, "INPUT, VISUAL, COMFORT, AUDIO, SYSTEM");
         for k in VISIBLE_SETTINGS {
             assert!(acts.contains(&Act::Toggle(k)) || acts.contains(&Act::Inc(k)), "{k:?} row missing");
         }

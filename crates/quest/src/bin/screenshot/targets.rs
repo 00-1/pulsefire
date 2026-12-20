@@ -14,12 +14,20 @@ use pulsefire_core::obstacle::Level;
 const LOOK_SECS: std::ops::Range<f32> = 0.1..0.8;
 /// Moments per song, as percent of its notes. Verses, breaks and drops.
 const MOMENTS: [usize; 8] = [4, 16, 28, 40, 52, 64, 78, 92];
+/// Mines are too few for those moments to meet them in every song, so up to
+/// this many are looked at on their own, `MINE_LOOK` seconds away.
+const MINES: usize = 8;
+const MINE_LOOK: f64 = 0.4;
 
 /// Least contrast that nine in ten must have: target, mine, slug. WCAG asks
 /// 3 of shapes. Targets and mines may fall a little short, as they also have
 /// their ring and colour, or their X. On 2026-12-19 the lowest were 2.5
 /// (Moth Parade), 2.6 (Salt Radio) and 3.9 (Moth Parade).
 const FLOORS: [f32; 3] = [2.3, 2.3, 3.0];
+
+/// Least distance in colour from the land that nine in ten mines must have.
+/// Lowest are the violet arenas, Undertow and Night Courier, at 0.03.
+const MINE_COLOUR: f32 = 0.02;
 
 /// What one thing adds to an eye's picture.
 struct Seen {
@@ -99,19 +107,26 @@ fn measure(cam: &mut Camera, out: &Path, spec: pulsefire_audio::song::SongSpec, 
                 *worst = Some((s.ratio, crop(rgba, eye, s.at)));
             }
         };
-        for percent in MOMENTS {
+        let mut moments: Vec<(u64, i64, bool)> = MOMENTS.iter().map(|percent| {
             let tick = chart.notes[chart.notes.len() * percent / 100].tick;
-            let frame = chart.tempo.tick_to_frame(tick, RATE);
+            (tick, chart.tempo.tick_to_frame(tick, RATE), false)
+        }).collect();
+        let mines: Vec<u64> = chart.notes.iter().filter(|n| n.kind == NoteKind::Mine).map(|n| n.tick).collect();
+        moments.extend(mines.iter().step_by(mines.len().div_ceil(MINES).max(1)).map(|&tick| {
+            (tick - 1, chart.tempo.tick_to_frame(tick, RATE) - (MINE_LOOK * f64::from(RATE)) as i64, true)
+        }));
+        for (tick, frame, only_mines) in moments {
             let play = start(&after(tick), Level::Off);
             let with = draw(&play, frame);
             let without = draw(&start(&after(u64::MAX), Level::Off), frame);
             for i in play.judge.visible_range(frame) {
                 let tg = play.judge.targets()[i];
                 let left = (tg.frame - frame) as f32 / RATE as f32;
-                if !LOOK_SECS.contains(&left) {
+                let mine = tg.kind == NoteKind::Mine;
+                if !LOOK_SECS.contains(&left) || only_mines && !mine {
                     continue;
                 }
-                let kind = usize::from(tg.kind == NoteKind::Mine);
+                let kind = usize::from(mine);
                 for eye in 0..2 {
                     // A mine is its thorns as much as its shell.
                     let reach = play.judge.radius * tg.radius_scale * [1.0, 1.5][kind];
@@ -155,6 +170,10 @@ fn measure(cam: &mut Camera, out: &Path, spec: pulsefire_audio::song::SongSpec, 
             let low = part(|s| s.ratio, 10);
             println!("stand-out {} {look_name} {name}: {} seen, contrast p10 {low:.1} median {:.1}, colour p10 {:.2} median {:.2}",
                 spec.id, seen.len(), part(|s| s.ratio, 2), part(|s| s.colour, 10), part(|s| s.colour, 2));
+            let hue = part(|s| s.colour, 10);
+            if name == "mine" && hue < MINE_COLOUR {
+                faint.push(format!("{} {look_name} mine colour {hue:.3}", spec.id));
+            }
             if low < floor {
                 faint.push(format!("{} {look_name} {name} {low:.1}", spec.id));
             }

@@ -3,7 +3,7 @@
 //! what they ask for.
 
 use super::*;
-use crate::profile::{ARENA_MISSIONS, ARENA_PURE, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
+use crate::profile::{ARENA_MISSIONS, ARENA_PURE, BLASTER_TOUR, BLASTER_TOUR_LEAST, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
 
 const W: f32 = 2.16;
 /// Per column: its setting, name, left edge and the width of its buttons,
@@ -35,6 +35,12 @@ pub struct RewardPreview {
 
 /// What a locked reward asks for: an icon, a short text, or both.
 type Need = (Option<Icon>, String);
+
+/// A second icon after a locked row's first, where the text has no room:
+/// the difficulty bars of the tour that opens a blaster.
+fn second_icon(k: Key, i: usize) -> Option<Icon> {
+    (k == Key::Blaster && i == BLASTER_TOUR).then_some(Icon::Bars(BLASTER_TOUR_LEAST as u8 + 1))
+}
 
 impl FrontEnd {
     /// The columns: their setting, and per row the name, a colour to show,
@@ -70,7 +76,14 @@ impl FrontEnd {
                     (name, None, progress::shell_unlocked(p, i), need)
                 })
                 .collect(),
-            Key::Blaster => BLASTERS.iter().enumerate().map(|(i, &(name, n))| (name, None, progress::blaster_unlocked(p, i), stars(n))).collect(),
+            Key::Blaster => BLASTERS
+                .iter()
+                .enumerate()
+                .map(|(i, &(name, n))| {
+                    let need = if i == BLASTER_TOUR { (Some(Icon::Tour), String::new()) } else { stars(n) };
+                    (name, None, progress::blaster_unlocked(p, i), need)
+                })
+                .collect(),
             _ => ARENAS
                 .iter()
                 .enumerate()
@@ -166,7 +179,7 @@ impl FrontEnd {
                     continue;
                 }
                 let mut x = left + 0.058 + bw;
-                if let Some(icon) = icon {
+                for icon in [icon, second_icon(k, i)].into_iter().flatten() {
                     l.icon(icon, x, y + side / 2.0, ui::SMALL_PX, ui::WARN);
                     x += side + 0.012;
                 }

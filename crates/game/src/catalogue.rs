@@ -30,7 +30,7 @@ pub fn arena_colour(id: &str) -> [f32; 3] {
     match id.trim_end_matches("-practice") {
         "glasswork" => [0.14, 0.30, 0.72],
         "ember-relay" => [0.42, 0.30, 0.30],
-        "static-bloom" => [0.48, 0.20, 0.58],
+        "static-bloom" => [0.16, 0.40, 0.18],
         "lantern-drift" => [0.10, 0.45, 0.34],
         "copper-circuit" => [0.58, 0.26, 0.14],
         "undertow" => [0.32, 0.16, 0.62],
@@ -138,6 +138,26 @@ mod tests {
         t.sort_unstable();
         assert_eq!(t, (0..CATALOGUE.len() as u8).collect::<Vec<_>>());
         assert_eq!(theme("first-light-practice"), theme("first-light"));
+    }
+
+    /// The violet of a mine's thorns (`MINE_RIM` in the Quest crate) is the
+    /// land's hue in two songs at most. How far mines stand out once drawn
+    /// is measured by the screenshots' `targets` set.
+    #[test]
+    fn few_songs_wear_the_mines_violet() {
+        // The angle of a and b in OKLab.
+        let hue = |[r, g, b]: [f32; 3]| {
+            let l = (0.4122 * r + 0.5363 * g + 0.0514 * b).cbrt();
+            let m = (0.2119 * r + 0.6807 * g + 0.1074 * b).cbrt();
+            let s = (0.0883 * r + 0.2817 * g + 0.6300 * b).cbrt();
+            (0.0259 * l + 0.7828 * m - 0.8087 * s).atan2(1.9780 * l - 2.4286 * m + 0.4506 * s).to_degrees()
+        };
+        let thorns = hue([0.72, 0.34, 1.00]);
+        let near = |c| ((hue(c) - thorns + 540.0).rem_euclid(360.0) - 180.0).abs() < 25.0;
+        // Static Bloom's land until 20 December, hard to tell from Night Courier's.
+        assert!(near([0.48, 0.20, 0.58]));
+        let violet: Vec<&str> = CATALOGUE.iter().map(|s| s.id).filter(|id| near(arena_colour(id))).collect();
+        assert_eq!(violet, ["undertow", "night-courier"]);
     }
 
     #[test]

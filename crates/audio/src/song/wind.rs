@@ -30,9 +30,35 @@ pub(super) fn bass(bar: u32, step: u8, lift: bool) -> (i32, f32) {
     (d, if soft { 0.72 } else { vel })
 }
 
+/// Velocity of the drop arpeggio's 16th `step` in `bar`. Under the
+/// four-on-the-floor every kick is a ghost and the bass's onsets stay
+/// light; the free sixteenths between them swell beat by beat, so each
+/// bar gathers like a gust into the next downbeat. The fill bar's second
+/// half leaves room for the snare roll and the lead's run.
+pub(super) fn gust(bar: u32, step: u64) -> f32 {
+    match (bar % 8, step) {
+        (7, 8..) => 0.2,
+        // The kicks (with the claps on two and four).
+        (_, 0 | 4 | 8 | 12) => 0.24,
+        // The bass's octave pop and its walk.
+        (_, 3) => 0.28,
+        (_, 6 | 10 | 14) => 0.34,
+        // The gust: the free sixteenths rise through the bar.
+        (_, 1) => 0.36,
+        (_, 2) => 0.5,
+        (_, 5) => 0.44,
+        (_, 7) => 0.54,
+        (_, 9) => 0.48,
+        (_, 11) => 0.58,
+        (_, 13) => 0.6,
+        _ => 0.66,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{find, Section, Song, BAR, S16};
+    use crate::synth::Instr;
 
     #[test]
     fn the_wind_bass_climbs_its_chords_and_walks_by_steps_into_the_next() {
@@ -73,5 +99,43 @@ mod tests {
         assert!(links >= 34, "{links} links");
         // Only the last drop, after the gear shift, pumps octaves.
         assert!((20..=24).contains(&pumps), "{pumps} pumping bars");
+    }
+
+    #[test]
+    fn the_wind_arp_gathers_through_each_bar_between_kicks_and_bass() {
+        let spec = find("second-wind").unwrap();
+        let song = Song::generate(spec);
+        let arps: Vec<_> = song.events.iter().filter(|e| e.section == Section::Drop && e.instr == Instr::Pluck).collect();
+        assert!(arps.len() >= 3 * 8 * 16, "every drop plays the arp from its fifth bar: {}", arps.len());
+        let at = |tick: u64, instr: &[Instr]| song.events.iter().any(|e| e.tick == tick && instr.contains(&e.instr) && e.vel > 0.5);
+        for a in &arps {
+            let step = a.tick % BAR / S16;
+            if at(a.tick, &[Instr::Kick, Instr::Snare, Instr::Clap]) {
+                assert!(a.vel <= 0.3, "arp at step {step} of tick {} over the drums: {}", a.tick, a.vel);
+            }
+            if a.vel > 0.45 {
+                assert!(!at(a.tick, &[spec.bass]), "bass under the gust at step {step} of tick {}", a.tick);
+            }
+        }
+        // Each beat's loudest note is louder than the last beat's, and the
+        // bar peaks on its last sixteenth, into the next downbeat; fill
+        // bars only through their first half.
+        let bars: std::collections::BTreeSet<_> = arps.iter().map(|a| a.tick / BAR).collect();
+        let mut gusts = 0;
+        for &b in &bars {
+            let peak = |beat: u64| arps.iter().filter(|a| a.tick / BAR == b && a.tick % BAR / (4 * S16) == beat).map(|a| a.vel).fold(0.0, f32::max);
+            let rising = (1..4).take_while(|&beat| peak(beat) > peak(beat - 1)).count();
+            assert!(rising >= 1, "bar {b} gathers past its first beat");
+            if rising == 3 {
+                gusts += 1;
+            }
+        }
+        let start = |b: u64| (0..=b as usize).rev().take_while(|&i| song.bar_sections[i] == Section::Drop).last().unwrap() as u64;
+        let fills = bars.iter().filter(|&&b| (b - start(b)) % 8 == 7).count();
+        assert!(fills >= 3 && gusts == bars.len() - fills, "{gusts} full gusts in {} bars, {fills} fills", bars.len());
+        // About the old fixed accent's level, so the drop keeps its lift
+        // over the verse (`pulsefire-sim -- balance second-wind`).
+        let mean = arps.iter().map(|a| a.vel).sum::<f32>() / arps.len() as f32;
+        assert!((0.36..0.42).contains(&mean), "mean arp velocity {mean}");
     }
 }

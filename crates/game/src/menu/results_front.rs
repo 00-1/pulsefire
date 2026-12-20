@@ -177,7 +177,8 @@ impl FrontEnd {
         } else if r.full_combo {
             badges.push("FULL COMBO");
         }
-        if prog.new_best {
+        // Further than before is still a fail, and no moment to cheer.
+        if prog.new_best && r.cleared() {
             badges.push("NEW BEST!");
         }
         let badges = badges.join("  ");
@@ -202,6 +203,19 @@ mod tests {
     use super::*;
     use crate::progress::tests::run;
     use pulsefire_core::chart::Difficulty;
+
+    #[test]
+    fn a_failed_run_is_never_cheered_as_a_best() {
+        use crate::menu::{tests::Driver, MenuInput};
+        use pulsefire_core::score::Grade;
+        for (grade, cheered) in [(Grade::F, false), (Grade::D, true)] {
+            let mut d = Driver::new();
+            d.fe.song_finished(run(1, Difficulty::Easy, grade, 100, false), &mut Vec::new());
+            d.frame(MenuInput::default());
+            assert!(d.fe.result().unwrap().1.new_best, "{grade:?}: a first try is kept as the best");
+            assert_eq!(d.fe.results_layout().labels.iter().any(|l| l.text.contains("NEW BEST")), cheered, "{grade:?}");
+        }
+    }
 
     #[test]
     fn the_bar_shows_every_judgement_and_fills_with_the_count() {

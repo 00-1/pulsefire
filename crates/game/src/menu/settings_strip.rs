@@ -26,7 +26,7 @@ pub(super) fn draw(l: &mut Layout<Act>, s: &Settings, k: Key, pull: [f32; 2], x:
         // Choice 0 takes each hand's own colour.
         (Key::HandColours, _) | (Key::TracerColour, 0) => cells(2, &|i| hands[i]),
         (Key::TracerColour, _) => cells(1, &|_| TRACER_COLOURS[v as usize].1),
-        (Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::Arena | Key::Shell | Key::Obstacles, _) => {
+        (Key::DominantHand | Key::FireButton | Key::RefreshRate | Key::RideSpeed | Key::Arena | Key::Shell | Key::Obstacles, _) => {
             let chosen = ((v - lo) / step) as usize;
             cells(((hi - lo) / step) as usize + 1, &|i| if i == chosen { ui::GOLD } else { OFF });
         }

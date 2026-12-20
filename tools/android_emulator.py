@@ -32,7 +32,7 @@ import headset_log
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
-LIMIT = 375  # The CI step gives it 390 s.
+LIMIT = 385  # The CI step gives it 390 s.
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
@@ -402,8 +402,10 @@ def closed_mid_draw(log, out, headset):
     shoot(headset, 2)
     after_stall(log, headset, song)
     log.mark()
-    # Long enough for adb to remove the task while the frame is still held.
-    headset.say("fault end 2500")
+    # Long enough for adb to remove the task while the frame is still held, and
+    # short enough for Android: it stops waiting for the pause 0.5 s after the
+    # close and kills the process at 1.0 s (seen in logcat), whatever it does.
+    headset.say("fault end 700")
     log.wait(r"injected end frame stall", "mid-draw: a drawn frame held by the runtime", must=True)
     if not close_task(headset, hide=False):
         return
@@ -416,6 +418,46 @@ def closed_mid_draw(log, out, headset):
     need("instance destroyed" in text, "mid-draw: OpenXR instance destroyed")
     need("fatal:" not in text, "mid-draw: not taken for a fault")
     need("run pause" in text, "mid-draw: run paused and saved")
+
+
+# A translucent activity of the system's own: the game below is paused, not
+# stopped, and its window stays in sight.
+PANEL = "android.settings.panel.action.VOLUME"
+
+
+def top_activity(dump):
+    """The resumed activity in `dumpsys activity activities`, or None."""
+    m = re.search(r"topResumedActivity=ActivityRecord\{\S+ \S+ (\S+)", dump)
+    return m[1] if m else None
+
+
+def overlaid(log, headset):
+    """A system panel opens over a song (Android onPause with no XR STOPPING,
+    as a transparent activity on top). The runtime keeps the session in
+    focus, so only the activity says the player looks away: the run must
+    pause, no press may reach the game, and it must stay paused once the
+    panel goes until RESUME is pressed."""
+    log.mark()
+    under = log.at
+    r = shell(f"am start -W -a {PANEL}")
+    top = top_activity(shell("dumpsys activity activities"))
+    if not need("Status: ok" in r and top and not top.startswith(PKG), f"panel over the game: {top}"):
+        return
+    log.wait(r"run pause", "panel over the game: run paused")
+    # RESUME is the pause screen's first button: a press that got through
+    # would resume the run under the panel.
+    headset.press(f"{RIGHT}/a/click", 500)
+    time.sleep(1)
+    text = log.text(under)
+    need("run resume" not in text, "panel over the game: presses do not reach it")
+    need(not re.search(r"session \w+ -> (VISIBLE|SYNCHRONIZED|STOPPING)", text), "panel over the game: XR session left alone")
+    log.mark()
+    shell("input keyevent BACK")
+    time.sleep(1)
+    top = top_activity(shell("dumpsys activity activities"))
+    need(top and top.startswith(PKG), f"panel gone: the game on top ({top})")
+    need("run resume" not in log.text(log.at), "panel gone: still paused")
+    resume(log, headset, "panel gone")
 
 
 def install_runtime():
@@ -487,8 +529,9 @@ def self_test():
         dump.assert_called_once_with(out / "close.stacks")
         check_exit(log, out, silent=True)
         dump.assert_called_with(out / "silent-close.stacks")
-    stall, pause, again = tag + "app: " + STALLED + " 1.5 s after start", tag + "app: run pause", tag + "app: run resume"
+    stall, pause, again = tag + "app: " + STALLED[0] + " 1.5 s after start", tag + "app: run pause", tag + "app: run resume"
     assert stalled("\n".join([stall, pause, tag + "perf"]))
+    assert stalled("\n".join([tag + "xr_app: no picture for over 500 ms mid-song: pausing", pause]))
     assert not stalled("\n".join([stall, pause, again]))
     assert not stalled(pause) and not stalled(stall)
     # A close in sight of the player leaves the runtime's state alone.
@@ -499,6 +542,10 @@ def self_test():
         sh.assert_called_with("am stack remove 42")
         close_task(headset)
         headset.say.assert_called_once_with("hide")
+    rows = ("  ResumedActivity: ActivityRecord{1 u0 uk.home.pulsefire/android.app.NativeActivity t5}\n"
+            "  topResumedActivity=ActivityRecord{2f u0 com.android.settings/.panel.SettingsPanelActivity t6}")
+    assert top_activity(rows) == "com.android.settings/.panel.SettingsPanelActivity"
+    assert top_activity("mResumedActivity: none") is None
     print("android_emulator.py: ok")
 
 
@@ -522,25 +569,27 @@ def resume(log, headset, why):
     time.sleep(3)
 
 
-STALLED = "audio never anchored"
+# The sound never started, or the picture stood still (a screenshot here can take a
+# second, and the game pauses a song after 0.5 s without a picture).
+STALLED = ("audio never anchored", "mid-song: pausing")
 
 
 def stalled(text):
-    """Whether the run stands paused because the emulator's audio stopped. The
+    """Whether the run stands paused because the emulator's audio or picture stopped. The
     game is right to pause; any other pause is left for the checks to find."""
     paused = text.rfind("app: run pause")
     if paused < 0 or text.rfind("app: run resume") > paused:
         return False
     before = text[:paused].rstrip().splitlines()[-4:]
-    return any(STALLED in line for line in before)
+    return any(s in line for line in before for s in STALLED)
 
 
 def after_stall(log, headset, start):
-    """Back into a run that the emulator's audio paused, so that what comes
+    """Back into a run that the emulator's slowness paused, so that what comes
     next meets a run that plays."""
     if stalled(log.text(start)):
-        print("note    the emulator's audio stalled and paused the run")
-        resume(log, headset, "audio stall")
+        print("note    the emulator stalled and paused the run")
+        resume(log, headset, "emulator stall")
 
 
 def begin_session(log):
@@ -710,6 +759,15 @@ def play_debug(apk, out, log):
     log.mark()
     headset.say("head off")
     log.wait(r"run pause", "cameras covered: run paused")
+    # Then no pose at all: the loop must go on with empty frames, and draw
+    # nothing from views that have no valid pose (the stub flags that).
+    headset.say("head lost")
+    ended = headset.stats()["counts"].get("frames", 0)
+    time.sleep(1)
+    s = headset.stats()
+    need(s["counts"].get("frames", 0) > ended and shell(f"pidof {PKG}"),
+         f"head lost: frames still end ({s['counts'].get('frames', 0) - ended} in 1 s)")
+    need(not any("without a valid pose" in m for m in s["misuse"]), "head lost: nothing drawn from it")
     headset.say("head on")
     resume(log, headset, "cameras covered")
 
@@ -723,6 +781,8 @@ def play_debug(apk, out, log):
     log.wait(r"run pause", "controller lost: run paused")
     headset.say("right on")
     resume(log, headset, "controller lost")
+
+    overlaid(log, headset)
 
     log.mark()
     shell("input keyevent BACK")

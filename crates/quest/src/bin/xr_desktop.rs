@@ -129,17 +129,17 @@ fn lost(data: std::path::PathBuf) -> Vec<String> {
     host.err().into_iter().collect()
 }
 
-/// Sound and the player's own lag, then picture and lag, ms. Late enough
+/// Sound and the player's own lag, then the picture after the sound, ms. Late enough
 /// that nothing would be Perfect on Normal without the calibration.
 const INPUT_MS: i64 = 70;
-const FLASH_MS: i64 = 100;
+const PICTURE_MS: i32 = 30;
 
 /// No profile at all: calibrate, learn, play a song, and find it on disk.
 fn first_launch(data: std::path::PathBuf, fast: bool) -> Vec<String> {
     let app = AndroidApp::new(data.clone());
     let activity = app.clone();
     let player = std::thread::spawn(move || {
-        let r = Player::connect(activity.clone()).and_then(|mut p| p.first_session(INPUT_MS, FLASH_MS));
+        let r = Player::connect(activity.clone()).and_then(|mut p| p.first_session(INPUT_MS, PICTURE_MS));
         activity.post(MainEvent::Pause);
         activity.post(MainEvent::Destroy);
         r
@@ -178,7 +178,7 @@ fn first_launch(data: std::path::PathBuf, fast: bool) -> Vec<String> {
     let near = |k: Key, want: i64| (i64::from(p.settings.get(k)) - want).abs() <= 6;
     need(p.calibrated && p.tutorial_done, "profile: calibrated and tutorial done");
     need(near(Key::InputOffset, INPUT_MS), "profile: input offset is the player's lag");
-    need(near(Key::VisualOffset, FLASH_MS - INPUT_MS), "profile: visual offset");
+    need(near(Key::VisualOffset, i64::from(PICTURE_MS)), "profile: visual offset");
     need(p.settings.get(Key::FireButton) == 1, "profile: FIRE = GRIP");
     need(p.settings.get(Key::FirePoint) == 4, "profile: PULL = 70%");
     match p.record(&r.song, Difficulty::Normal) {

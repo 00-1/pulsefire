@@ -249,7 +249,7 @@ impl HitPlanner {
         self.next = self.next.max(play.judge.visible_range(now).start);
         while let Some(t) = play.judge.targets().get(self.next).filter(|t| t.frame <= now + lead) {
             if frame.gain > 0.0 && t.frame > now && play.judge.state(self.next) == TargetState::Pending && t.kind != NoteKind::Mine && !second_half(t) {
-                let pos = play.judge.position(t, t.frame);
+                let pos = play.heard_at(t);
                 let cmd = play.perfect_note(self.next, pos);
                 let on = play.aimed(t.id, t.frame, frame, self.resting);
                 let Some(slot) = bodies.publish(t.frame, SfxCmd { gain: cmd.gain * frame.gain, ..cmd }, on != 0) else { break };
@@ -274,6 +274,16 @@ fn take(cues: &mut Vec<Cue>, from: usize, sfx: Sfx, id: Option<u32>) {
 }
 
 impl Play {
+    /// Where a hit on `t` is heard from on its beat: a twin's chord from
+    /// between its halves.
+    fn heard_at(&self, t: &Target) -> Vec3 {
+        let pos = self.judge.position(t, t.frame);
+        match t.role {
+            Role::TwinHalf { partner } => (pos + self.judge.position(&self.judge.targets()[partner], t.frame)) * 0.5,
+            _ => pos,
+        }
+    }
+
     /// The cue `feedback_at` gives target `i`, at `pos`, for a Perfect.
     fn perfect_note(&self, i: usize, pos: Vec3) -> SfxCmd {
         let t = &self.judge.targets()[i];

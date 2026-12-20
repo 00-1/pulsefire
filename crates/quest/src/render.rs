@@ -13,6 +13,7 @@
 //!   `VkRenderPassFragmentDensityMapCreateInfoEXT`. Off for lavapipe.
 
 mod palette;
+pub mod passes;
 use ash::vk;
 
 use crate::game::{Ground, Instance, Scene};
@@ -169,8 +170,8 @@ pub struct Renderer {
     pub last_culled: usize,
     /// Instances left out since start because the buffer was full.
     pub dropped: u32,
-    /// Draw the sky and glow passes (off: GPU cost comparison on Quest).
-    pub soft: bool,
+    /// Parts left out (GPU cost comparison on Quest).
+    pub skip: passes::Skip,
     /// Percent of the targets' sides to draw (`quality::eye_rect`).
     pub percent: u32,
 }
@@ -287,7 +288,7 @@ impl Renderer {
             last_instances: 0,
             last_culled: 0,
             dropped: 0,
-            soft: true,
+            skip: passes::Skip::default(),
             percent: 100,
         };
         r.render_pass = make_render_pass(device, color_format, depth_format, fdm)?;
@@ -501,7 +502,7 @@ impl Renderer {
         let dst = buf.ptr as *mut Instance;
         let (offsets, mut n, mut dropped) = {
             // Over the cap, lose some effects rather than the ground.
-            let ride = if self.soft { scene.ground.len().min(MAX_INSTANCES) } else { 0 };
+            let ride = if self.skip.land { 0 } else { scene.ground.len().min(MAX_INSTANCES) };
             fit(scene.lists.each_ref().map(|l| l.len()), MAX_INSTANCES - ride)
         };
         for (list, (at, take)) in scene.lists.iter().zip(offsets) {
@@ -511,7 +512,7 @@ impl Renderer {
         let mut extra = crate::ride_cull::EXTRA;
         self.ride_draws.clear();
         self.last_culled = 0;
-        if self.soft && !scene.ground.is_empty() {
+        if !self.skip.land && !scene.ground.is_empty() {
             let stereo = crate::ride_cull::Stereo::new(view_proj);
             for g in &scene.ground {
                 let i = usize::from(g.piece);
@@ -585,7 +586,7 @@ impl Renderer {
                 continue;
             }
             let pass = pass_of(m);
-            if !pass.solid() && !self.soft {
+            if (pass == Pass::Sky && self.skip.sky) || (pass == Pass::Glow && self.skip.glow) {
                 continue;
             }
             if bound != Some(pass) {

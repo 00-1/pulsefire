@@ -5,7 +5,8 @@
 //! just after their end.
 //!
 //! Hands: coloured notes take their own hand; pulse notes the hand on their
-//! side of the head, or the other one when that hand is holding. The pose
+//! side of the head, or the other one when that hand is holding; a pulse
+//! hold goes to the hand no coloured note needs before its release. The pose
 //! track (display only) swings each blaster from one shot to the next so
 //! the ghosts look like a player rather than teleporting between targets.
 
@@ -62,11 +63,16 @@ pub fn inputs(judge: &Judge) -> Vec<Input> {
             _ => {
                 let side = if at.x < head.x { Hand::Left } else { Hand::Right };
                 let other = if side == Hand::Left { Hand::Right } else { Hand::Left };
-                if free(side) || !free(other) {
-                    side
-                } else {
-                    other
-                }
+                // A pulse hold keeps its hand until the release: leave free
+                // the hand a coloured note needs before then.
+                let until = match t.role {
+                    Role::HoldHead { hold } => judge.holds()[hold].end + RELEASE_MS * rate / 1000,
+                    _ => t.frame,
+                };
+                let later = judge.targets().partition_point(|u| u.frame <= t.frame);
+                let during = &judge.targets()[later..judge.targets().partition_point(|u| u.frame <= until)];
+                let clear = |h: Hand| free(h) && !during.iter().any(|u| u.kind == if h == Hand::Left { NoteKind::Left } else { NoteKind::Right });
+                [side, other].into_iter().find(|&h| clear(h)).or([side, other].into_iter().find(|&h| free(h))).unwrap_or(side)
             }
         };
         if !free(hand) {

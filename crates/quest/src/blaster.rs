@@ -28,7 +28,7 @@ const DARK: [f32; 3] = [0.09, 0.10, 0.14];
 const LIGHT: [f32; 3] = [0.2, 0.22, 0.28];
 
 /// In the order of `profile::BLASTERS`.
-pub const MODELS: [Model; 6] = [
+pub const MODELS: [Model; 7] = [
     // PULSE
     Model {
         middle: [
@@ -184,6 +184,32 @@ pub const MODELS: [Model; 6] = [
         dark: [0.07, 0.11, 0.11],
         light: [0.12, 0.24, 0.21],
         trim: [0.52, 0.46, 0.34],
+    },
+    // HELIX: three rings around the barrel, for a whole tour on Hard.
+    Model {
+        middle: [
+            b"         d     ",
+            b" t  t  t dwwww ",
+            b"cccccccccwwwwww",
+            b" t  t  t dwwwww",
+            b"         wwwww ",
+            b"           ww  ",
+            b"          dww  ",
+            b"           www ",
+        ],
+        sides: [
+            b"             m ",
+            b"         wwwww ",
+            b" t  t  t  wwwww",
+            b"         wsssss",
+            b"         wwwww ",
+            b"           ww  ",
+            b"           ww  ",
+            b"           www ",
+        ],
+        dark: DARK,
+        light: [0.17, 0.20, 0.27],
+        trim: [0.36, 0.62, 0.78],
     },
 ];
 

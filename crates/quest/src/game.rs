@@ -32,11 +32,13 @@ mod scoring;
 mod shed;
 mod slither;
 mod twin_lean;
+mod surge;
 mod split;
 mod startle;
 mod cower;
 mod topple;
 mod torn;
+mod turn_away;
 pub(crate) mod swoop;
 
 pub(crate) use listener::Listener;
@@ -613,6 +615,8 @@ pub struct View {
     pub blaster: u8,
     /// Beat lines on the ground (SETTINGS > BEAT LINES).
     pub grid: bool,
+    /// Speed of the land over the music's (SETTINGS > RIDE SPEED).
+    pub ride: f32,
     /// Judgement overlay (SETTINGS > JUDGE OVERLAY, GAME_DESIGN §10): judged
     /// hit volumes as rings and the windows as a timeline strip.
     pub overlay: bool,
@@ -634,6 +638,7 @@ impl Default for View {
             shell: 0,
             blaster: 0,
             grid: true,
+            ride: 1.0,
             overlay: false,
         }
     }
@@ -676,6 +681,8 @@ pub struct Play {
     heads: AimQueue,
     /// Last display frame visited inside a dodge window, across pause rewinds.
     head_through: i64,
+    /// Last drawn frame checked for gunships turning away, across rewinds.
+    turned_through: i64,
     /// Obstacles for feedback: decided as they pass. The judge's own decide
     /// the score from the same samples a little later.
     dodge: Tracker,
@@ -817,6 +824,7 @@ impl Play {
             aims: [AimQueue::default(); 2],
             heads: AimQueue::default(),
             head_through: i64::MIN,
+            turned_through: i64::MIN,
             dodge: Tracker::default(),
             clearance: clearance::Clearance::default(),
             rest: rest::Rest::default(),
@@ -932,7 +940,7 @@ impl Play {
             return;
         }
         let Some(b) = &mut self.boss else { return };
-        let blow = b.decided(o.target_frame, o.judgement != Judgement::Miss, t);
+        let blow = b.decided(o.target_frame, o.judgement != Judgement::Miss, o.frame);
         if blow == Blow::None {
             return;
         }
@@ -1559,8 +1567,11 @@ impl Play {
                 return None;
             }
             let other = &self.judge.targets()[partner];
-            Some(a((self.judge.position(&g, o.frame) + self.judge.position(other, o.frame)) * 0.5))
+            Some((self.judge.position(&g, o.frame) + self.judge.position(other, o.frame)) * 0.5)
         });
+        // One chord for the pair: it sounds from between its halves.
+        let pan = twin.map_or(pan, |mid| self.listener.pan(mid));
+        let twin = twin.map(a);
         let kind = target.map(|g| g.kind);
         let form = target.map_or(Form::Plain, |g| g.form);
         let p = a(o.pos);
@@ -1995,7 +2006,9 @@ impl Play {
         let head = a(self.judge.arena.head);
         if let Some(b) = &self.boss {
             let lunge = if self.view.reduce_motion { 0.0 } else { b.lunge(&self.judge, frame, self.rate) };
-            b.scene(frame, self.rate, t, beat, &self.view, live, lunge, scene);
+            // The judge settles `late_grace` behind the frame it was polled to.
+            let judged = self.judge.settled().saturating_add(self.judge.windows.late_grace);
+            b.scene(frame, judged, self.rate, beat, &self.view, live, lunge, scene);
         }
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.
@@ -2074,6 +2087,7 @@ impl Play {
                     let st = startle::flinch(&self.startles, st, head, t);
                     let st = cower::cower(st, hands, cower::feared(tg.kind), to_hit, t);
                     let st = partner_at.map_or(st, |(_, q)| twin_lean::lean(st, q, to_hit));
+                    let st = if calm { st } else { self.burst_line(i, frame).map_or(st, |d| surge::surge(st, d, tg.sub, to_hit)) };
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
@@ -2768,8 +2782,9 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let show = &track.map_or_else(Show::default, |t| t.at(beat));
     // Menus show the plain land: its pieces lie at no beat of the preview.
     let drops = track.filter(|_| ride.is_none());
-    // In a song the land may lag the music (the RIDE knob): comfort first.
-    let pace = if ride.is_none() { f64::from(knobs::get(Knob::Ride)) } else { 1.0 };
+    // In a song the land may lag the music (RIDE SPEED, and the LAB's knob):
+    // comfort first.
+    let pace = if ride.is_none() { f64::from(knobs::get(Knob::Ride) * view.ride) } else { 1.0 };
     let ride = ride.unwrap_or(beat * pace);
     // Each light takes the brighter cue. Never add a hit to a downbeat.
     let kick = music.kick.max(0.5 * hit);
@@ -4613,6 +4628,40 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_bursts_line_surges_from_head_to_tail_on_the_beat() {
+        let chart = Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nburst 960 1 any c2 n=2 step=240 dir=+1,0\n").unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        // Each creature's body up, head first.
+        let ups = |p: &Play, frame: i64, beat: f64| -> [[f32; 3]; 3] {
+            let mut scene = Scene::default();
+            p.build_scene(frame, frame as f64 / RATE as f64, beat, &[HandPose::default(); 2], &mut scene);
+            [0, 1, 2].map(|i| {
+                let tg = p.judge.targets()[i];
+                let at = p.seen_at(&tg, frame);
+                let near = |c: &Instance| (0..3).map(|k| (c.pos[k] - at[k]).powi(2)).sum::<f32>();
+                let body = scene.lists[crate::mesh::BASE_MESHES + p.species(&tg) as usize].iter().min_by(|x, y| near(x).total_cmp(&near(y))).expect("a body for each creature");
+                assert!(near(body) < 1e-6, "each stays on its point");
+                math::quat_rotate(body.rot, [0.0, 1.0, 0.0])
+            })
+        };
+        assert_eq!(p.judge.targets().iter().map(|t| t.sub).collect::<Vec<_>>(), [0, 1, 2]);
+        let waiting = p.judge.targets()[0].frame - p.judge.approach_frames() / 2;
+        let rest = ups(&p, waiting, 3.999);
+        // The head at its height, then each mite after it. On its own beat
+        // each stands as it always did: only its own slow sway moves it.
+        for (k, beat) in [4.08, 4.2, 4.32].into_iter().enumerate() {
+            let now = ups(&p, waiting, beat);
+            let tip = now[k][0] - rest[k][0];
+            assert!(tip > 0.1, "creature {k} tips along the line to the right: {:?} {:?}", rest[k], now[k]);
+            let hit = p.judge.targets()[k].frame;
+            let sway = ups(&p, hit, beat)[k][0] - ups(&p, hit, 3.999)[k][0];
+            assert!(sway.abs() < 0.4 * tip, "creature {k} straight on its beat: {sway} {tip}");
+        }
+        p.view.reduce_motion = true;
+        assert_eq!(ups(&p, waiting, 4.0), ups(&p, waiting, 4.08));
+    }
+
+    #[test]
     fn twin_impacts() {
         let chart = Chart::parse(TWIN_CHART).unwrap();
         for (first, calm, gap) in [(Hand::Left, false, 960), (Hand::Right, false, 960), (Hand::Left, true, 960), (Hand::Right, false, 3360)] {
@@ -4653,6 +4702,12 @@ mod tests {
             assert_eq!(p.last_hit[0], p.last_hit[1]);
             let ring = p.fx.iter().find(|fx| matches!(fx.kind, FxKind::Shock { .. })).unwrap();
             assert!(ring.pos[0].abs() < 0.001);
+            // The pair's chord comes from between the halves, whichever was shot last.
+            let pan = cues.iter().find_map(|c| match c {
+                Cue::Sfx(s) if s.sfx == Sfx::HitPerfect => Some(s.pan),
+                _ => None,
+            });
+            assert!(pan.is_some_and(|p| p.abs() < 0.001), "{first:?} first: {pan:?}");
         }
     }
 
@@ -5810,6 +5865,26 @@ mod tests {
             let play = slowest / 60.0 * terrain::RIDE_M_PER_BEAT;
             assert!(menu <= 0.3 * play + 1e-3, "{}: {menu} m/s against {play}", spec.id);
         }
+    }
+
+    /// RIDE SPEED slows the land of a song only: the pieces lie where half
+    /// the beats would put them, and what is judged does not move.
+    #[test]
+    fn ride_speed_slows_the_land_and_nothing_else() {
+        let scene = |ride: f32, beat: f64| {
+            let mut p = play();
+            p.view.ride = ride;
+            let mut sc = Scene::default();
+            let frame = (beat * 24_000.0) as i64;
+            p.build_scene_with(frame, 0.0, beat, None, false, &[HandPose::default(); 2], &mut sc);
+            (sc.ground.iter().map(|g| g.inst.pos).collect::<Vec<_>>(), crate::enemies::bodies(&sc).map(|b| b.pos).collect::<Vec<_>>())
+        };
+        let (full, targets) = scene(1.0, 6.0);
+        let (half, same) = scene(0.5, 6.0);
+        assert_ne!(full, half);
+        assert_eq!(half, scene(1.0, 3.0).0);
+        assert!(!targets.is_empty());
+        assert_eq!(targets, same);
     }
 
     #[test]

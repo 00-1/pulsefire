@@ -656,10 +656,10 @@ unsafe fn run_vulkan(
     let mut meta: Option<MetaMetrics> = None;
     let mut hands = hands;
     // Experiment, off by default: the poll thread owns input when it runs.
-    // `adb shell setprop debug.pulsefire.glow off` (then restart) skips the
-    // sky and glow passes, to read their GPU cost from the `perf` line.
-    let soft = debug_property(c"debug.pulsefire.glow") != b"off";
-    log::info!("sky and glow passes: {soft}");
+    // `adb shell setprop debug.pulsefire.skip land` (or sky, or glow; then
+    // restart) leaves that out, to read its GPU cost from the `perf` line.
+    let skip = crate::render::passes::Skip::from_property(&debug_property(c"debug.pulsefire.skip"));
+    log::info!("picture without: {skip}");
     // `adb shell setprop debug.pulsefire.quality 0` (then restart) never
     // lowers the picture to hold the frame rate; 1 to 4 hold that step.
     let mut quality = Quality::from_property(&debug_property(c"debug.pulsefire.quality"));
@@ -972,7 +972,7 @@ unsafe fn run_vulkan(
             // The driver's first-use work happens here too, in a draw that is
             // never shown: the first frame would otherwise miss its slots.
             let t0 = Instant::now();
-            renderer.soft = soft;
+            renderer.skip = skip;
             if let Some(sc) = swapchain.as_mut() {
                 warm_up(&device, queue, cmds[frame], fences[frame], &mut renderer, frame, sc)?;
             }
@@ -1381,7 +1381,7 @@ unsafe fn run_vulkan(
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::TOP_OF_PIPE, qp, q0);
         }
         let view_proj = [eye_matrix(&views[0]), eye_matrix(&views[1])];
-        renderer.soft = soft;
+        renderer.skip = skip;
         renderer.record(cmd, frame, &sc.targets, image, &scene, &view_proj, CLEAR);
         if let Some(qp) = query_pool {
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, qp, q0 + 1);

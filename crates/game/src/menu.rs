@@ -8,10 +8,10 @@
 //! for an animation.
 
 use pulsefire_core::modifier::Modifier;
-use crate::calib::{self, CalCommand, Calibration, Step, Stimulus};
+use crate::calib::{self, CalCommand, Calibration, Step};
 use crate::icon::{self, Icon};
 pub use grade::Tally;
-use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAKS, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, BLASTER_TOUR, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAKS, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::{missions, practice};
@@ -32,6 +32,7 @@ mod mission_rows;
 mod next;
 pub mod players;
 mod presses;
+mod recall;
 mod records;
 mod replay;
 mod rewards;
@@ -41,6 +42,7 @@ mod results_plots;
 mod routes;
 mod settings_pages;
 mod settings_strip;
+mod sync;
 mod timing;
 use timing::OffsetAdvice;
 pub use held::HOLD_SECS;
@@ -281,21 +283,24 @@ const LASER_LEN: f32 = 3.0;
 pub const SETTINGS_ROWS: usize = 8;
 
 /// Settings tabs (GAME_DESIGN §7 Settings, its seven groups folded into
-/// four one-word tabs). A tab is shown when the host shows any of its rows.
+/// five one-word tabs). A tab is shown when the host shows any of its rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsGroup {
     /// Hand, fire button, aim angle, timing offsets, aim assist.
     Input,
     /// Approach speed, ms numbers, brightness, colours, arena, shell.
     Visual,
-    /// Seated, recentre, motion, floor, refresh rate, performance HUD, judge overlay.
+    /// Seated, obstacles, recentre, motion, ride speed, floor.
     Comfort,
     /// Volumes and haptics.
     Audio,
+    /// Refresh rate, performance HUD, judge overlay.
+    System,
 }
 
 impl SettingsGroup {
-    pub const ALL: [SettingsGroup; 4] = [SettingsGroup::Input, SettingsGroup::Visual, SettingsGroup::Comfort, SettingsGroup::Audio];
+    pub const ALL: [SettingsGroup; 5] =
+        [SettingsGroup::Input, SettingsGroup::Visual, SettingsGroup::Comfort, SettingsGroup::Audio, SettingsGroup::System];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -303,6 +308,7 @@ impl SettingsGroup {
             SettingsGroup::Visual => "VISUAL",
             SettingsGroup::Comfort => "COMFORT",
             SettingsGroup::Audio => "AUDIO",
+            SettingsGroup::System => "SYSTEM",
         }
     }
 
@@ -312,6 +318,7 @@ impl SettingsGroup {
             SettingsGroup::Visual => Icon::Eye,
             SettingsGroup::Comfort => Icon::Person,
             SettingsGroup::Audio => Icon::Speaker,
+            SettingsGroup::System => Icon::Display,
         }
     }
 
@@ -321,10 +328,9 @@ impl SettingsGroup {
             Key::ApproachSpeed | Key::LargeMenu | Key::ShowMs | Key::Brightness | Key::HandColours | Key::TracerColour | Key::Arena | Key::Shell | Key::Blaster => {
                 SettingsGroup::Visual
             }
-            Key::Seated | Key::Obstacles | Key::RecentreOnStart | Key::ReduceMotion | Key::FloorGrid | Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => {
-                SettingsGroup::Comfort
-            }
+            Key::Seated | Key::Obstacles | Key::RecentreOnStart | Key::ReduceMotion | Key::RideSpeed | Key::FloorGrid => SettingsGroup::Comfort,
             Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Haptics => SettingsGroup::Audio,
+            Key::RefreshRate | Key::PerfHud | Key::JudgeOverlay => SettingsGroup::System,
         }
     }
 }
@@ -384,6 +390,8 @@ pub struct FrontEnd {
     /// hand (GAME_DESIGN §7 Menus: one laser, dominant hand first).
     active: Option<usize>,
     focus: Option<usize>,
+    /// Where the stick starts after BACK (`recall.rs`).
+    recall: recall::Recall,
     record_focus: Option<usize>,
     stick_armed: bool,
     /// When a held stick next moves focus (`held.rs`).
@@ -614,6 +622,7 @@ impl FrontEnd {
             pointer: [None; 2],
             active: None,
             focus: None,
+            recall: recall::Recall::default(),
             record_focus: None,
             stick_armed: true,
             stick_repeat: None,
@@ -766,8 +775,9 @@ impl FrontEnd {
     }
 
     fn go(&mut self, s: Screen, cmds: &mut Vec<Command>) {
+        self.recall_leaving(s);
         let was = self.screen;
-        let streaming = self.calibration_running() || self.verifying();
+        let streaming = self.calibration_running() || self.syncing() || self.verifying();
         self.screen = s;
         if was == Screen::Results {
             self.drop_tally();
@@ -870,10 +880,13 @@ impl FrontEnd {
             let combo = if self.estimated_run || r.flagged() || r.speed_pct != 100 { 0 } else { r.max_combo };
             self.profile.career.add(hits, combo);
         }
-        let had_tour = self.profile.tour_cleared();
+        let had_tour = (self.profile.tour_cleared(), progress::blaster_unlocked(&self.profile, BLASTER_TOUR));
         self.tour_song_finished(&r);
-        if !had_tour && self.profile.tour_cleared() {
+        if !had_tour.0 && self.profile.tour_cleared() {
             prog.tracers_unlocked.push(TRACER_TOUR);
+        }
+        if !had_tour.1 && progress::blaster_unlocked(&self.profile, BLASTER_TOUR) {
+            prog.blasters_unlocked.push(BLASTER_TOUR);
         }
         let had_streak = TRACER_STREAKS.map(|(i, _)| progress::tracer_unlocked(&self.profile, i));
         if !self.estimated_run {
@@ -988,7 +1001,7 @@ impl FrontEnd {
 
         // Consume the stick edge even when a press wins this frame. A held
         // stick must not move focus on the screen we are about to open.
-        let navigate = self.stick_step(input);
+        let navigate = self.stick_step(input).filter(|&(dx, _)| !self.sync_stick(dx));
 
         // Resolve one press against the visible panel. Back wins, then a
         // trigger on a button (visible laser first), then A/X. Never use
@@ -1027,7 +1040,7 @@ impl FrontEnd {
         self.repeat_confirm(input, cmds);
         if let Some((dx, dy)) = navigate {
             let next = match self.focus {
-                None => self.default_focus(),
+                None => self.stick_start(),
                 Some(f) => self.layout.neighbour(f, dx, dy).or(Some(f)),
             };
             if next != self.focus {
@@ -1438,8 +1451,8 @@ impl FrontEnd {
                 if let Some(c) = &mut self.cal {
                     let cmd = match &c.step {
                         Step::VerifyIntro | Step::VerifyReview { .. } => c.start_verify(),
-                        Step::Intro(s) | Step::Review(s, _) => c.start(*s),
-                        _ => c.start(Stimulus::Click),
+                        Step::Sync { visual, .. } => c.start_sync(*visual),
+                        _ => c.start(),
                     };
                     cmds.push(Command::Calibration(cmd));
                     self.dirty = true;
@@ -1456,6 +1469,7 @@ impl FrontEnd {
                     self.dirty = true;
                 }
             }
+            Act::CalNudge(dir) if self.sync_nudge(dir) => {}
             Act::CalNudge(dir) => {
                 if matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::VerifyReview { .. })) {
                     let v = pulsefire_core::calibration::nudge(self.profile.settings.get(Key::InputOffset) as f32, dir.signum());
@@ -1473,42 +1487,24 @@ impl FrontEnd {
                     self.calibration_done();
                     return;
                 }
-                let Step::Review(stim, Ok(r)) = &c.step else { return };
-                let (median, stim) = (r.median_ms, *stim);
+                if matches!(c.step, Step::Sync { .. }) {
+                    return self.accept_sync(cmds);
+                }
+                let Step::Review(Ok(r)) = &c.step else { return };
+                let median = r.median_ms;
                 if guiding {
                     return self.guide_timed(Some(median), cmds);
                 }
-                match stim {
-                    Stimulus::Click => {
-                        let was = self.profile.settings.get(Key::InputOffset);
-                        let input = self.profile.settings.set(Key::InputOffset, median.round() as i32);
-                        // A new output changes only how late the sound is: until
-                        // the flash step measures it, the picture moves as much.
-                        if self.profile.route_guess.is_some() && self.profile.calibrated {
-                            let v = self.profile.settings.get(Key::VisualOffset) + was - input;
-                            self.profile.settings.set(Key::VisualOffset, v);
-                            cmds.push(Command::SettingChanged(Key::VisualOffset));
-                        }
-                        c.step = Step::Intro(Stimulus::Flash);
-                        cmds.push(Command::SettingChanged(Key::InputOffset));
-                    }
-                    Stimulus::Flash => {
-                        let input = self.profile.settings.get(Key::InputOffset) as f32;
-                        let v = pulsefire_core::calibration::visual_offset_ms(median, input);
-                        self.profile.settings.set(Key::VisualOffset, v.round() as i32);
-                        self.profile.calibrated = true;
-                        c.step = Step::VerifyIntro;
-                        cmds.push(Command::SettingChanged(Key::VisualOffset));
-                    }
-                }
-                self.settings_dirty = true;
-                self.dirty = true;
+                self.accept_taps(median, cmds);
             }
             Act::CalSkip if self.guiding() => self.guide_timed(None, cmds),
             Act::CalSkip => {
+                if self.syncing() {
+                    cmds.push(Command::Calibration(CalCommand::Stop));
+                }
                 if let Some(c) = &mut self.cal {
                     // Skipping the visual step still offers the check; skipping the check ends.
-                    let verify = matches!(c.step, Step::Intro(Stimulus::Flash) | Step::Review(Stimulus::Flash, _));
+                    let verify = matches!(c.step, Step::Sync { .. });
                     c.step = if verify { Step::VerifyIntro } else { Step::Done };
                     self.profile.calibrated = true;
                     if !verify {
@@ -1882,7 +1878,7 @@ impl FrontEnd {
     }
 
     fn settings_layout(&self) -> Layout<Act> {
-        let mut l = Layout::new(1.5, 1.2);
+        let mut l = Layout::new(1.68, 1.2);
         let s = &self.profile.settings;
         l.icon(Icon::Gear, -0.70, 0.562, 0.0115, ui::ACCENT);
         l.label("SETTINGS", -0.55, 0.556, ui::HEAD_PX, Align::Left, ui::ACCENT);
@@ -1890,9 +1886,15 @@ impl FrontEnd {
         let groups: Vec<SettingsGroup> = self.settings_groups().collect();
         let mut top = 0.41;
         if groups.len() > 1 {
-            let w = 1.46 / groups.len() as f32;
+            // Each as wide as its word asks, the rest shared out.
+            const ROW: f32 = 1.64;
+            let word = |g: &SettingsGroup| crate::font::text_width(g.label()) as f32 * ui::SMALL_PX;
+            let spare = (ROW - groups.iter().map(word).sum::<f32>()) / groups.len() as f32;
+            let mut right = -ROW / 2.0;
             for (p, g) in groups.iter().enumerate() {
-                let x = -0.73 + w * (p as f32 + 0.5);
+                let w = word(g) + spare;
+                let x = right + w / 2.0;
+                right += w;
                 let look = if p == self.settings_page { ButtonLook::Selected } else { ButtonLook::Normal };
                 l.icon_button(Act::Page(p as u8), Rect::new(x, 0.41, w - 0.012, 0.068), g.icon(), g.label(), true, look);
             }
@@ -2108,20 +2110,17 @@ impl FrontEnd {
         }
         // Intros show the step as a demonstration (see `build`): a square
         // lit on the beat, then a trigger blink. Words: one label each.
-        let demo = |l: &mut Layout<Act>, verb: &str| {
-            for (x, y, w, h) in INTRO_FRAME {
-                l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
-            }
-            l.label(format!("{verb} > TRIGGER"), 0.0, 0.07, ui::BODY_PX, Align::Centre, ui::TEXT);
-        };
         let guide = self.guiding();
         if guide && !matches!(c.step, Step::Running(_)) {
             Self::guide_steps(&mut l, 1);
         }
         match &c.step {
-            Step::Intro(Stimulus::Click) => {
+            Step::Intro => {
                 head(&mut l, if guide { "AUDIO" } else { "1/3  AUDIO" });
-                demo(&mut l, "CLICK");
+                for (x, y, w, h) in INTRO_FRAME {
+                    l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
+                }
+                l.label("CLICK > TRIGGER", 0.0, 0.07, ui::BODY_PX, Align::Centre, ui::TEXT);
                 if !guide {
                     l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
                 }
@@ -2129,25 +2128,17 @@ impl FrontEnd {
                 let (act, icon, text) = if guide { (Act::CalSkip, Icon::Skip, "SKIP") } else { (Act::Back, Icon::Back, "BACK") };
                 l.icon_button(act, Rect::new(0.0, if guide { -0.285 } else { -0.32 }, 0.36, 0.08), icon, text, true, ButtonLook::Normal);
             }
-            Step::Intro(Stimulus::Flash) => {
-                head(&mut l, "2/3  VISUAL");
-                demo(&mut l, "FLASH");
-                l.label("NO SOUND", 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
-                l.icon_button(Act::CalStart, Rect::new(0.0, -0.17, 0.54, 0.11), Icon::Play, "START", true, ButtonLook::Primary);
-                l.icon_button(Act::CalSkip, Rect::new(0.0, -0.32, 0.36, 0.08), Icon::Skip, "SKIP", true, ButtonLook::Normal);
-            }
-            Step::Running(sess) => {
-                let audio = sess.stimulus == Stimulus::Click;
-                head(&mut l, if audio { "CLICK > TRIGGER" } else { "FLASH > TRIGGER" });
+            Step::Sync { visual, playing } => Self::sync_layout(&mut l, *visual, *playing),
+            Step::Running(_) => {
+                head(&mut l, "CLICK > TRIGGER");
                 // Square target frame; its centre is drawn live in `build`.
                 for (x, y, w, h) in [(0.0, 0.17, 0.26, 0.012), (0.0, -0.07, 0.26, 0.012), (-0.124, 0.05, 0.012, 0.25), (0.124, 0.05, 0.012, 0.25)] {
                     l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
                 }
                 l.label("B/Y BACK", 0.0, -0.36, ui::SMALL_PX, Align::Centre, ui::DIM);
             }
-            Step::Review(stim, res) => {
-                let audio = *stim == Stimulus::Click;
-                head(&mut l, if audio { "AUDIO" } else { "VISUAL" });
+            Step::Review(res) => {
+                head(&mut l, "AUDIO");
                 match res {
                     Ok(r) => {
                         // Histogram: 10 ms bins, 65 ms each side of its centre.
@@ -2170,14 +2161,8 @@ impl FrontEnd {
                             l.icon(Icon::Check, -(crate::icon::SIZE as f32) * px / 2.0, -0.07, px, ui::ACCENT);
                             return l;
                         }
-                        let (icon, ms) = if audio {
-                            (Icon::Press, Key::InputOffset.clamp_value(r.median_ms.round() as i32))
-                        } else {
-                            let v = pulsefire_core::calibration::visual_offset_ms(r.median_ms, s.get(Key::InputOffset) as f32);
-                            (Icon::Eye, Key::VisualOffset.clamp_value(v.round() as i32))
-                        };
                         if !guide {
-                            offset_mark(&mut l, icon, ms, -0.07);
+                            offset_mark(&mut l, Icon::Press, Key::InputOffset.clamp_value(r.median_ms.round() as i32), -0.07);
                         }
                         l.icon_button(Act::CalAccept, Rect::new(-0.17, -0.24, 0.32, 0.1), Icon::Check, "ACCEPT", true, ButtonLook::Primary);
                         l.icon_button(Act::CalRetry, Rect::new(0.17, -0.24, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Normal);
@@ -2189,7 +2174,7 @@ impl FrontEnd {
                             l.label(b, 0.0, 0.12, ui::SMALL_PX, Align::Centre, ui::DIM);
                         }
                         l.icon_button(Act::CalRetry, Rect::new(-0.17, -0.10, 0.32, 0.1), Icon::Retry, "RETRY", true, ButtonLook::Primary);
-                        let (act, icon, text) = if audio && !guide { (Act::Back, Icon::Back, "BACK") } else { (Act::CalSkip, Icon::Skip, "SKIP") };
+                        let (act, icon, text) = if !guide { (Act::Back, Icon::Back, "BACK") } else { (Act::CalSkip, Icon::Skip, "SKIP") };
                         l.icon_button(act, Rect::new(0.17, -0.10, 0.32, 0.1), icon, text, true, ButtonLook::Normal);
                     }
                 }
@@ -2294,7 +2279,7 @@ impl FrontEnd {
                 return;
             }
             let calm_square = |lit: bool| if lit { [0.65; 3] } else { [0.06, 0.07, 0.10] };
-            if let Step::Intro(stim) = &c.step {
+            if matches!(c.step, Step::Intro) {
                 // Demonstration on the 100 BPM tap tempo: the square lights,
                 // then a trigger blink (the player's part) just after it.
                 let beat = 60.0 / f64::from(pulsefire_core::calibration::TAP_BPM);
@@ -2304,24 +2289,20 @@ impl FrontEnd {
                     self.calibration_marks(out, INTRO_SQUARE_Y, 0.06, calm_square(ph * beat < calib::FLASH_SECS), on);
                 } else {
                     let lit = (1.0 - ph / 0.25).max(0.0) as f32;
-                    let base = if *stim == Stimulus::Click { ui::ACCENT } else { [1.0, 1.0, 1.0] };
+                    let base = ui::ACCENT;
                     let colour = [0.06 + (base[0] - 0.06) * lit, 0.07 + (base[1] - 0.07) * lit, 0.10 + (base[2] - 0.10) * lit];
                     self.calibration_marks(out, INTRO_SQUARE_Y, 0.12, colour, on);
                 }
             }
+            if let Some((close, lit)) = c.ring() {
+                self.sync_ring(out, close, lit);
+            }
             if let Step::Running(sess) = &c.step {
                 let blink = (self.t - c.last_tap_t) < 0.08;
-                let lit = c.flash_lit();
                 if calm {
-                    self.calibration_marks(out, 0.05, 0.06, calm_square(lit), blink);
+                    self.calibration_marks(out, 0.05, 0.06, calm_square(false), blink);
                 } else {
-                    let colour = if lit {
-                        [1.0, 1.0, 1.0]
-                    } else if blink {
-                        ui::ACCENT
-                    } else {
-                        [0.06, 0.07, 0.10]
-                    };
+                    let colour = if blink { ui::ACCENT } else { [0.06, 0.07, 0.10] };
                     let p = self.pose.to_world(pulsefire_core::geom::v3(0.0, 0.05, 0.012));
                     out.push(Quad { pos: [p.x, p.y, p.z], size: [0.2, 0.2, 0.004], rot: self.pose.quat(), colour: [colour[0], colour[1], colour[2], 1.0] });
                 }
@@ -2360,6 +2341,7 @@ mod tests {
     mod held;
     mod practice_reset;
     mod presses;
+    mod recall;
     mod replay;
     mod results_plots;
     mod routes;
@@ -2374,7 +2356,7 @@ mod tests {
     pub(super) struct Driver {
         pub(super) fe: FrontEnd,
         t: f64,
-        cmds: Vec<Command>,
+        pub(super) cmds: Vec<Command>,
     }
 
     impl Driver {
@@ -2581,6 +2563,21 @@ mod tests {
         assert_eq!(d.cmds.last(), Some(&Command::Calibration(CalCommand::Stop)));
     }
 
+    /// Steps the picture of step 2 to within 1 ms of `want`, or the limit.
+    pub(super) fn nudge_to(d: &mut Driver, want: i32) -> i32 {
+        loop {
+            d.frame(MenuInput::default());
+            let Some(Step::Sync { visual, playing: true }) = d.fe.cal.as_ref().map(|c| &c.step) else { panic!("step 2 runs") };
+            let visual = *visual;
+            let dir = (want - visual).signum();
+            let l = d.fe.layout();
+            if (want - visual).abs() <= 1 || !l.buttons[l.find(Act::CalNudge(dir)).unwrap()].enabled {
+                return visual;
+            }
+            d.click(Act::CalNudge(dir));
+        }
+    }
+
     #[test]
     fn calibration_proposals_match_saved_offsets_at_the_limits() {
         let mut seed = 17_u32;
@@ -2597,16 +2594,16 @@ mod tests {
             d.click(Act::Calibrate);
             let input = click.max(-150);
             let visual = (flash - input).clamp(-250, 150);
-            for (name, delay, want) in [("INPUT", click, input), ("VISUAL", flash, visual)] {
-                d.click(Act::CalStart);
-                run_step(&mut d, delay, 0);
-                let label = format!("{want:+}");
-                assert!(d.fe.layout().labels.iter().any(|l| l.text == label && l.colour == ui::GOLD), "{name} {label}");
-                d.click(Act::CalAccept);
-                if name == "INPUT" {
-                    assert_eq!(i64::from(d.fe.profile.settings.get(Key::VisualOffset)), -input);
-                }
-            }
+            d.click(Act::CalStart);
+            run_step(&mut d, click, 0);
+            let label = format!("{input:+}");
+            assert!(d.fe.layout().labels.iter().any(|l| l.text == label && l.colour == ui::GOLD), "INPUT {label}");
+            d.click(Act::CalAccept);
+            assert_eq!(i64::from(d.fe.profile.settings.get(Key::VisualOffset)), -input);
+            // 2 ms steps from there, and no further than the range.
+            let visual = nudge_to(&mut d, visual as i32);
+            d.click(Act::CalAccept);
+            assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), visual);
             d.click(Act::CalStart);
             d.fe.verify_finished(VerifyResult { errors_ms: vec![8.0; 8], misses: 0 }, &mut d.cmds);
             d.frame(MenuInput::default());
@@ -2622,14 +2619,14 @@ mod tests {
             }
             d.click(Act::CalAccept);
             let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
-            assert_eq!(p.route_offsets(AudioRoute::Bluetooth), Some(((input + delta) as i32, visual as i32)));
+            assert_eq!(p.route_offsets(AudioRoute::Bluetooth), Some(((input + delta) as i32, visual)));
         }
     }
 
     #[test]
     fn changing_output_cannot_transfer_a_calibration_review() {
         use AudioRoute::{Bluetooth, BuiltIn};
-        for stage in 0..=7 {
+        for stage in 0..=6 {
             let mut d = Driver::new();
             d.fe.set_calibration_enabled(true, 48_000);
             d.fe.profile.settings.set(Key::InputOffset, 18);
@@ -2640,9 +2637,9 @@ mod tests {
             for step in 0..stage {
                 match step {
                     0 => run_step(&mut d, 200, 2),
-                    1 | 4 => d.click(Act::CalAccept),
-                    2 | 5 => d.click(Act::CalStart),
-                    3 => run_step(&mut d, 30, 2),
+                    1 | 3 => d.click(Act::CalAccept),
+                    2 => assert_eq!(nudge_to(&mut d, -170), -170),
+                    4 => d.click(Act::CalStart),
                     _ => d.fe.verify_finished(VerifyResult { errors_ms: vec![8.0; 8], misses: 0 }, &mut d.cmds),
                 }
             }
@@ -2655,14 +2652,15 @@ mod tests {
             d.fe.set_audio_route(Some(BuiltIn), &mut d.cmds);
             assert_eq!(d.fe.screen(), Screen::Title, "stage {stage}");
             let stops = d.cmds.iter().filter(|c| **c == Command::Calibration(CalCommand::Stop)).count();
-            assert_eq!(stops, usize::from(matches!(stage, 0 | 3 | 6)));
+            assert_eq!(stops, usize::from(matches!(stage, 0 | 2 | 3 | 5)));
             assert_eq!(d.cmds.iter().filter(|c| **c == Command::SaveProfile).count(), 1);
             let p = Profile::parse(&d.fe.profile.to_text()).unwrap();
             assert_eq!(p.settings.get(Key::InputOffset), 18);
             assert_eq!(p.settings.get(Key::VisualOffset), 0);
             let expected = match stage {
                 0 | 1 => None,
-                2..=4 => Some((200, 0)),
+                // The picture follows a late output until it is measured.
+                2 | 3 => Some((200, -200)),
                 _ => Some((200, -170)),
             };
             assert_eq!(p.route_offsets(Bluetooth), expected);
@@ -2845,28 +2843,21 @@ mod tests {
         let mut d = Driver::new();
         d.fe.set_calibration_enabled(true, 48_000);
         d.click(Act::Calibrate);
-        for step in 0..2 {
-            d.frame(MenuInput::default());
-            let l = d.fe.layout();
-            assert_no_collisions(l, "calibration intro");
-            assert!(l.labels.iter().all(|l| l.text.split_whitespace().count() <= 3), "{:?}", l.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
-            assert!(l.labels.iter().any(|l| l.text.ends_with("> TRIGGER")));
-            // The demo square lights on the beat and goes dark between beats.
-            let lum = |d: &mut Driver, t: f64| {
-                d.fe.t = t;
-                let mut out = Vec::new();
-                d.fe.build(&mut out);
-                out.iter().filter(|q| (q.size[0] - 0.12).abs() < 1e-6).map(|q| q.colour[0] + q.colour[1] + q.colour[2]).next().unwrap()
-            };
-            let on = lum(&mut d, 0.005);
-            let off = lum(&mut d, 0.3);
-            assert!(on > 1.8 && off < 0.5, "step {step}: lit {on}, dark {off}");
-            if step == 0 {
-                d.click(Act::CalStart);
-                run_step(&mut d, 10, 2);
-                d.click(Act::CalAccept);
-            }
-        }
+        d.frame(MenuInput::default());
+        let l = d.fe.layout();
+        assert_no_collisions(l, "calibration intro");
+        assert!(l.labels.iter().all(|l| l.text.split_whitespace().count() <= 3), "{:?}", l.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
+        assert!(l.labels.iter().any(|l| l.text.ends_with("> TRIGGER")));
+        // The demo square lights on the beat and goes dark between beats.
+        let lum = |d: &mut Driver, t: f64| {
+            d.fe.t = t;
+            let mut out = Vec::new();
+            d.fe.build(&mut out);
+            out.iter().filter(|q| (q.size[0] - 0.12).abs() < 1e-6).map(|q| q.colour[0] + q.colour[1] + q.colour[2]).next().unwrap()
+        };
+        let on = lum(&mut d, 0.005);
+        let off = lum(&mut d, 0.3);
+        assert!(on > 1.8 && off < 0.5, "lit {on}, dark {off}");
     }
 
     #[test]
@@ -4845,7 +4836,7 @@ mod tests {
         for i in d.fe.profile.total_missions()..SHELL_MISSIONS[2].1 {
             d.fe.profile.add_missions(&format!("m{i}"), Difficulty::Easy, 1);
         }
-        d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Easy, cleared: 1, score: 1, assist: false });
+        d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Hard, cleared: 1, score: 1, assist: false });
         d.fe.profile.record_tour(crate::profile::TourBest { songs: crate::profile::ENDLESS_KEY.into(), difficulty: Difficulty::Easy, cleared: 20, score: 1, assist: false });
         d.fe.set_day(20_000);
         d.fe.profile.daily.as_mut().unwrap().best = 999;

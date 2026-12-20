@@ -61,7 +61,7 @@ fn offsets_follow_the_audio_route() {
 }
 
 #[test]
-fn a_new_output_moves_the_picture_with_the_sound_when_the_flash_step_is_skipped() {
+fn a_new_output_moves_the_picture_with_the_sound_when_the_ring_is_skipped() {
     for calibrated in [true, false] {
         let mut d = Driver::new();
         d.fe.set_calibration_enabled(true, 48_000);
@@ -125,7 +125,7 @@ fn uncalibrated_route_keeps_its_prompt_when_left_and_relaunched() {
     assert!(!fe.route_prompt());
 }
 
-/// ACCEPT on the click step, Back on the flash step, then a relaunch: the
+/// ACCEPT on the click step, Back on the ring, then a relaunch: the
 /// accepted offset is the new output's own, not the guess it started from.
 #[test]
 fn offsets_accepted_before_a_relaunch_belong_to_the_new_output() {
@@ -142,7 +142,7 @@ fn offsets_accepted_before_a_relaunch_belong_to_the_new_output() {
     d.frame(MenuInput { back: true, ..Default::default() });
     let mut fe = FrontEnd::new(Profile::parse(&d.fe.profile.to_text()).unwrap(), songs());
     fe.set_calibration_enabled(true, 48_000);
-    assert!(fe.route_prompt(), "the flash step is still to do");
+    assert!(fe.route_prompt(), "the ring is still to do");
     fe.set_audio_route(Some(AudioRoute::BuiltIn), &mut Vec::new());
     assert_eq!(fe.profile.route_offsets(AudioRoute::Bluetooth), Some((200, 5)));
     assert_eq!(fe.profile.settings.get(Key::InputOffset), 20);

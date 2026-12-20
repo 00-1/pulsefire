@@ -331,9 +331,9 @@ impl Sfx {
         matches!(self, Sfx::Milestone | Sfx::Charge(_))
     }
 
-    /// The boss's fight, or a gunship on its way in or taking aim.
+    /// The boss's fight, or a gunship on its way in, taking aim or turning away.
     pub(crate) fn stops_with_music(self) -> bool {
-        matches!(self, Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop | Gunship::Gather))
+        matches!(self, Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop | Gunship::Gather | Gunship::Leave))
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -1301,6 +1301,7 @@ mod tests {
         Patch::Sfx(Sfx::Charge(Charge::Refused)),
         Patch::Sfx(Sfx::Gunship(Gunship::Swoop)),
         Patch::Sfx(Sfx::Gunship(Gunship::Gather)),
+        Patch::Sfx(Sfx::Gunship(Gunship::Leave)),
         Patch::Sfx(Sfx::Gunship(Gunship::Boom)),
         Patch::Sfx(Sfx::Reward(Reward::Tick(0))),
         Patch::Sfx(Sfx::Reward(Reward::Tick(9))),
@@ -1515,6 +1516,7 @@ mod tests {
                 Sfx::Fail => 0.4,
                 Sfx::Gunship(Gunship::Swoop) => 0.9, // over before its shot
                 Sfx::Gunship(Gunship::Gather) => 0.42, // ends on its shot
+                Sfx::Gunship(Gunship::Leave) => 0.4, // gone before its slug lands
                 Sfx::Gunship(Gunship::Boom) => 0.5, // low, and under the hits
                 Sfx::BossRise => 1.7, // before the fight, and under the hits
                 Sfx::BossSink => 1.0, // after it

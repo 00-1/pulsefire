@@ -31,7 +31,7 @@ FORMATS = {
     "swap": "swapchain ready in {:.1} ms",
     "blend": "blend mode {blend:?} of {modes:?}",
     "renderer": "renderer: colour {:?} depth {:?} msaa 4x fdm {fdm}",
-    "glow": "sky and glow passes: {soft}",
+    "skip": "picture without: {skip}",
     "eye": "eye resolution {}x{} scale {scale}%",
     "poll": "input: polling every {period_ms} ms (debug.pulsefire.input)",
     "lead": "fire point {:.0}%: {:.1} ms before the runtime's, which is at {:.0}% or less",
@@ -179,11 +179,11 @@ class Log:
             self.xrun_transition = False
             self.mixed_frames = False
             self.mixed_callbacks = False
-            self.launches.append({"build": got["start"][1], "glow": "on", "poll": "off", "eye": "-"})
+            self.launches.append({"build": got["start"][1], "skip": "-", "poll": "off", "eye": "-"})
             self.missed = self.frames = self.xruns = None
-        here = self.launches[-1] if self.launches else {"build": "?", "glow": "on", "poll": "off", "eye": "-"}
-        if "glow" in got:
-            here["glow"] = "on" if got["glow"][0] == "true" else "off"
+        here = self.launches[-1] if self.launches else {"build": "?", "skip": "-", "poll": "off", "eye": "-"}
+        if "skip" in got:
+            here["skip"] = "-" if got["skip"][0] == "nothing" else got["skip"][0]
         if "eye" in got:
             here["eye"] = got["eye"][2] + "%"
         if "poll" in got:
@@ -325,13 +325,13 @@ def rate_label(run):
 
 
 def run_table(log):
-    head = ["#", "song", "diff", "kind", "Hz", "fov", "eye", "glow", "poll", "missed", "gpu p50", "gpu p99", "cpu p99", "tap>app", "tap>eye", "xruns", "hit ms", "end"]
+    head = ["#", "song", "diff", "kind", "Hz", "fov", "eye", "skip", "poll", "missed", "gpu p50", "gpu p99", "cpu p99", "tap>app", "tap>eye", "xruns", "hit ms", "end"]
     rows = [head]
     for i, r in enumerate(log.runs, 1):
         p = r["perf"]
         hit = f"{float(r['mean_ms']):+.0f}/{float(r['sd_ms']):.0f}" if "mean_ms" in r else "-"
         end = " ".join([r["end"]] + ([r["grade"], r["acc"] + "%"] if "grade" in r else []))
-        rows.append([str(i), r["song"], r["diff"], r["kind"], rate_label(r), p[-1]["fov"] if p else "-", r["eye"], r["glow"], r["poll"],
+        rows.append([str(i), r["song"], r["diff"], r["kind"], rate_label(r), p[-1]["fov"] if p else "-", r["eye"], r["skip"], r["poll"],
                      f"{r['missed']:.0f}/{r['frames']:.0f}", show(mid(p, "gpu", 0)), show(top(p, "gpu", 1)), show(top(p, "cpu", 1)),
                      latest_taps(p, "sync"), latest_taps(p, "display"),
                      f"{r['xruns']:.0f}", hit, end])
@@ -539,7 +539,7 @@ def sample():
     say("run end cleared=1 grade=S acc=96.10 score=12345 perfect=90 great=8 good=2 miss=0 mine=0 stray=1 mean_ms=4.2 sd_ms=11.0")
     say("pulsefire exited")
     say("pulsefire 0.1.0 (3af3447aa) starting")
-    say("sky and glow passes: false")
+    say("picture without: land,sky")
     say("eye resolution 2064x2160 scale 123%")
     say("run start kind=song song=glasswork diff=hard speed=100 mod=fade assist=0 seated=0 input_ms=0 visual_ms=0")
     for i in range(20):
@@ -575,10 +575,10 @@ def self_test():
 
     log = Log(sample().splitlines())
     a, b = log.runs
-    assert (a["end"], a["grade"], a["missed"], a["glow"]) == ("cleared", "S", 0, "on"), a
+    assert (a["end"], a["grade"], a["missed"], a["skip"]) == ("cleared", "S", 0, "-"), a
     assert ("F1", "LOOK", "run 1 (glasswork): 95% of Perfects rang on the beat, 4 late, 3 notes cut") in checks(log)
     assert top(a["perf"], "gpu", 1) == 6.0, "the menu's seconds are left out"
-    assert (b["end"], b["missed"], b["xruns"], b["glow"]) == ("quit", 19, 2, "off") and (a["eye"], b["eye"]) == ("-", "123%"), "the pause's missed frames do not count"
+    assert (b["end"], b["missed"], b["xruns"], b["skip"]) == ("quit", 19, 2, "land,sky") and (a["eye"], b["eye"]) == ("-", "123%"), "the pause's missed frames do not count"
     assert len(b["perf"]) == 2 * (20 - WARM_UP)
     # Put the changed reading at the end of the second run.
     late = sample().rsplit("6.0 p99 11.0ms", 1)

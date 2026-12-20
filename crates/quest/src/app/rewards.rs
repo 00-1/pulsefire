@@ -13,6 +13,8 @@ pub(super) fn tally(t: Tally, run: &RunResult, p: &Progress, song: &str, cues: &
         Tally::Grade => (Reward::Grade, 0.75, (if run.grade >= Grade::S { 1.0 } else { 0.7 }, 40)),
         Tally::Star(i) => (Reward::Star(i), 0.75, (0.45, 20)),
         Tally::News => match chime(p) {
+            // A failed run may be the furthest yet, but is not cheered.
+            Some(Reward::Best) if !run.cleared() => return,
             Some(Reward::Best) => (Reward::Best, 0.75, (0.4, 20)),
             Some(r) => (r, 0.75, (0.5, 25)),
             None => return,

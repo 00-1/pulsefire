@@ -6,7 +6,7 @@ use super::*;
 
 /// Tap offsets past this are the output's own delay (Bluetooth), not the
 /// player's habit: the picture is then held back to match.
-const LATE_OUTPUT_MS: i32 = 60;
+pub(super) const LATE_OUTPUT_MS: i32 = 60;
 
 /// The guide takes taps by itself when they were this steady (median
 /// deviation) and this near the beat. Others wait for the player's ACCEPT:
@@ -74,7 +74,7 @@ impl FrontEnd {
     /// A timing step just ended.
     pub(super) fn plan_steady_taps(&mut self) {
         let good = match self.cal.as_ref().map(|c| &c.step) {
-            Some(Step::Review(Stimulus::Click, Ok(r))) => r.mad_ms <= STEADY_MS && r.median_ms.abs() <= NEAR_MS,
+            Some(Step::Review(Ok(r))) => r.mad_ms <= STEADY_MS && r.median_ms.abs() <= NEAR_MS,
             _ => false,
         };
         self.cal_auto = (good && self.guiding()).then_some(self.t + TAKE_SECS);
@@ -83,7 +83,7 @@ impl FrontEnd {
     /// Goes on to the lessons once steady taps have been shown.
     pub(super) fn take_steady_taps(&mut self, cmds: &mut Vec<Command>) {
         let Some(at) = self.cal_auto else { return };
-        if !self.guiding() || self.audio_off() || !matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Review(..))) {
+        if !self.guiding() || self.audio_off() || !matches!(self.cal.as_ref().map(|c| &c.step), Some(Step::Review(_))) {
             self.cal_auto = None;
             self.dirty = true;
         } else if self.t >= at {

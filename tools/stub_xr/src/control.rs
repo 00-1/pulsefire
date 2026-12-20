@@ -85,9 +85,11 @@ pub fn command(w: &[&str]) -> Option<String> {
             }
             state().set(path, 0.0);
         }
-        // x y z yaw pitch, or cameras covered
+        // x y z yaw pitch, cameras covered (the last pose stays, untracked),
+        // or no pose at all (no valid bits).
         ["head", "off"] => s.tracked = false,
-        ["head", "on"] => s.tracked = true,
+        ["head", "lost"] => (s.tracked, s.located) = (false, false),
+        ["head", "on"] => (s.tracked, s.located) = (true, true),
         ["head", rest @ ..] => {
             let [x, y, z, yaw, pitch] = floats(rest)?;
             s.head = math::pose([x, y, z], yaw, pitch);
