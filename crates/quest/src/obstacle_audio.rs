@@ -50,24 +50,27 @@ pub(crate) fn cues<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item
 }
 
 /// A wall or beam closing in, from the side it blocks (as its whoosh), and
-/// ending as it reaches the head. Scheduled with the song: it comes whatever
-/// the player does, and the whoosh or the crash answers it.
+/// ending as it reaches the head, in the biome's tone. Scheduled with the
+/// song: it comes whatever the player does, and the whoosh or the crash
+/// answers it.
 fn rushes(play: &Play) -> impl Iterator<Item = FrameEvent> + '_ {
     let rate = play.judge.rate();
     let len = (Sfx::Rush.length_secs() * rate as f32) as i64;
+    let tone = engine_tone(play.view.theme);
     play.pending_obstacles().iter().filter(|o| !o.is_slug()).map(move |o| FrameEvent {
         patch: Patch::Sfx(Sfx::Rush),
         vel: RUSH_GAIN,
-        var: if o.kind == Kind::Beam { 1.0 } else { 0.0 },
+        var: Sfx::rush_var(o.kind == Kind::Beam, tone),
         ..FrameEvent::gunship(o.frame - len, crate::obstacles::pan(o))
     })
 }
 
-/// How the gunship's engine and its break sound in each biome
-/// (`catalogue::theme`, as drawn): -1 airy and soft where the land is sea,
-/// snow or open downs, +1 gritty and hard over furnaces, coils and steel
-/// (`Gunship::tone_variant`). Timing and level stay the same everywhere; the
-/// eye's whine is the same gunship's in every biome.
+/// How the gunship's engine and its break, and a wall or beam closing in,
+/// sound in each biome (`catalogue::theme`, as drawn): -1 airy and soft where
+/// the land is sea, snow or open downs, +1 gritty and hard over furnaces,
+/// coils and steel (`Gunship::tone_variant`, `Sfx::rush_var`). Timing and
+/// level stay the same everywhere; the eye's whine is the same gunship's in
+/// every biome.
 pub(crate) fn engine_tone(theme: u8) -> f32 {
     match theme {
         1 => -0.4,  // Glasswork: clean, glassy.
@@ -214,7 +217,7 @@ mod tests {
                     // beam's own darker sound.
                     assert_eq!(r.pan, crate::obstacles::pan(o));
                     assert!(r.vel < 0.6);
-                    assert_eq!(r.var == 1.0, o.kind == Kind::Beam);
+                    assert_eq!(Sfx::rush_parts(r.var), (o.kind == Kind::Beam, engine_tone(play.view.theme)));
                     kinds[match o.kind { Kind::WallLeft => 0, Kind::WallRight => 1, _ => 2 }] = true;
                 }
             }
@@ -276,5 +279,27 @@ mod tests {
                 assert_eq!(e.var, want, "{id} {e:?}");
             }
         }
+    }
+
+    #[test]
+    fn walls_and_beams_close_in_with_the_biomes_tone() {
+        use pulsefire_game::catalogue::theme;
+        let rate = 48_000;
+        let song = Prepared::build(find("moth-parade").unwrap(), rate);
+        let mut play = Play::with_arena(song.chart(Difficulty::Hard), rate, Arena { obstacles: Level::Full, ..Arena::default() });
+        let mut kinds = [false; 2];
+        for id in ["undertow", "first-light", "ember-relay"] {
+            play.view.theme = theme(id);
+            let walls = play.pending_obstacles().iter().filter(|o| !o.is_slug());
+            let rushes: Vec<_> = cues(&song, &play).filter(|e| e.patch == Patch::Sfx(Sfx::Rush)).collect();
+            assert!(rushes.len() >= 4, "{id}");
+            for (o, r) in walls.zip(&rushes) {
+                let (beam, tone) = Sfx::rush_parts(r.var);
+                assert_eq!(beam, o.kind == Kind::Beam, "{id}");
+                assert_eq!(tone, engine_tone(theme(id)), "{id}");
+                kinds[usize::from(beam)] = true;
+            }
+        }
+        assert!(kinds.into_iter().all(|k| k), "walls and a beam");
     }
 }
