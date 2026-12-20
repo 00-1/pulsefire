@@ -10,7 +10,7 @@
 //! Every note starts with a clap, which the charter always prefers to a
 //! pluck, so no chart changes. Each lasts one 16th, so it is gone before the
 //! graces on steps 5 and 13. Where another voice answers, or the tune leaps
-//! an octave into the chank's register, it keeps quiet. In fill bars and a
+//! an octave into the chank's register, it keeps quiet for as long. In fill bars and a
 //! section's last bar the lead's run has the second half, so it chanks only
 //! on beat two; in the fourth bar of a phrase the hook's long F starts with
 //! the second clap, so that bar has one chank.
@@ -34,10 +34,9 @@ const CHANK: [&[(u8, i32, f32)]; 4] = [
 /// length in 16ths and velocity. `close`: a fill bar or the section's last,
 /// where the lead runs from beat three.
 pub(super) fn chank(bar: u32, close: bool, turn: Turn) -> impl Iterator<Item = (u8, i32, u8, f32)> {
-    let quiet = turn.answer || turn.octave != 0;
     CHANK[bar as usize % 4]
         .iter()
-        .filter(move |&&(st, ..)| !quiet && !(close && st >= 8))
+        .filter(move |&&(st, ..)| !turn.answer && turn.octave_at(st.into()) == 0 && !(close && st >= 8))
         .map(|&(st, d, vel)| (st, d, 1, vel))
 }
 
@@ -81,11 +80,11 @@ mod tests {
             let struck = struck.unwrap_or_else(|| panic!("bar {b} step {step}: no hook note before it"));
             let held = song.events.iter().filter(hook).filter(|e| e.tick <= n.tick && n.tick < e.tick + e.len);
             for h in held.chain([struck]) {
-                assert!(n.note > h.note, "bar {b} step {step}: {} under the hook's {}", n.note, h.note);
+                assert!(n.note > h.sounding(), "bar {b} step {step}: {} under the hook's {}", n.note, h.sounding());
                 assert!(n.note % 12 != h.note % 12, "bar {b} step {step}: {} doubles the hook", n.note);
             }
             // No grace, answer or leapt note sounds with it.
-            let near = |e: &&SeqEvent| e.section == Section::Drop && e.tick / BAR == n.tick / BAR && (e.octave != 0 || e.tick + e.len > n.tick && e.tick < n.tick + n.len);
+            let near = |e: &&SeqEvent| e.section == Section::Drop && e.tick / (BAR / 2) == n.tick / (BAR / 2) && (e.octave != 0 || e.tick + e.len > n.tick && e.tick < n.tick + n.len);
             assert!(!extras.iter().any(|e| near(&e)), "bar {b} step {step} talks over a turn");
             // The lead's run keeps the fill's second half.
             let close = (b - drop_start(b)) % 8 == 7 || song.bar_sections.get(b + 1) != Some(&Section::Drop);

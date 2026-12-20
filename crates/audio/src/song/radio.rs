@@ -35,8 +35,7 @@ pub(super) fn beacon(bar: u32, close: bool, turn: Turn) -> impl Iterator<Item = 
         (_, true) => 1,
         _ => 2,
     };
-    let up = 7 * i32::from(turn.octave.max(0));
-    BEACON[bar as usize % 4].iter().take(n).map(move |&(st, d, len, vel)| (st, d + up, len, vel))
+    BEACON[bar as usize % 4].iter().take(n).map(move |&(st, d, len, vel)| (st, d + 7 * i32::from(turn.octave_at(st.into()).max(0)), len, vel))
 }
 
 #[cfg(test)]

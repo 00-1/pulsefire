@@ -36,8 +36,8 @@ const SHADOW: f32 = 0.3;
 /// to leave room for the hits.
 const LEAPT: f32 = 0.8;
 /// Songs whose drops pluck a line of their own into the tune's gaps
-/// (`parade.rs`, `undertow.rs`).
-const LINES: [&str; 2] = ["moth-parade", "undertow"];
+/// (`copper.rs`, `parade.rs`, `undertow.rs`).
+const LINES: [&str; 3] = ["copper-circuit", "moth-parade", "undertow"];
 /// Highest note the tune leaps to: bells above it are shrill on the headset.
 const TOP: u8 = 93;
 /// The furthest a key climbs. Whether a tune leaps must not depend on its own.
