@@ -703,6 +703,9 @@ def report(log):
     text = log.text()
     bad = [l for l in text.splitlines() if CRASH.search(l)]
     need(not bad, "no crash, panic, ANR or misuse in the log")
+    # Judging takes AAudio's frame count and the mixer's for the same number.
+    ahead = re.findall(r"audio state .* device-mixer (-?\d+)fr", log.text())
+    need(ahead and not any(map(int, ahead)), f"AAudio and the mixer count the same frames ({len(ahead)} readings, off by {sorted(set(ahead))})")
     print("\n".join(bad[:60]))
     print("\n-- the game's log")
     for l in text.splitlines():

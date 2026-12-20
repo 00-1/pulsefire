@@ -56,8 +56,13 @@ struct Shared {
     stamp: StampCell,
     /// Data callback render durations (written by the callback).
     callback: CallbackStats,
-    /// End of the last rendered block, possibly still pending submission.
-    rendered: AtomicI64,
+    /// The device's count of frames written minus the mixer's count of frames
+    /// rendered, read as a callback starts: every earlier block is in both,
+    /// so it is exact there, and anywhere else a block may be on its way.
+    /// Presentation timestamps use the device's count, the song the mixer's.
+    /// AOSP keeps it at 0 even when a starting stream catches up with the
+    /// hardware (`mFramesOffsetFromService`), so it is only reported.
+    device_ahead: AtomicI64,
 }
 
 pub struct AudioOut {
@@ -100,7 +105,7 @@ impl AudioOut {
             stalled: AtomicBool::new(false),
             stamp: StampCell::default(),
             callback: CallbackStats::default(),
-            rendered: AtomicI64::new(0),
+            device_ahead: AtomicI64::new(0),
         });
         let err_shared = shared.clone();
         let cb_shared = shared.clone();
@@ -115,13 +120,13 @@ impl AudioOut {
             .format(AudioFormat::PCM_Float)
             .channel_count(2)
             .sample_rate(RATE as i32)
-            .data_callback(Box::new(move |_s, data, frames| {
+            .data_callback(Box::new(move |stream, data, frames| {
                 // SAFETY: AAudio hands us `frames` interleaved stereo f32 frames.
                 let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, frames as usize * 2) };
                 let t0 = mono_now_ns();
+                cb_shared.device_ahead.store(stream.frames_written() - deck.mixer.stream_frame(), Ordering::Relaxed);
                 cb_shared.stamp.write(Stamp { frame: deck.mixer.stream_frame(), ns: t0 });
                 deck.render(out);
-                cb_shared.rendered.store(deck.mixer.stream_frame(), Ordering::Release);
                 let budget = i64::from(frames) * 1_000_000_000 / i64::from(RATE);
                 cb_shared.callback.record(mono_now_ns() - t0, budget);
                 AudioCallbackResult::Continue
@@ -290,16 +295,7 @@ impl AudioOut {
 
     /// One-line health summary for periodic logging (control thread only).
     pub fn health(&self) -> String {
-        // Skip comparisons spanning a render completion. AAudio can still be
-        // submitting the last block, so compare trends within one epoch.
-        let before = self.shared.rendered.load(Ordering::Acquire);
         let written = self.stream.frames_written();
-        let after = self.shared.rendered.load(Ordering::Acquire);
-        let delta = if before == after && after > 0 && written >= 0 {
-            (written - after).to_string()
-        } else {
-            "n/a".into()
-        };
         let latency_ms = self
             .stream
             .timestamp(Clockid::Monotonic)
@@ -315,13 +311,13 @@ impl AudioOut {
         let clock = src.ts;
         let (waits, timeouts, peak_ns) = self.queue.producer_waits();
         format!(
-            "audio state {:?} {:?} xruns {} grows {} epoch {} written-rendered {}fr buffer {} sfx dropped {} waits {waits} timeouts {timeouts} max {peak_ns}ns output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
+            "audio state {:?} {:?} xruns {} grows {} epoch {} device-mixer {}fr buffer {} sfx dropped {} waits {waits} timeouts {timeouts} max {peak_ns}ns output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
             self.stream.state(),
             self.stream.sharing_mode(),
             self.stream.x_run_count(),
             self.tuner.get().grows,
             self.shared.epoch,
-            delta,
+            self.shared.device_ahead.load(Ordering::Relaxed),
             self.stream.buffer_size_in_frames(),
             self.queue.dropped(),
             latency_ms.map(|l| format!("{l:.1}ms")).unwrap_or_else(|| "n/a".into()),

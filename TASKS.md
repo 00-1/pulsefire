@@ -210,7 +210,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Owner design call (comfort): a gentler first few runs. The cloud plan asks for the ride at half speed and OBSTACLES on LOW for new players. The ride cannot slow down alone: walls and beams come at the speed of the land (`obstacle::M_PER_BEAT`), so they would slide over it. After C16, choose OBSTACLES LOW, a slower ride for everyone, or neither. ([plan](docs/plans/cloud-20261219-1115.md))
 
 ### For any worker
-- [ ] When `pf-session.log` is here (S, any worker): if `written-rendered` in the `audio state` line is steadily above 0, subtract it from AAudio's `frame_position` (`audio_out.rs`, `presentation`), reset on reopen. Not before: Android's source shows no gap. ([report](docs/reviews/cloud-20261220-0115.md))
+- [ ] When `pf-session.log` is here (S, any worker): if `device-mixer` in the `audio state` line is steadily not 0, subtract it from AAudio's `frame_position` (`audio_out.rs`, `presentation`), reset on reopen. Not before: Android's source shows no gap. ([report](docs/reviews/cloud-20261220-0115.md))
 - [ ] N2 and N3 (XS, emulator or perf lane): sum overflow-bin samples in `song_perf.rs` for worst 1%; tag GPU samples with their frame's playing state. ([report](docs/reviews/cloud-20261220-0115.md))
 - [ ] N5 (XS, charts lane): `lead_in` counts holds running into the lead bar. ([report](docs/reviews/cloud-20261220-0115.md))
 - [ ] N10 (XS, biomes lane): leaf litter draws only top faces (`detail.rs:944-950`). ([report](docs/reviews/cloud-20261220-0115.md))

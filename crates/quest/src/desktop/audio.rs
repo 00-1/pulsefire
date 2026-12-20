@@ -67,8 +67,15 @@ pub fn unplug() {
     UNPLUG.store(true, Ordering::Release);
 }
 
-/// Stands in for the `&AudioStream` the callbacks get (and ignore).
-pub struct CallbackStream;
+/// Stands in for the `&AudioStream` the callbacks get.
+pub struct CallbackStream(Arc<Device>);
+
+impl CallbackStream {
+    pub fn frames_written(&self) -> i64 {
+        self.0.written.load(Ordering::Acquire)
+    }
+}
+
 type DataCallback = Box<dyn FnMut(&CallbackStream, *mut c_void, i32) -> AudioCallbackResult + Send>;
 type ErrorCallback = Box<dyn FnMut(&CallbackStream, AudioError) + Send>;
 
@@ -146,10 +153,11 @@ impl AudioStream {
         let (dev, rate) = (self.dev.clone(), i64::from(self.rate));
         dev.start_ns.store(crate::audio_out::mono_now_ns(), Ordering::Release);
         *self.thread.lock().unwrap() = Some(std::thread::spawn(move || {
+            let stream = CallbackStream(dev.clone());
             let mut buf = vec![0.0f32; 2 * BURST as usize];
             while !dev.stop.load(Ordering::Acquire) {
                 if UNPLUG.swap(false, Ordering::AcqRel) {
-                    error(&CallbackStream, AudioError("disconnected"));
+                    error(&stream, AudioError("disconnected"));
                     return;
                 }
                 let written = dev.written.load(Ordering::Relaxed);
@@ -158,7 +166,7 @@ impl AudioStream {
                 if wait > 0 {
                     std::thread::sleep(Duration::from_nanos(wait as u64));
                 }
-                data(&CallbackStream, buf.as_mut_ptr().cast(), BURST);
+                data(&stream, buf.as_mut_ptr().cast(), BURST);
                 dev.written.store(written + i64::from(BURST), Ordering::Release);
             }
         }));
