@@ -795,6 +795,12 @@ impl Tutorial {
             .collect()
     }
 
+    /// Ticks of the attempt starting at `start_bar` whose targets the boss
+    /// throws, as a song's last drop does: MIX's last bars ([`mix_boss`]).
+    pub fn boss(&self, start_bar: u64) -> Option<std::ops::Range<u64>> {
+        (!self.done() && self.stage() == Stage::Mix).then(|| mix_boss::ticks(start_bar, self.first))
+    }
+
     /// The attempt is over: what its judge says was missed, called just
     /// before [`Tutorial::finish`]. Only TOUGH uses it, to retry what
     /// slipped ([`tough`]); without it the retry eases plates and shards.
@@ -933,6 +939,8 @@ impl Tutorial {
 
 #[path = "tutorial/mix.rs"]
 mod mix;
+#[path = "tutorial/mix_boss.rs"]
+mod mix_boss;
 #[path = "tutorial/mix_slug.rs"]
 mod mix_slug;
 #[path = "tutorial/mix_walls.rs"]

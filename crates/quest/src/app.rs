@@ -208,8 +208,13 @@ fn lesson_modifier(t: &Tutorial, m: Modifier) -> Modifier {
 
 /// The tutorial's next attempt, from `start_bar`.
 fn lesson(t: &Tutorial, start_bar: u64, rate: u32, arena: Arena) -> Play {
-    let mut play = Play::with_arena(&t.chart(start_bar), rate, arena);
+    let chart = t.chart(start_bar);
+    let mut play = Play::with_arena(&chart, rate, arena);
     play.set_obstacles(t.obstacles(start_bar, rate, arena.seated));
+    if let Some(ticks) = t.boss(start_bar) {
+        // MIX ends on a boss, as a song's last drop does.
+        play.set_boss([ticks.start, ticks.end].map(|tick| chart.tempo.tick_to_frame(tick, rate)));
+    }
     if t.starts_charged() {
         // The OVERDRIVE lesson: the blocks beat and the letter floats from the start.
         play.score.charge = pulsefire_core::score::CHARGE_NOTES;
@@ -1571,8 +1576,14 @@ impl App {
                             let arena = r.play.judge.arena;
                             r.play = lesson(tut, start_bar, self.rate, arena);
                             r.play.set_modifier(lesson_modifier(tut, self.fe.run_modifier()));
-                            if !r.play.pending_obstacles().is_empty() {
-                                let warnings = obstacle_audio::cues(&r.prep, &r.play);
+                            let rise = r.play.boss_entrance();
+                            if !r.play.pending_obstacles().is_empty() || rise.is_some() {
+                                if rise.is_some() {
+                                    // Taken before the growl is posted, so a
+                                    // resume after it does not sound it again.
+                                    r.entrance = host.next_entrance();
+                                }
+                                let warnings = obstacle_audio::cues(&r.prep, &r.play).chain(rise);
                                 host.revise_warnings(r.gen, r.count_in.schedule_with(&r.prep.events, warnings));
                             }
                             r.play.view = tutorial_view(view_of(&self.fe.profile, r.prep.spec.id), tut.stage());
@@ -2941,6 +2952,7 @@ mod tests {
     mod lessons;
     mod overdrive_lesson;
     mod tough_lesson;
+    mod mix_boss;
     mod bosses;
     mod effects;
     mod blaster;
