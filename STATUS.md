@@ -298,3 +298,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Tool.** `cargo run --release -p pulsefire-sim -- clears` prints seven kinds of player against all four levels in about 20 seconds. The players are simulated, so the shares are a guide, not a promise.
   - **Verified:** all 962 Quest library tests and the sim's tests on GitHub runners, core and game tests and `tools/check.sh` on the PC, before a last rebase. The bots, the emulator and the APK had not run on it when this was written.
   - **Untested on Quest 3** (**The first song** in [headset-checks](docs/headset-checks.md)).
+
+- 2026-12-20 00:25 UTC · Claude worker 3 (lw3) — **A stalled picture no longer costs the player targets they never saw, and saves are safer** ([23:15 review](docs/reviews/cloud-20261219-2315.md)).
+  - **Stall.** When no picture comes for over half a second in a song, the song pauses; RESUME plays those beats again. The music used to run on and the unseen targets counted as misses. Shorter hitches change nothing.
+  - **Saves.** A save that failed is tried again as the headset comes off, when Android may end the game without warning. A best run's recording that could not be written is kept until it lands (it used to be dropped). The folder is synced after a save.
+  - **Wrong scores.** An Overdrive spent in the last beat before the next ENDLESS drop could cover 17 or 18 beats and miss that drop's first; it is 16 now. A controller pose that is not a number fires nothing, where it used to spoil the run's replay.
+  - **CI** fails on conflict markers. Pull requests run the device jobs only when a push would. Film clips of a push are kept a week.
+  - **Not done on purpose, N3** (timing windows out of order): the authored charts' own check refuses them already.
+  - **Verified in CI:** the [emulator](https://github.com/00-1/pulsefire/actions/runs/50556867959), where the song now has to wait out a one-second stall, [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50556867981) and [CI](https://github.com/00-1/pulsefire/actions/runs/50556867003); all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50557944630) one commit later, which changes a test only. Then rebased onto newer enemy commits.
+  - **Untested on Quest 3:** whether a Quest ever stalls that long in normal play. `pf-session.log` says `no picture for over 500 ms mid-song` if it does.
