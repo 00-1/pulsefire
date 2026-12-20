@@ -128,6 +128,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner/harvester: tick off the five "docs lane:" lines (132, 134, 135, 141, 142) and the docs "Redo cloud patch" line in TASKS.md. ([report](docs/cloud/docs-20261220-0046.md))
+- [ ] Redo cloud patch "GAME_DESIGN: five pending lines from other lanes (HELIX, boss resume, burst surge, MIX, BACK focus)" (lane docs, any worker): it did not land (conflict: Applying: Docs: GAME_DESIGN takes five pending lines from other lanes: HELIX blaster and its tour goal, the boss waiting through a resume, the burst s). `git fetch origin refs/cloud-failed/docs-ZfUep9G3 && git cherry-pick 0ea70ad6cc..FETCH_HEAD`
 - [ ] Owner: with AIM ASSIST, a good player (about 90 % on Hard) clears every Expert song with health on, against 4 of 12 without it, and still gets crowns and medals blocked. Is that the intended strength (GAME_DESIGN §7 Accessibility)? ([report](docs/cloud/sim-20261220-0115.md))
 - [ ] docs lane: the two GAME_DESIGN sentences above (§2 Obstacles "Seated", §7 item 11). ([report](docs/cloud/tutorial-20261220-0115.md))
 - [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "A stick push the opposite way of the last one goes back to the button it came from, up to eight moves back." ([report](docs/cloud/menus-20261220-0048.md))
