@@ -1195,36 +1195,23 @@ mod tests {
             presses
         };
         press(&mut d);
-        assert_eq!(d.screen(), Screen::Calibrate);
-        press(&mut d);
-        // Tap along with the clicks.
-        let mut steps = 0;
-        while d.app.fe.calibration_running() {
-            let presented = d.host.deck.mixer.stream_frame() + STEP;
-            let due = d.app.tap_step().zip(d.host.transport.origin_at(presented - 1)).is_some_and(|((clicks, gen), o)| {
-                gen == o.gen && clicks.iter().any(|c| (0..STEP).contains(&(presented - o.origin - c)))
-            });
-            let shot = Shot { hand: 1, pose: HandPose { pos: d.hands[1], rot: math::quat_look(d.aim[1]), valid: true }, mono_ns: d.t_ns };
-            d.step(if due { std::slice::from_ref(&shot) } else { &[] }, None);
-            steps += 1;
-            assert!(steps < 40 * S, "the clicks end");
-        }
-        d.idle(3 * S / 2);
-        assert!(d.app.fe.profile.calibrated, "steady taps were taken");
+        assert_eq!(d.screen(), Screen::Playing, "straight into the first lesson");
+        assert!((d.t_ns - began) as f64 / 1e9 < 5.0);
         // The lessons, then their results.
         d.shoot_start_target();
         d.bot_until(5 * 60 * S, |d| d.screen() == Screen::Results);
         assert_eq!(d.screen(), Screen::Results);
         assert!(d.app.fe.profile.tutorial_done);
         d.idle(2 * S);
-        assert_eq!(press(&mut d), 3);
+        assert_eq!(press(&mut d), 2);
         wait_for_track(&mut d);
         assert_eq!((d.app.fe.songs[d.app.fe.selected_song()].id, d.app.fe.chosen_difficulty()), ("glasswork", Difficulty::Easy));
         let minutes = (d.t_ns - began) as f64 / 60e9;
-        assert!(minutes < 3.0, "{minutes:.1} minutes before the first song");
+        assert!(minutes < 2.6, "{minutes:.1} minutes before the first song");
         d.bot_until(5 * 60 * S, |d| d.screen() == Screen::Results);
         let record = d.app.fe.profile.record("glasswork", Difficulty::Easy).expect("the first clear is saved");
         assert!(record.stars > 0);
+        assert!(d.app.fe.profile.calibrated, "its hits showed that the beat fits");
         d.idle(2 * S);
         // On to another chart, by way of song select if it is a new song.
         press(&mut d);

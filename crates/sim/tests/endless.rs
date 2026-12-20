@@ -10,7 +10,7 @@ use pulsefire_audio::song::{Song, CATALOGUE};
 use pulsefire_core::chart::{Chart, Difficulty, Hand};
 use pulsefire_core::judge::{Arena, Judgement};
 use pulsefire_core::modifier::Modifier;
-use pulsefire_core::score::{ScoreState, HEALTH_START};
+use pulsefire_core::score::{health_start, ScoreState};
 use pulsefire_game::menu::endless::ramp;
 use pulsefire_game::practice::{section_chart, sections};
 use pulsefire_sim::{play_on, play_run, Bot, Playthrough, RunRules};
@@ -148,7 +148,7 @@ fn a_run_with_mistakes_carries_the_bar_and_ends_where_it_runs_dry() {
             if bot.seed == Bot::GOOD.seed {
                 assert_eq!(last.run.score.difficulty, Difficulty::Expert, "a good player failed before Expert: {}", last.tag);
             }
-            assert_eq!(run.first().unwrap().before.health, HEALTH_START, "{}", last.tag);
+            assert_eq!(run.first().unwrap().before.health, health_start(start), "{}", last.tag);
             for (n, p) in run.iter().enumerate() {
                 let (s, tag) = (&p.run.score, &p.tag);
                 assert_eq!(p.run.outcomes, p.alone.outcomes, "{tag}: the score changed the judging");

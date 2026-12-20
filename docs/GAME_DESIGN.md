@@ -170,12 +170,12 @@ Why these defaults:
 
 ### Health
 
-Health runs from 0 to 100 and starts at 60.
+Health runs from 0 to 100 and starts at 60, on Normal at 70.
 
 | Event | Easy | Normal | Hard | Expert |
 | --- | --- | --- | --- | --- |
 | Perfect / Great / Good | +2 / +1.5 / +0.5 | +2 / +1.5 / +0.5 | +1.5 / +1 / +0.3 | +1 / +0.7 / 0 |
-| Miss | −4 | −6 | −8 | −10 |
+| Miss | −4 | −4 | −8 | −10 |
 | Mine hit or collision | −6 | −10 | −12 | −15 |
 | Stray shot | 0 | 0 | −1 | −1 |
 
@@ -483,7 +483,7 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 
 * The setlist without the tutorial, in unlock order, is cut into tours of four songs. A single left-over song joins the tour before it.
 * A tour opens when all its songs are unlocked. Expert needs Expert open on each of them.
-* One try per song: RESTART and RETRY are off, No-Fail and practice tempo do not apply, and a failed song ends the tour. Each song starts at the normal 60 health.
+* One try per song: RESTART and RETRY are off, No-Fail and practice tempo do not apply, and a failed song ends the tour. Each song starts with its difficulty's [usual health](#health).
 * Every song still sets its own record, stars and replay.
 * **1 HAND** on the page (one switch for TOUR and ENDLESS) plays each song with [one controller](#pause-and-resume) and keeps its own bests (profile key `1hand:` before the song ids). Clearing one counts as a whole tour; its songs earn 1 HAND medals as usual.
 * The best per tour and difficulty ranks by songs cleared, then by total score (points from a failed song count). It is stored after every song. An assisted run is marked AA and never replaces a plain one.
@@ -555,14 +555,16 @@ As built, the screen folds these groups into five tabs: INPUT (offsets, hand, 1 
 
 ### First launch
 
-A profile nobody has played on opens a guide instead of the title (`game/src/menu/guide.rs`). Four icons along the bottom show the steps.
+A profile nobody has played on opens a guide instead of the title (`game/src/menu/guide.rs`). Icons along the bottom show the steps.
 
 1. **STAND** or **SIT** sets SEATED. Before choosing, set the dominant hand and optionally turn on **1 HAND** for the lessons and first song. These are the same preferences as SETTINGS > INPUT. **CALM** is REDUCE MOTION, offered before the first ride.
-2. **Clicks** (about 16 s). Skip straight to lessons without calibration support, exact input timing or working audio. ACCEPT sets INPUT from the taps. If its magnitude exceeds 60 ms, set VISUAL to −INPUT, otherwise zero. This estimate lasts until the player measures VISUAL.
-3. **The first lessons**: PULSE, HOLD, TOUGH (armour only), DODGE and a short MIX, all that Easy charts use. The [other lessons](#lessons-before-a-chart) come later.
-4. **PLAY** on its results starts Glasswork on Easy, which [cannot be failed](#health). After a launch, song select opens on the difficulty played most (Easy at first).
+2. **The first lessons**: PULSE, HOLD, TOUGH (armour only), DODGE and a short MIX, all that Easy charts use. The [other lessons](#lessons-before-a-chart) come later.
+3. **PLAY** on its results starts Glasswork on Easy, which [cannot be failed](#health). After a launch, song select opens on the difficulty played most (Easy at first).
+4. **Clicks, if they are needed.** With 40 hits or more that lie within 12 ms of the beat on average (known to 5 ms), the offsets are right as they are and nothing is asked. Otherwise the green button on the results is **SYNC**: 24 clicks (about 16 s), then back to the results. ACCEPT sets INPUT from the taps. If its magnitude exceeds 60 ms, set VISUAL to −INPUT, otherwise zero. This estimate lasts until the player measures VISUAL. OFFSET on the results does instead. SKIP or B/Y: not offered after a song again until the next launch.
 
-TOUR, DAILY and RECORDS join the title after a first clear; REWARDS is inside RECORDS. SKIP leads on from the clicks, and from STAND / SIT to the title. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
+On **Bluetooth**, whose delay would spoil the lessons, the clicks come before them and show as a fourth icon. Without calibration support, exact input timing or working audio there are none.
+
+TOUR, DAILY and RECORDS join the title after a first clear; REWARDS is inside RECORDS. SKIP leads from STAND / SIT to the title, and on from the clicks. B/Y in the clicks goes back. An unused or emptied player slot opens the guide too. TUTORIAL and CALIBRATE stay on the title only while they are still to do (or the audio output is new). After that the lessons are the First Light card in song select, and CALIBRATE, with all three steps, is in SETTINGS > AUDIO. Song select shows only the song, its difficulties and PLAY until the player has three stars or has tried that song; then NO-FAIL, TEMPO, SECTION, MOD and AUTO join.
 
 ### Calibration flow
 

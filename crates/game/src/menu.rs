@@ -437,6 +437,8 @@ pub struct FrontEnd {
     guided: bool,
     /// When the guide takes the steady taps on screen by itself.
     cal_auto: Option<f64>,
+    /// The clicks offered after a song were left: not offered there again.
+    clicks_declined: bool,
     cal: Option<Calibration>,
     /// The host holds a replay of the run on the results screen.
     replay_ready: bool,
@@ -660,6 +662,7 @@ impl FrontEnd {
             calibration_enabled: false,
             guided: false,
             cal_auto: None,
+            clicks_declined: false,
             cal: None,
             replay_ready: false,
             saved_replays: Vec::new(),
@@ -915,6 +918,7 @@ impl FrontEnd {
             }
         }
         self.result = Some((r, prog));
+        self.hear_first_song();
         self.details = false;
         self.start_tally();
         self.replay_ready = false;
@@ -1368,6 +1372,7 @@ impl FrontEnd {
             Act::Back if self.screen == Screen::Records && self.records_from_select => self.go(Screen::SongSelect, cmds),
             Act::Back => {
                 if self.screen == Screen::Calibrate {
+                    self.clicks_declined |= self.cal_return == Screen::Results;
                     self.leave_calibration(cmds);
                     self.flush_settings(cmds);
                     return;
@@ -1431,6 +1436,12 @@ impl FrontEnd {
                     let v = self.profile.settings.get(Key::InputOffset) + hint;
                     self.profile.settings.set(Key::InputOffset, v);
                     self.offset_advice = OffsetAdvice::Applied;
+                    // A song's worth of hits measures as well as the clicks.
+                    if self.clicks_due() {
+                        self.profile.calibrated = true;
+                        self.calibration_done();
+                        self.settings_dirty = false; // saved below
+                    }
                     self.dirty = true;
                     cmds.push(Command::SettingChanged(Key::InputOffset));
                     cmds.push(Command::SaveProfile);
@@ -1459,6 +1470,8 @@ impl FrontEnd {
                         Screen::Settings
                     }
                     Screen::Welcome => Screen::Welcome,
+                    // The guide's clicks after a first song.
+                    Screen::Results => Screen::Results,
                     _ => Screen::Title,
                 };
                 self.cal = Some(Calibration::new(self.rate));
@@ -2085,7 +2098,7 @@ impl FrontEnd {
             }
             // After a clear A/X leads on, so a player who only ever presses
             // the green button still meets something new.
-            let (on, songs) = if step.is_some() && (s.tutorial || r.won()) { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
+            let (on, songs) = if step.is_some() && (s.tutorial || r.won() || self.clicks_due()) { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
             buttons.extend(step.as_ref().map(|(icon, text)| (Act::NextStep, *icon, text.as_str(), on)));
             buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", songs));
             // With all five, the two best-known icons go without their words.
@@ -2136,8 +2149,8 @@ impl FrontEnd {
         // Intros show the step as a demonstration (see `build`): a square
         // lit on the beat, then a trigger blink. Words: one label each.
         let guide = self.guiding();
-        if guide && !matches!(c.step, Step::Running(_)) {
-            Self::guide_steps(&mut l, 1);
+        if guide && self.cal_return == Screen::Welcome && !matches!(c.step, Step::Running(_)) {
+            self.guide_steps(&mut l, Icon::Pulse);
         }
         match &c.step {
             Step::Intro => {

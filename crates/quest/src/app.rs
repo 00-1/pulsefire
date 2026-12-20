@@ -3646,6 +3646,10 @@ mod tests {
         rig.app.fe.set_guided(true);
         rig.press(Act::Toggle(Key::OneHand));
         rig.press(Act::Toggle(Key::DominantHand));
+        if accept {
+            // On Bluetooth the clicks come first.
+            rig.app.set_audio_route(Some(pulsefire_core::calibration::AudioRoute::Bluetooth), &mut rig.host);
+        }
         rig.press(Act::Posture(true));
         if accept {
             accept_guide_clicks(&mut rig, 0);
@@ -3654,8 +3658,6 @@ mod tests {
             assert!(p.calibrated && p.settings.flag(Key::OneHand));
             assert_eq!(p.settings.get(Key::DominantHand), 0);
             assert_eq!(p.settings.get(Key::InputOffset), 20);
-        } else {
-            rig.press(Act::CalSkip);
         }
         rig.shoot_start_target();
         for _ in 0..90 * 240 {
@@ -3700,8 +3702,8 @@ mod tests {
         panic!("steady taps were not taken");
     }
 
-    /// A player who does what the panels suggest: STAND, the clicks (tapped
-    /// 20 ms late), the lessons, then the first song on Easy.
+    /// A player who does what the panels suggest: STAND, the lessons, then
+    /// the first song on Easy, 20 ms late, the clicks for it (as late), and on.
     #[test]
     fn a_guided_first_launch_reaches_the_results_of_a_first_song() {
         use pulsefire_game::Act;
@@ -3715,11 +3717,6 @@ mod tests {
         }
         assert!(rig.app.title_music, "the first panel has the title's music");
         rig.press(Act::Posture(false));
-        accept_guide_clicks(&mut rig, 1);
-        assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 20);
-        // From here on the player is as late as just measured.
-        rig.app.fe.profile.settings.set(Key::InputOffset, 0);
-        assert!(!rig.host.deck.playing(), "the click stream stopped");
         assert_eq!(rig.app.screen(), Screen::Playing);
         rig.shoot_start_target();
         let play_out = |rig: &mut Rig, secs: usize| {
@@ -3733,7 +3730,9 @@ mod tests {
             panic!("no results after {secs} s");
         };
         play_out(&mut rig, 400);
-        assert!(rig.app.fe.profile.tutorial_done && rig.app.fe.profile.calibrated);
+        assert!(rig.app.fe.profile.tutorial_done && !rig.app.fe.profile.calibrated);
+        // The bot is exact, so the offset makes it late.
+        rig.app.fe.profile.settings.set(Key::InputOffset, -20);
         // A/X alone takes the next step.
         rig.step(&[], None, false);
         rig.step(&[], None, true);
@@ -3743,7 +3742,15 @@ mod tests {
         let (r, _) = rig.app.fe.result().unwrap();
         assert_eq!((rig.app.fe.songs[r.song].id, r.difficulty), ("glasswork", Difficulty::Easy));
         assert!(r.counts[0] > 10 && r.counts[3] == 0, "{:?}", r.counts);
-        assert!(rig.app.fe.layout().find(Act::NextStep).is_some(), "and on from there");
+        assert_eq!(r.offset_hint(), Some(20));
+        rig.press(Act::NextStep);
+        assert_eq!(rig.app.screen(), Screen::Calibrate, "the clicks, now that they are worth it");
+        accept_guide_clicks(&mut rig, 1);
+        assert_eq!(rig.app.fe.profile.settings.get(Key::InputOffset), 20);
+        assert!(rig.app.fe.profile.calibrated);
+        assert_eq!(rig.app.screen(), Screen::Results);
+        rig.press(Act::NextStep);
+        assert!(matches!(rig.app.screen(), Screen::Playing | Screen::SongSelect), "and on from there");
     }
 
     /// A newcomer's first Easy song cannot throw them out: where health

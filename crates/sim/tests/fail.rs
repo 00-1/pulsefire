@@ -8,7 +8,7 @@ use pulsefire_core::chart::{Chart, Difficulty};
 use pulsefire_core::judge::{Arena, Judge, Judgement, Outcome, Part};
 use pulsefire_core::modifier::Modifier;
 use pulsefire_core::replay::Replay;
-use pulsefire_core::score::{max_score_for, Grade, ScoreState, HEALTH_MAX, HEALTH_START};
+use pulsefire_core::score::{max_score_for, Grade, ScoreState, health_start, HEALTH_MAX};
 use pulsefire_sim::{play_run, Bot, RunRules};
 
 const RATE: u32 = 48_000;
@@ -89,7 +89,7 @@ fn one_life_fails_on_the_first_mistake_and_counts_nothing_after() {
             // The bar starts where every run's does and fills on the first
             // scored outcome; from then on it stays full until the mistake.
             let full = health.iter().position(|&h| h == HEALTH_MAX).unwrap_or(health.len());
-            assert!(health[..full].iter().all(|&h| h == HEALTH_START), "{tag}: the bar moved before the first mistake");
+            assert!(health[..full].iter().all(|&h| h == health_start(d)), "{tag}: the bar moved before the first mistake");
             assert!(health[full..].iter().all(|&h| h == HEALTH_MAX), "{tag}: the bar moved before the first mistake");
             let o = &one.score;
             assert_eq!((o.score, o.max_combo, o.perfect, o.great, o.good), (upto.score, upto.max_combo, upto.perfect, upto.great, upto.good), "{tag}");

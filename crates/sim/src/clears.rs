@@ -147,4 +147,31 @@ mod tests {
         let still = tally(&chart, Bot { dodge_miss: 1.0, ..Bot::PERFECT }, &mut fails);
         assert_eq!((still.obstacles, still.passed, still.cleared), (t.obstacles, 0, RUNS as usize));
     }
+
+    /// Normal is a step up from Easy, not a wall (GAME_DESIGN §4 Health):
+    /// the weakest player who clears all of Easy gets through a good part
+    /// of Normal, and one who is not there yet does not.
+    #[test]
+    fn a_first_timer_has_a_chance_on_normal_and_a_novice_does_not() {
+        let cleared = |name: &str, d: Difficulty| {
+            let bot = LADDER.iter().find(|l| l.0 == name).expect("on the ladder").1;
+            let songs: Vec<_> = CATALOGUE.iter().filter(|s| !s.tutorial).collect();
+            let of = |spec: &pulsefire_audio::song::SongSpec| {
+                let chart = pulsefire_game::authored::chart(&Song::generate(*spec), d).chart;
+                (0..RUNS).filter(|run| play_run(&chart, Bot { seed: 100 + run, ..bot }, 48_000, 90, 6, Arena::default(), RunRules::FAIL_ON).failed_at.is_none()).count()
+            };
+            let half = songs.len() / 2;
+            let n = std::thread::scope(|s| {
+                let other = s.spawn(|| songs[half..].iter().map(|x| of(x)).sum::<usize>());
+                songs[..half].iter().map(|x| of(x)).sum::<usize>() + other.join().expect("second half")
+            });
+            (n, songs.len() * RUNS as usize)
+        };
+        let (n, all) = cleared("first-timer", Difficulty::Easy);
+        assert_eq!(n, all, "a first-timer clears Easy");
+        let (n, all) = cleared("first-timer", Difficulty::Normal);
+        assert!(3 * n >= all, "a first-timer clears {n} of {all} Normal runs");
+        let (n, all) = cleared("novice", Difficulty::Normal);
+        assert!(6 * n < all, "a novice clears {n} of {all} Normal runs");
+    }
 }

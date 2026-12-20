@@ -145,7 +145,11 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   (`obstacle::STEADY_RULES`): one doing so slid over the land, which
 ///   keeps each beat's own pace. Only Second Wind steps; one wall left its
 ///   Hard plan under 1 HAND, seated. Older runs meet it.
-pub const RULES: u16 = 40;
+/// * 41: Normal starts with more life and loses less of it for a miss
+///   (`score::health_start`). Older runs fail where they did.
+pub const RULES: u16 = 41;
+/// Oldest rules with Normal's gentler life bar.
+pub const GENTLE_NORMAL_RULES: u16 = 41;
 /// Oldest rules with Overdrive, and how long it lasts.
 pub const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;

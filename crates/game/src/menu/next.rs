@@ -15,6 +15,8 @@ pub(super) enum NextStep {
     NoFail,
     /// Song select on a song this run unlocked.
     NewSong(usize),
+    /// The guide's clicks, after a first song that did not fit the beat.
+    Clicks,
     /// From the lessons into a first song, on Easy.
     First(usize),
     /// Another open song with a first play, stars or a medal in reach.
@@ -39,6 +41,7 @@ impl NextStep {
             }
             NextStep::Mission(g) => (g.icon(), g.number().to_string()),
             NextStep::NewSong(_) => (Icon::Gift, "NEW".into()),
+            NextStep::Clicks => (Icon::Pulse, "SYNC".into()),
             NextStep::First(_) => (Icon::Play, "PLAY".into()),
             NextStep::Song(_) | NextStep::NormalCard(_) => (Icon::Skip, "NEXT".into()),
         }
@@ -59,6 +62,9 @@ impl FrontEnd {
         }
         if s.tutorial {
             return self.profile.records.is_empty().then(|| self.unplayed(r.song).next().map(NextStep::First)).flatten();
+        }
+        if self.clicks_due() {
+            return Some(NextStep::Clicks);
         }
         let at = level(r.difficulty);
         let speed = PRACTICE_SPEEDS.iter().position(|&p| p == r.speed_pct)?;
@@ -271,6 +277,7 @@ impl FrontEnd {
         let Some((r, _)) = &self.result else { return };
         let song = r.song;
         let (d, no_fail, speed, modifier) = match step {
+            NextStep::Clicks => return self.activate_quiet(Act::Calibrate, cmds),
             NextStep::NewSong(i) => return self.open_chart(i, self.difficulty_for(i), cmds),
             NextStep::Song(i) | NextStep::NormalCard(i) => {
                 let target = if matches!(step, NextStep::NormalCard(_)) { Difficulty::Normal } else { r.difficulty };

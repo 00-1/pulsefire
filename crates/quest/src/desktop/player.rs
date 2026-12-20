@@ -554,15 +554,15 @@ impl Player {
     pub fn first_session(&mut self, input_ms: i64, picture_ms: i32) -> Result<FirstReport, String> {
         let mut r = FirstReport::default();
         self.tilt = 0.0;
-        // The guide: into its timing step and back, then on to the title for
-        // the full calibration and the settings.
-        self.press(Screen::Welcome, Act::Posture(false))?;
+        // Past the guide to the title for the full calibration, left once by
+        // B in mid-click, and the settings.
+        self.press(Screen::Welcome, Act::Back)?;
+        self.press(Screen::Title, Act::Calibrate)?;
         self.press(Screen::Calibrate, Act::CalStart)?;
         self.wait(500)?;
         self.packet.hands[1].buttons[2][0] = 1;
         self.wait(150)?;
         self.packet.hands[1].buttons[2][0] = 0;
-        self.press(Screen::Welcome, Act::Back)?;
         self.press(Screen::Title, Act::Calibrate)?;
         self.press(Screen::Calibrate, Act::CalStart)?;
         self.tap_along(input_ms * MS)?;

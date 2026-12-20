@@ -74,7 +74,7 @@ impl PaceLine {
 
     fn from_outcomes(replay: &Replay, chart: &Chart, outcomes: &[Outcome]) -> PaceLine {
         let flags = replay.header.flags;
-        let mut score = ScoreState::new(chart.difficulty, flags & FLAG_NO_FAIL != 0);
+        let mut score = ScoreState::new(chart.difficulty, flags & FLAG_NO_FAIL != 0).under(replay.header.rules);
         score.one_life = flags & FLAG_ONE_LIFE != 0;
         let mut points = Vec::new();
         for o in outcomes {

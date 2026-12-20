@@ -1,7 +1,7 @@
 //! Score, combo, multiplier, health and grades (docs/GAME_DESIGN.md §4).
 
 use crate::chart::Difficulty;
-use crate::judge::{Judgement, Outcome, Part};
+use crate::judge::{Judgement, Outcome, Part, GENTLE_NORMAL_RULES, OVERDRIVE_RULES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Grade {
@@ -117,12 +117,14 @@ impl Accuracy {
     }
 }
 
-/// Health change (0..100 scale) per judgement and difficulty.
-pub fn health_delta(d: Difficulty, j: Judgement) -> f32 {
+/// Health change (0..100 scale) per judgement and difficulty. `harsh` is
+/// Normal as it was before [`GENTLE_NORMAL_RULES`].
+fn health_delta(d: Difficulty, j: Judgement, harsh: bool) -> f32 {
     use Difficulty::*;
     use Judgement::*;
     let row = match d {
         Easy => [2.0, 1.5, 0.5, -4.0, -6.0, 0.0],
+        Normal if !harsh => [2.0, 1.5, 0.5, -4.0, -10.0, 0.0],
         Normal => [2.0, 1.5, 0.5, -6.0, -10.0, 0.0],
         Hard => [1.5, 1.0, 0.3, -8.0, -12.0, -1.0],
         Expert => [1.0, 0.7, 0.0, -10.0, -15.0, -1.0],
@@ -140,6 +142,13 @@ pub fn health_delta(d: Difficulty, j: Judgement) -> f32 {
 
 pub const HEALTH_MAX: f32 = 100.0;
 pub const HEALTH_START: f32 = 60.0;
+/// On Normal, where a player fresh from Easy meets more misses at once.
+pub const HEALTH_START_NORMAL: f32 = 70.0;
+
+/// The life a run on `d` starts with.
+pub fn health_start(d: Difficulty) -> f32 {
+    if d == Difficulty::Normal { HEALTH_START_NORMAL } else { HEALTH_START }
+}
 
 #[derive(Clone, Debug)]
 pub struct ScoreState {
@@ -169,6 +178,8 @@ pub struct ScoreState {
     pub charge: u32,
     /// Hits fill a charge. Off for runs from before it could be spent.
     pub charges: bool,
+    /// Normal's life bar as it was before [`GENTLE_NORMAL_RULES`].
+    harsh: bool,
     /// Targets in these frames pay [`OVERDRIVE`] times as much.
     pub overdrive: core::ops::Range<i64>,
     /// Times a charge was spent.
@@ -219,9 +230,10 @@ impl ScoreState {
             streak: 0,
             charge: 0,
             charges: true,
+            harsh: false,
             overdrive: 0..0,
             overdrives: 0,
-            health: HEALTH_START,
+            health: health_start(difficulty),
             health_cap: HEALTH_MAX,
             no_fail,
             spare: false,
@@ -233,6 +245,18 @@ impl ScoreState {
             err_n: 0,
             errors: Vec::with_capacity(2048),
         }
+    }
+
+    /// As the judgement rules `rules` (`judge::RULES`) had it, so that older
+    /// runs end and score where they did. Call it before the first outcome.
+    pub fn under(mut self, rules: u16) -> Self {
+        // No charge for runs that could not spend it.
+        self.charges = rules >= OVERDRIVE_RULES;
+        self.harsh = rules < GENTLE_NORMAL_RULES;
+        if self.harsh {
+            self.health = HEALTH_START;
+        }
+        self
     }
 
     pub fn multiplier(&self) -> u32 {
@@ -348,8 +372,8 @@ impl ScoreState {
         self.accuracy.record(o);
         let floor = if self.no_fail { 1.0 } else { 0.0 };
         let delta = match o.part {
-            Part::Break => health_delta(self.difficulty, Judgement::Miss),
-            _ => health_delta(self.difficulty, j),
+            Part::Break => health_delta(self.difficulty, Judgement::Miss, self.harsh),
+            _ => health_delta(self.difficulty, j, self.harsh),
         } * health;
         self.health = (self.health + delta).clamp(floor, self.health_cap.max(1.0));
         // One life: nothing to wear down, so the bar stays full until it goes.
@@ -525,11 +549,11 @@ mod tests {
         let h = s.health;
         s.apply(&p(Part::Break, Judgement::Miss));
         assert_eq!((s.combo, s.streak, s.holds_broken), (0, 0, 1));
-        assert_eq!(s.health, h - 3.0);
+        assert_eq!(s.health, h - 2.0);
         assert!(!s.full_combo());
         s.apply(&p(Part::Tick(2), Judgement::Miss));
         assert_eq!((s.ticks_held, s.ticks_dropped), (1, 1));
-        assert_eq!(s.health, h - 3.0);
+        assert_eq!(s.health, h - 2.0);
         // Accuracy: 10 notes + pip 0.7 + held tick 1 + dropped tick 0 over 13.
         assert!((s.accuracy() - 11.7 / 13.0).abs() < 1e-12, "{}", s.accuracy());
         // Pip miss resets combo and counts as a miss.
@@ -613,14 +637,31 @@ mod tests {
         let mut s = ScoreState::new(Difficulty::Normal, true);
         s.one_life = true;
         s.apply(&o(Judgement::Miss, 0));
-        assert_eq!((s.failed, s.health), (false, HEALTH_START - 6.0));
+        assert_eq!((s.failed, s.health), (false, HEALTH_START_NORMAL - 4.0));
+    }
+
+    /// A run recorded before Normal got gentler ends where it did then.
+    #[test]
+    fn older_normal_runs_keep_their_harsher_bar() {
+        let misses = |d, rules| {
+            let mut s = ScoreState::new(d, false).under(rules);
+            (1..).find(|_| {
+                s.apply(&o(Judgement::Miss, 0));
+                s.failed
+            })
+        };
+        assert_eq!(misses(Difficulty::Normal, GENTLE_NORMAL_RULES - 1), Some(10));
+        assert_eq!(misses(Difficulty::Normal, GENTLE_NORMAL_RULES), Some(18));
+        for d in [Difficulty::Easy, Difficulty::Hard, Difficulty::Expert] {
+            assert_eq!(misses(d, GENTLE_NORMAL_RULES - 1), misses(d, GENTLE_NORMAL_RULES), "{d:?}");
+        }
     }
 
     #[test]
     fn health_fail_and_no_fail() {
         for no_fail in [false, true] {
             let mut s = ScoreState::new(Difficulty::Normal, no_fail);
-            for _ in 0..10 {
+            for _ in 0..20 {
                 s.apply(&o(Judgement::Miss, 0));
             }
             assert_eq!(s.failed, !no_fail);

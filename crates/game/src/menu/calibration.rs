@@ -82,7 +82,10 @@ impl FrontEnd {
     /// also persists any offset already accepted in the previous step.
     pub fn interrupt_calibration(&mut self, cmds: &mut Vec<Command>) {
         if self.calibration_running() {
+            // Not the player's B/Y: the clicks may be offered again.
+            let declined = self.clicks_declined;
             self.activate_quiet(Act::Back, cmds);
+            self.clicks_declined = declined;
         } else if self.syncing() {
             // The taps are accepted already: offer step 2 again.
             self.pause_sync();

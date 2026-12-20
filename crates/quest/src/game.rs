@@ -870,7 +870,7 @@ impl Play {
             view: View::default(),
             last_err: None,
             replay,
-            score: ScoreState::new(chart.difficulty, true),
+            score: ScoreState::new(chart.difficulty, true).under(arena.rules),
             pending: Vec::with_capacity(8),
             was_held: [false; 2],
             last_press: [i64::MIN; 2],
@@ -935,7 +935,6 @@ impl Play {
             title: chart.title.clone(),
         };
         p.dodge = p.judge.obstacles().clone();
-        p.score.charges = arena.rules >= pulsefire_core::judge::OVERDRIVE_RULES;
         p
     }
 

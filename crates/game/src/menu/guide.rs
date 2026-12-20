@@ -1,6 +1,10 @@
-//! The guided first launch (GAME_DESIGN §7): STAND or SIT, one timing step,
-//! the tutorial, then the first song on Easy. Every step can be skipped, and
-//! a player who has done any of it starts on the title as usual.
+//! The guided first launch (GAME_DESIGN §7): STAND or SIT, the tutorial,
+//! then the first song on Easy. Every step can be skipped, and a player who
+//! has done any of it starts on the title as usual.
+//!
+//! The timing step (24 clicks) comes first only on Bluetooth, whose delay
+//! would spoil the lessons. Elsewhere the first song's own hits show whether
+//! it is needed at all, and its results offer it if so.
 
 use super::*;
 
@@ -15,6 +19,13 @@ const STEADY_MS: f32 = 15.0;
 const NEAR_MS: f32 = LATE_OUTPUT_MS as f32;
 /// How long the result shows before that, seconds.
 const TAKE_SECS: f64 = 0.9;
+
+/// Hits of a song that say as much as the clicks, and how well their mean
+/// must be known (standard error).
+const HEARD_HITS: u32 = 40;
+const HEARD_ERROR_MS: f64 = 5.0;
+/// A song this near the beat needs no correction (`RunResult::offset_hint`).
+const HEARD_NEAR_MS: f64 = 12.0;
 
 /// Icons of the steps, along the top of the guide's panels.
 const STEPS: [Icon; 4] = [Icon::Stand, Icon::Pulse, Icon::Target, Icon::Play];
@@ -68,7 +79,40 @@ impl FrontEnd {
 
     /// The calibration on screen is the guide's one step.
     pub(super) fn guiding(&self) -> bool {
-        self.screen == Screen::Calibrate && self.cal_return == Screen::Welcome
+        self.screen == Screen::Calibrate && matches!(self.cal_return, Screen::Welcome | Screen::Results)
+    }
+
+    /// Real clicks on a real clock: without them there is nothing to tap to.
+    fn can_click(&self) -> bool {
+        self.calibration_enabled && !self.estimated_input && self.audio_fault == AudioFault::None
+    }
+
+    /// Bluetooth is late by more than a lesson forgives.
+    fn clicks_first(&self) -> bool {
+        self.host_route == Some(AudioRoute::Bluetooth)
+    }
+
+    /// The song on the results is a new player's, whose timing nobody has
+    /// measured yet: the next step is the clicks.
+    pub(super) fn clicks_due(&self) -> bool {
+        let song = self.result.as_ref().is_some_and(|(r, _)| !self.songs[r.song].tutorial);
+        self.guided && song && self.tour_run.is_none() && self.can_click() && !self.profile.calibrated && !self.clicks_declined
+    }
+
+    /// A song just ended. If its hits lay on the beat, the offsets are right
+    /// as they are, and the clicks are never asked for.
+    pub(super) fn hear_first_song(&mut self) {
+        if !self.clicks_due() || self.estimated_run || self.offset_advice != OffsetAdvice::Ready {
+            return;
+        }
+        let Some((r, _)) = &self.result else { return };
+        let hits = r.counts[..3].iter().sum::<u32>();
+        let on_beat = r.timing_ms.is_some_and(|(mean, sd)| mean.abs() <= HEARD_NEAR_MS && sd / f64::from(hits.max(1)).sqrt() <= HEARD_ERROR_MS);
+        if hits >= HEARD_HITS && on_beat {
+            self.profile.calibrated = true;
+            self.calibration_done();
+            self.settings_dirty = false; // the results save the profile
+        }
     }
 
     /// A timing step just ended.
@@ -99,12 +143,10 @@ impl FrontEnd {
         }
         self.settings_dirty = false;
         cmds.push(Command::SaveProfile);
-        // The timing step needs real clicks on a real clock.
-        let timed = self.calibration_enabled && !self.estimated_input && self.audio_fault == AudioFault::None;
-        if timed {
+        if self.clicks_first() && self.can_click() {
             self.activate_quiet(Act::Calibrate, cmds);
         } else {
-            self.guide_timed(None, cmds);
+            self.start_lessons(cmds);
         }
     }
 
@@ -120,6 +162,20 @@ impl FrontEnd {
             cmds.push(Command::SettingChanged(Key::VisualOffset));
             self.flush_settings(cmds);
         }
+        if self.cal_return == Screen::Results {
+            // Back to the results, where the usual next step waits. The
+            // song's own hint was measured with the old offset.
+            self.clicks_declined |= median_ms.is_none();
+            self.discard_offset_advice();
+            self.go(Screen::Results, cmds);
+            self.cal = None;
+            return;
+        }
+        self.start_lessons(cmds);
+    }
+
+    /// The guide's lessons, with or without clicks before them.
+    fn start_lessons(&mut self, cmds: &mut Vec<Command>) {
         let solo = self.profile.settings.flag(Key::OneHand);
         self.activate_quiet(if solo { Act::TutorialOneHand } else { Act::Tutorial }, cmds);
         self.cal = None;
@@ -152,13 +208,16 @@ impl FrontEnd {
         self.profile.untaught &= !bits;
     }
 
-    /// The steps as icons: done in green, the current one gold.
-    pub(super) fn guide_steps(l: &mut Layout<Act>, at: usize) {
+    /// The steps as icons: done in green, the current one gold. The clicks
+    /// are one of them only where they come first.
+    pub(super) fn guide_steps(&self, l: &mut Layout<Act>, now: Icon) {
+        let steps: Vec<Icon> = STEPS.into_iter().filter(|&i| i != Icon::Pulse || now == Icon::Pulse || (self.clicks_first() && self.can_click())).collect();
+        let at = steps.iter().position(|&i| i == now).unwrap_or(0);
         const PX: f32 = 0.0065;
         const PITCH: f32 = 0.13;
         let side = crate::icon::SIZE as f32 * PX;
-        for (i, icon) in STEPS.into_iter().enumerate() {
-            let x = PITCH * (i as f32 - (STEPS.len() - 1) as f32 * 0.5);
+        for (i, &icon) in steps.iter().enumerate() {
+            let x = PITCH * (i as f32 - (steps.len() - 1) as f32 * 0.5);
             let colour = match i.cmp(&at) {
                 std::cmp::Ordering::Less => ui::ACCENT,
                 std::cmp::Ordering::Equal => ui::GOLD,
@@ -191,7 +250,7 @@ impl FrontEnd {
             let ready = self.audio_fault == AudioFault::Off;
             l.chip(Act::RetryAudio, Rect::new(0.43, -0.275, 0.42, 0.07), Icon::Speaker, "NO AUDIO", ready, ButtonLook::Selected);
         }
-        Self::guide_steps(&mut l, 0);
+        self.guide_steps(&mut l, Icon::Stand);
         l
     }
 }
@@ -212,13 +271,127 @@ mod tests {
         d
     }
 
+    /// The guide with the sound on Bluetooth, where the clicks come first.
+    fn guided_late() -> Driver {
+        let mut d = guided();
+        d.fe.set_audio_route(Some(AudioRoute::Bluetooth), &mut Vec::new());
+        d
+    }
+
+    /// A first song whose hits averaged `mean` ms late.
+    fn heard(mean: f64, sd: f64, hits: u32) -> RunResult {
+        RunResult { counts: [hits, 0, 0, 1, 0, 0], timing_ms: Some((mean, sd)), ..run(1, Difficulty::Easy, Grade::B, 500, false) }
+    }
+
+    /// Guide, lessons and a first song on Easy, as `r` went.
+    fn first_song(r: RunResult) -> Driver {
+        let mut d = guided();
+        d.click(Act::Posture(false));
+        d.fe.song_finished(run(0, Difficulty::Easy, Grade::B, 500, false), &mut Vec::new());
+        d.click(Act::NextStep);
+        d.fe.song_finished(r, &mut d.cmds);
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.screen(), Screen::Results);
+        d
+    }
+
+    #[test]
+    fn a_first_song_on_the_beat_never_asks_for_the_clicks() {
+        let mut d = first_song(heard(6.0, 30.0, 100));
+        assert!(d.fe.profile.calibrated);
+        assert_ne!(d.fe.next_step(), Some(next::NextStep::Clicks));
+        // Nothing left to do on the title either.
+        d.click(Act::ToSongSelect);
+        d.click(Act::Back);
+        d.frame(MenuInput::default());
+        assert!(d.fe.layout().find(Act::Calibrate).is_none());
+        // Too few or too wild to tell, or off the beat: they are offered.
+        for r in [heard(6.0, 30.0, 20), heard(3.0, 90.0, 100), heard(40.0, 30.0, 100), heard(-40.0, 30.0, 100)] {
+            let d = first_song(r);
+            assert!(!d.fe.profile.calibrated);
+            assert_eq!(d.fe.next_step(), Some(next::NextStep::Clicks));
+        }
+    }
+
+    #[test]
+    fn a_first_song_off_the_beat_leads_to_the_clicks_and_back() {
+        let mut d = first_song(heard(30.0, 20.0, 100));
+        assert_no_collisions(d.fe.layout(), "results that offer the clicks");
+        let usual = {
+            let mut p = first_song(heard(30.0, 20.0, 100));
+            p.fe.clicks_declined = true;
+            p.fe.next_step()
+        };
+        // The default button leads there, on and back.
+        d.frame(MenuInput { confirm: true, ..Default::default() });
+        assert_eq!(d.fe.screen(), Screen::Calibrate);
+        d.frame(MenuInput::default());
+        assert_no_collisions(d.fe.layout(), "clicks after a song");
+        d.frame(MenuInput { confirm: true, ..Default::default() });
+        run_step(&mut d, 30, 3);
+        let t = d.fe.t;
+        while d.fe.screen() == Screen::Calibrate && d.fe.t < t + 2.0 {
+            d.frame(MenuInput::default());
+        }
+        assert_eq!(d.fe.screen(), Screen::Results);
+        assert!(d.take().contains(&Command::SaveProfile));
+        assert!(d.fe.profile.calibrated);
+        assert!((28..=32).contains(&d.fe.profile.settings.get(Key::InputOffset)));
+        assert_eq!(d.fe.next_step(), usual, "then on as usual");
+        assert!(d.fe.layout().find(Act::ApplyOffset).is_none(), "not corrected twice");
+    }
+
+    #[test]
+    fn the_clicks_after_a_song_can_be_declined_once_and_for_all() {
+        for skip in [true, false] {
+            let mut d = first_song(heard(30.0, 20.0, 100));
+            d.click(Act::NextStep);
+            if skip {
+                d.click(Act::CalSkip);
+            } else {
+                d.frame(MenuInput { back: true, ..Default::default() });
+            }
+            assert_eq!(d.fe.screen(), Screen::Results);
+            assert!(!d.fe.profile.calibrated && d.fe.next_step() != Some(next::NextStep::Clicks));
+            d.click(Act::Retry);
+            d.fe.song_finished(heard(30.0, 20.0, 100), &mut Vec::new());
+            d.frame(MenuInput::default());
+            assert_ne!(d.fe.next_step(), Some(next::NextStep::Clicks));
+        }
+        // The headset taken off in the middle is not a refusal.
+        let mut d = first_song(heard(30.0, 20.0, 100));
+        d.click(Act::NextStep);
+        d.click(Act::CalStart);
+        d.fe.interrupt_calibration(&mut Vec::new());
+        assert_eq!((d.fe.screen(), d.fe.next_step()), (Screen::Results, Some(next::NextStep::Clicks)));
+        // The one-press correction does as well.
+        d.click(Act::ApplyOffset);
+        assert!(d.fe.profile.calibrated && d.fe.next_step() != Some(next::NextStep::Clicks));
+        assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 30);
+    }
+
+    #[test]
+    fn bluetooth_has_its_clicks_before_the_lessons() {
+        let mut d = guided_late();
+        d.click(Act::Posture(false));
+        assert_eq!(d.fe.screen(), Screen::Calibrate);
+        d.click(Act::CalSkip);
+        assert!(started(&d.take(), 0));
+    }
+
     fn started(cmds: &[Command], song: usize) -> bool {
         cmds.iter().any(|c| matches!(c, Command::StartSong { song: s, difficulty: Difficulty::Easy, speed_pct: 100, section: None, .. } if *s == song))
     }
 
     #[test]
     fn a_first_launch_leads_to_the_first_song_on_easy() {
+        // Away from Bluetooth the lessons start at once.
         let mut d = guided();
+        d.click(Act::Posture(true));
+        let cmds = d.take();
+        assert!(started(&cmds, 0) && cmds.contains(&Command::SettingChanged(Key::Seated)) && cmds.contains(&Command::SaveProfile));
+        assert_eq!((d.fe.screen(), d.fe.profile.calibrated), (Screen::Playing, false));
+        let mut d = guided_late();
         d.click(Act::Posture(true));
         let cmds = d.take();
         assert!(cmds.contains(&Command::SettingChanged(Key::Seated)) && cmds.contains(&Command::SaveProfile));
@@ -263,7 +436,7 @@ mod tests {
 
     #[test]
     fn a_late_output_holds_the_picture_back() {
-        let mut d = guided();
+        let mut d = guided_late();
         d.click(Act::Posture(false));
         d.click(Act::CalStart);
         run_step(&mut d, 180, 3);
@@ -311,7 +484,7 @@ mod tests {
         let later = crate::tutorial::later_bits(crate::tutorial::LATER);
         assert_eq!(d.fe.profile.untaught, later, "mines and twins still get their lesson");
         // B/Y from the clicks returns to the posture, then on past the timing.
-        let mut d = guided();
+        let mut d = guided_late();
         d.click(Act::Posture(false));
         d.click(Act::CalStart);
         d.frame(MenuInput { back: true, ..Default::default() });
@@ -331,7 +504,7 @@ mod tests {
 
     #[test]
     fn unsteady_clicks_offer_another_try_or_the_lessons() {
-        let mut d = guided();
+        let mut d = guided_late();
         d.click(Act::Posture(false));
         d.click(Act::CalStart);
         run_step(&mut d, 0, 90);
@@ -345,7 +518,7 @@ mod tests {
     #[test]
     fn without_sound_the_guide_goes_on_to_the_lessons() {
         for estimated in [false, true] {
-            let mut d = guided();
+            let mut d = guided_late();
             if estimated {
                 d.fe.estimated_input = true;
             } else {

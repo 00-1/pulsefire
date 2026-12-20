@@ -126,6 +126,7 @@ mod tests {
         d.fe.set_calibration_enabled(true, 48_000);
         d.fe.profile.settings.set(Key::InputOffset, 70);
         d.fe.set_guided(true);
+        d.fe.host_route = Some(AudioRoute::Bluetooth);
         d.click(Act::Posture(false));
         assert_eq!(d.fe.screen(), Screen::Calibrate);
         d.fe.interrupt_calibration(&mut Vec::new());

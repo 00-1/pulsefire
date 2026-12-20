@@ -633,10 +633,8 @@ impl Replay {
             return Err(ReplayError::ChartMismatch);
         }
         let mut judge = Judge::new(chart, self.header.rate, arena);
-        let mut score = ScoreState::new(chart.difficulty, self.header.flags & FLAG_NO_FAIL != 0);
+        let mut score = ScoreState::new(chart.difficulty, self.header.flags & FLAG_NO_FAIL != 0).under(arena.rules);
         score.one_life = self.header.flags & FLAG_ONE_LIFE != 0;
-        // As in play: no charge for runs that could not spend it.
-        score.charges = arena.rules >= OVERDRIVE_RULES;
         let mut out = Vec::new();
         // A wait suppresses every subsequent obstacle until its matching
         // ready. Check in file order against the actual chart cursor:
