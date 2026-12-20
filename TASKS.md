@@ -128,6 +128,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner: with AIM ASSIST, a good player (about 90 % on Hard) clears every Expert song with health on, against 4 of 12 without it, and still gets crowns and medals blocked. Is that the intended strength (GAME_DESIGN §7 Accessibility)? ([report](docs/cloud/sim-20261220-0115.md))
+- [ ] docs lane: the two GAME_DESIGN sentences above (§2 Obstacles "Seated", §7 item 11). ([report](docs/cloud/tutorial-20261220-0115.md))
+- [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "A stick push the opposite way of the last one goes back to the button it came from, up to eight moves back." ([report](docs/cloud/menus-20261220-0048.md))
 - [ ] docs lane: add the two GAME_DESIGN.md §7 Daily changes above. ([report](docs/cloud/progression-20261220-0046.md))
 - [ ] Harvester/owner: this closes the "progression: after only Easy DAILY clears…" line in TASKS.md (From cloud agents). ([report](docs/cloud/progression-20261220-0046.md))
 - [ ] Owner: close the TASKS line "Profile (low priority, review #11 remainder) … trailing fields" — `tails` already covers it. ([report](docs/cloud/profile-20261220-0046.md))
