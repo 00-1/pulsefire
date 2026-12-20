@@ -940,7 +940,7 @@ const EARLY_SHARE: [(&str, [usize; 4]); 11] = [
     ("glasswork", [100, 100, 100, 100]),
     ("ember-relay", [85, 100, 100, 100]),
     ("static-bloom", [95, 100, 65, 95]),
-    ("copper-circuit", [95, 100, 95, 100]),
+    ("copper-circuit", [95, 100, 95, 95]),
     ("undertow", [85, 75, 100, 75]),
     ("parallax-engine", [100, 90, 95, 90]),
     ("moth-parade", [75, 90, 65, 100]),

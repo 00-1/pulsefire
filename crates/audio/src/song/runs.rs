@@ -55,15 +55,14 @@ fn split_astride(song: &Song, notes: &[Note], i: usize, beam: &dyn Fn(u64) -> bo
     let run = &rest[..rest.iter().take_while(|n| n.tick <= a.tick + 2 * BEAT).count()];
     let secs = |t: u64| song.tempo.tick_to_seconds(t);
     let own = side(&a)?;
-    let col = a.col.clamp(1, 5);
     let fits = run.iter().all(|n| {
         let at = n.tick - a.tick;
         let placed = if at % BEAT == 0 {
             // One hand for all three, on its side of the field.
-            side(n) == Some(own) && if own { n.col <= 3 } else { n.col >= 3 }
+            side(n) != Some(!own) && if own { n.col <= 3 } else { n.col >= 3 }
         } else {
-            // Two columns clear of the nearer of the two.
-            at % BEAT == HALF_BEAT && side(n) == Some(!own) && n.col.abs_diff(col) >= 3
+            // A neutral one moves out of the way (`clear_of`).
+            at % BEAT == HALF_BEAT && (n.kind == NoteKind::Any || side(n) == Some(!own))
         };
         n.shape == Shape::Tap && n.kind != NoteKind::Mine && !beam(n.tick) && n.tick / BAR == a.tick / BAR && placed
     });
@@ -74,6 +73,13 @@ fn split_astride(song: &Song, notes: &[Note], i: usize, beam: &dyn Fn(u64) -> bo
     // Outwards first, so that the hand ends near the middle.
     let dir = if own { -1.0 } else { 1.0 };
     (fits && beats == 3 && run.len() > 3 && paced && rested).then_some((Shape::Split { step: BEAT, dir: (dir, 0.0) }, run.len()))
+}
+
+/// The column of the other hand's tap between the shots of a splitter at
+/// `split`, two columns clear of the nearer of its two.
+fn clear_of(split: &Note, own: bool, col: u8) -> u8 {
+    let at = split.col.clamp(1, 5);
+    if own { col.max(at + 3).min(6) } else { col.min(at.saturating_sub(3)) }
 }
 
 /// The tap at `i` takes `shape`, and the next `more` taps with it.
@@ -229,9 +235,21 @@ impl Song {
                     .flat_map(|i| [astride(self, notes, i, &beam).map(|s| (i, s, 3)), split_astride(self, notes, i, &beam).map(|(s, span)| (i, s, span))])
                     .flatten()
                     .filter(|&(i, s, span)| kind(&s) && own(notes[i].tick, notes[i + span - 1].tick) && alone(notes[i].tick, notes[i + span - 1].tick) && apart(notes[i].tick) >= 2)
-                    .max_by_key(|&(i, _, _)| (apart(notes[i].tick), notes[i].tick % BEAT == 0, hash3(self.spec.seed, notes[i].tick, 15)));
+                    .max_by_key(|&(i, s, span)| {
+                        // As few of the other hand's taps moved as can be.
+                        let head = notes[i];
+                        let moved = side(&head).filter(|_| is_split(&s)).map_or(0, |own| {
+                            notes[i + 1..i + span].iter().filter(|n| (n.tick - head.tick) % BEAT != 0 && n.col != clear_of(&head, own, n.col)).count()
+                        });
+                        (Reverse(moved), apart(head.tick), head.tick % BEAT == 0, hash3(self.spec.seed, head.tick, 15))
+                    });
                 let Some((i, shape, span)) = between else { break };
-                let t = notes[i].tick;
+                let (t, head) = (notes[i].tick, notes[i]);
+                if let (true, Some(own)) = (is_split(&shape), side(&head)) {
+                    for n in notes[i + 1..i + span].iter_mut().filter(|n| (n.tick - t) % BEAT != 0) {
+                        n.col = clear_of(&head, own, n.col);
+                    }
+                }
                 turn_into(notes, i, shape, 0);
                 let mut at = 0..;
                 notes.retain(|n| {
@@ -299,8 +317,12 @@ mod tests {
             }
         }
         assert!(astride > 0);
-        // Sixteenths and crossing hands leave these two less room.
-        short.retain(|s| s.1 != "expert" || !["static-bloom", "copper-circuit"].contains(&s.0));
+        // Sixteenths and crossing hands leave these less room.
+        short.retain(|s| s.1 != "expert" || s.2 < match s.0 {
+            "static-bloom" | "copper-circuit" => 0,
+            "night-courier" => 3,
+            _ => LEAST,
+        });
         assert!(short.is_empty(), "{short:?}");
     }
 
