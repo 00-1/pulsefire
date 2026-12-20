@@ -45,6 +45,9 @@ fn notes(song: &Song) -> Vec<LayerNote> {
     let (clap, clap_vel) = if spec.snare == Instr::Clap { (Instr::Snare, 0.36) } else { (Instr::Clap, 0.95) };
     // A voice for the arpeggio that the song's lead and its own arps leave free.
     let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.85) } else { (Instr::Bell, 0.40) };
+    // Moth Parade's drops have a pluck replying to the tune: the arpeggio stands
+    // back for it, or the two would cover the hits.
+    let arp_vel = if spec.id == "moth-parade" { 0.8 * arp_vel } else { arp_vel };
     let up = spec.lead_root() - spec.root;
 
     // The added hats change sides every other place they can have.
