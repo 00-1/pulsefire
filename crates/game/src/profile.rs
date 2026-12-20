@@ -1389,8 +1389,22 @@ impl LoadNote {
 /// cannot cause us to replace an earlier player's data.
 fn recover(path: &Path, reason: String, repair: Option<(&[u8], &str)>) -> LoadNote {
     use std::fs;
-    let names = std::iter::once(path.with_extension("bad")).chain((1..1000).map(|n| path.with_extension(format!("bad{n}"))));
-    for bad in names {
+    // The same bytes backed up before: that backup stands for this one too.
+    let original = match repair {
+        Some((original, _)) => Some(std::borrow::Cow::Borrowed(original)),
+        None => fs::read(path).ok().map(std::borrow::Cow::Owned),
+    };
+    if let Some(bad) = original.and_then(|o| backups::same(path, &o)) {
+        let replaced = match repair {
+            Some((_, clean)) => write_atomic(path, clean.as_bytes()).map_err(|e| format!("{reason}; repair failed: {e}")),
+            None => fs::remove_file(path).map_err(|e| format!("{reason}; remove failed: {e}")),
+        };
+        return match replaced {
+            Ok(()) => LoadNote::Recovered(bad, reason),
+            Err(why) => LoadNote::Kept(why),
+        };
+    }
+    for bad in backups::names(path) {
         match fs::File::create_new(&bad) {
             Ok(mut backup) => {
                 if let Some((original, clean)) = repair {
@@ -1983,6 +1997,7 @@ mod tests {
     }
 }
 
+mod backups;
 #[cfg(test)]
 mod eras;
 #[cfg(test)]
