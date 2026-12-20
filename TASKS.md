@@ -128,6 +128,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Redo cloud patch "GAME_DESIGN takes six pending lines: signature moments on Normal and Easy, burst hand-off, 64-beat hold limit, MIX after" (lane docs, any worker): it did not land (conflict: Applying: Docs: GAME_DESIGN takes six pending lines from other lanes: Normal and Easy signature moments, a lone Easy run at its tip, burst hand-off, t). `git fetch origin refs/cloud-failed/docs-dAiRiM7X && git cherry-pick 9830a81a3c..FETCH_HEAD`
 - [ ] docs lane: add the §7 lesson 6 TOUGH sentence above. ([report](docs/cloud/tutorial-20261220-0215.md))
 - [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "On SETTINGS the first stick push lands on the open tab's top row." ([report](docs/cloud/menus-20261220-0126.md))
 - [ ] Owner/harvester: tick off the profile half of "N5 and N6" in TASKS.md once this lands. ([report](docs/cloud/profile-20261220-0135.md))
