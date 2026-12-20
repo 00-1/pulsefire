@@ -130,6 +130,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner on headset: meet gunships in Ember Relay and then in Undertow. Can you hear the difference, and does the gritty engine still sit under the hits in a drop? The table is `engine_tone` in `quest/src/obstacle_audio.rs`. ([report](docs/cloud/gunship-audio-20261220-0130.md))
+- [ ] docs lane: GAME_DESIGN Volleys / §8: "A gunship's engine and break take on its biome: soft and dark over sea, snow and open downs, gritty and hard over furnaces, coils and steel." ([report](docs/cloud/gunship-audio-20261220-0130.md))
+- [ ] Owner by ear (pass F1): does Night Courier's call sign cut through the break, or clutter it? Change `SIGNAL` in `audio/src/song/courier.rs`, or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0130.md))
 - [ ] docs lane: GAME_DESIGN §8, the paragraph on missed creatures getting away: add "A pause holds it in flight, and a resume's count-in does not send it off again." ([report](docs/cloud/enemies2-20261220-0106.md))
 - [ ] docs lane: GAME_DESIGN §2, Mine row: add "; with a gun aimed at it, its X grows a third longer and snaps open and shut, never brighter (`quest/src/game/bristle.rs`)". ([report](docs/cloud/enemies1-20261220-0100.md))
 - [ ] Owner, at the headset: with a gun on a mine in Salt Radio or Night Courier, check that the bristling reads as "don't" and is never taken for a target reacting. Tune `GROW` and `SNAP` in `game/bristle.rs`. ([report](docs/cloud/enemies1-20261220-0100.md))
