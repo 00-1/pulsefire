@@ -441,6 +441,8 @@ pub struct Mixer {
     layer_bus: [Box<[f32]>; 3],
     /// Gain of each layer: 1 while its heat is reached, else fading to 0.
     layer_gain: [f32; LAYERS],
+    /// Level of a tune note whose target is not hit yet (LAB: TUNE WAITS).
+    tune_wait: f32,
     /// Scratch for the voices that dip under the kick.
     duck_bus: Box<[f32]>,
     /// Kick and bass on their own, for `speaker` (unused while it is off).
@@ -612,6 +614,7 @@ impl Mixer {
             room_send: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             layer_bus: std::array::from_fn(|_| vec![0.0; 2 * MAX_CHUNK].into_boxed_slice()),
             layer_gain: [0.0; LAYERS],
+            tune_wait: 1.0,
             duck_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             kick_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
             bass_bus: vec![0.0; 2 * MAX_CHUNK].into_boxed_slice(),
@@ -824,8 +827,31 @@ impl Mixer {
             }
         };
         self.music[slot].start(e.patch, e.freq, e.vel, e.gate, e.pan, e.var, self.serial);
+        if self.tune_wait < 1.0 && matches!(e.patch, Patch::Instr(Instr::Lead | Instr::Bell | Instr::Pulse | Instr::Pluck)) {
+            // The tune's note on a target is the player's to play: faint until
+            // the target is hit, unless it is about to be (`body`).
+            if let Some(hit) = self.controls.bodies.tune(e.frame, e.freq) {
+                let level = if hit { 1.0 } else { self.tune_wait };
+                self.music[slot].asked = Some(e.frame);
+                self.music[slot].set_level(Some(level), level);
+            }
+        }
         if e.patch == Patch::Instr(Instr::Riser) && e.frame < self.frame {
             self.music[slot].resume_riser((self.frame - e.frame) as f32 * self.dt);
+        }
+    }
+
+    /// Opens the tune notes whose targets were hit since the last callback,
+    /// and closes those that rang for a shot that never came.
+    fn answer_tune(&mut self, gone: &[i64]) {
+        for v in self.music.iter_mut().filter(|v| v.active) {
+            let Some(at) = v.asked else { continue };
+            if self.controls.bodies.earned(at) {
+                v.asked = None;
+                v.set_level(None, 1.0);
+            } else if gone.contains(&at) {
+                v.set_level(None, self.tune_wait);
+            }
         }
     }
 
@@ -1003,6 +1029,18 @@ impl Mixer {
         self.speaker.set(c.speaker());
         self.set_layers(heat);
         let split_low = self.speaker.active();
+        // Before the music, so that a hit opens its note in this callback.
+        self.tune_wait = match knobs::get(Knob::LeadDuck) {
+            db if db > 0.0 => 10f32.powf(-db / 20.0),
+            _ => 1.0,
+        };
+        let controls = self.controls.clone();
+        let (mut gone, mut n) = ([0; crate::body::SLOTS], 0);
+        let cut = controls.bodies.take_cancelled(|at| {
+            gone[n] = at;
+            n += 1;
+        });
+        self.answer_tune(&gone[..n]);
         let frames = (out.len() / 2) as i64;
         let mut pos = 0i64;
         let first_frame = self.frame;
@@ -1121,8 +1159,6 @@ impl Mixer {
         // high-pass and voice limits. Keep pickups aligned to the callback
         // even when a warning splits a chunk. Finish clipping each chunk
         // before polling again so arrivals during limiting also get in.
-        let controls = self.controls.clone();
-        let cut = controls.bodies.take_cancelled();
         let mut done = 0;
         let mut start = 0;
         let mut finish_to = |m: &mut Self, end: usize| {

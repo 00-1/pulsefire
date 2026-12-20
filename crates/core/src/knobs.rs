@@ -69,6 +69,9 @@ knobs! {
     RiseCut: "RISE_CUT_HZ", "BUILD THIN", default 320.0, 120.0 to 620.0 by 100.0;
     /// Level of the pads.
     Pads: "PAD_LEVEL", "PADS", default 0.062, 0.022 to 0.102 by 0.01;
+    /// How far a tune note waits under the mix for the hit it belongs to, dB.
+    /// Needs BEAT HITS.
+    LeadDuck: "LEAD_DUCK_DB", "TUNE WAITS", default 0.0, 0.0 to 20.0 by 5.0;
 }
 
 /// The knob's value now. A plain load: cheap enough for a frame or a block.

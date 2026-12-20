@@ -166,6 +166,9 @@ impl HitPlanner {
         }
         for o in play.outcomes.iter().filter(|o| matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_))) {
             let perfect = o.judgement == Judgement::Perfect;
+            if o.part != Part::TwinHalf && matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good) {
+                bodies.earn(o.target_frame);
+            }
             if let Some(h) = o.hand {
                 self.resting &= !bit(h);
                 self.shot[h as usize] = self.shot[h as usize].max(o.target_frame);
@@ -356,5 +359,28 @@ mod tests {
         at(5_000, false);
         // The next pass files it again.
         at(40_000, true);
+    }
+
+    #[test]
+    fn a_hit_of_any_grade_earns_its_note_of_the_tune_and_a_miss_does_not() {
+        use super::super::{a, math, v};
+        let chart = Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\ntap 960 1 any d2").unwrap();
+        let head = [0.0, 1.6, 0.0];
+        let windows = Play::new(&chart, 48_000, head).judge.windows;
+        for (late, earned) in [(Some(0), true), (Some(windows.perfect + 48), true), (Some(windows.great + 48), true), (None, false)] {
+            let mut play = Play::new(&chart, 48_000, head);
+            let (bodies, mut hits, mut cues) = (HitBodies::default(), HitPlanner::new(), Vec::new());
+            let t = play.judge.targets()[0];
+            let pose = HandPose { pos: head, rot: math::quat_look(a(play.judge.position(&t, t.frame) - v(head))), valid: true };
+            for now in (t.frame - 9_600..t.frame + 24_000).step_by(480) {
+                if let Some(at) = late.map(|l| t.frame + l).filter(|at| (now - 480..now).contains(at)) {
+                    play.shoot(at, Hand::Left, pose, 0.0, &mut cues);
+                }
+                play.update(now, 0.0, &mut cues);
+                let frame = Frame { key: (1, 1), now, aim: Aim::Hands(&[pose; 2], None), gain: 1.0 };
+                hits.update(&bodies, &play, &frame, &mut cues, 0);
+            }
+            assert_eq!(bodies.earned(t.frame), earned, "{late:?}");
+        }
     }
 }

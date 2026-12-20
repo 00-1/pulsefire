@@ -241,6 +241,8 @@ pub const SFX_FADE_SECS: f32 = 0.03;
 /// Level of the double octave per multiplier tier of a hit.
 const TIER_GLOW: f32 = 0.08;
 const INSTR_FADE_SECS: f32 = 0.004;
+/// Time constant of [`Voice::set_level`].
+const LEVEL_SECS: f32 = 0.004;
 
 impl Sfx {
     /// Total length in seconds, fade included. All sounds that can play
@@ -389,6 +391,11 @@ pub struct Voice {
     pub layer: u8,
     /// The slot of a hit note that started on its beat (`body`).
     pub(crate) body: Option<u8>,
+    /// The song frame of a tune note that waits for its hit (`Mixer`).
+    pub(crate) asked: Option<i64>,
+    /// Its level, and where that is going.
+    level: f32,
+    level_to: f32,
     impact: Impact,
     /// Multiplier tier of a hit, 0 to 3.
     tier: f32,
@@ -439,6 +446,9 @@ impl Default for Voice {
             serial: 0,
             layer: 0,
             body: None,
+            asked: None,
+            level: 1.0,
+            level_to: 1.0,
             impact: Impact::Plain,
             tier: 0.0,
             t: 0.0,
@@ -594,6 +604,9 @@ impl Voice {
             serial,
             layer: 0,
             body: None,
+            asked: None,
+            level: 1.0,
+            level_to: 1.0,
             impact: Impact::Plain,
             tier: 0.0,
             t: 0.0,
@@ -710,6 +723,12 @@ impl Voice {
             self.gl *= k;
             self.gr *= k;
         }
+    }
+
+    /// The level of a voice with sends: `now` at once, then on to `to`.
+    pub(crate) fn set_level(&mut self, now: Option<f32>, to: f32) {
+        self.level = now.unwrap_or(self.level);
+        self.level_to = to;
     }
 
     /// Retrigger a running mono voice: keeps phase and filter state and
@@ -1134,7 +1153,13 @@ impl Voice {
         let [ke, kr] = self.send;
         for ((fr, e), w) in out.chunks_exact_mut(2).zip(echo.chunks_exact_mut(2)).zip(room.chunks_exact_mut(2)) {
             let s = self.sample(dt);
-            let (l, r) = (s * self.gl + self.side, s * self.gr - self.side);
+            if self.level != self.level_to {
+                self.level += (self.level_to - self.level) * (dt / LEVEL_SECS).min(1.0);
+                if (self.level_to - self.level).abs() < 1e-4 {
+                    self.level = self.level_to;
+                }
+            }
+            let (l, r) = ((s * self.gl + self.side) * self.level, (s * self.gr - self.side) * self.level);
             fr[0] += l;
             fr[1] += r;
             e[0] += l * ke;
