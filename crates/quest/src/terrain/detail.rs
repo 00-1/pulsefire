@@ -2,7 +2,8 @@
 //! tufts, stones, low mounds, and the clutter of the place (bales, crates,
 //! barrels, duckboards, dropped hoopla rings and tent pegs at the fair, bollards, kerb stones, manholes, drains, cones,
 //! bins and hydrants in the streets, gorse, flints, fence lengths, creels and
-//! driftwood on the downs by the sea, aerials in the snow, toadstools and logs in the wood, vents, pipes,
+//! driftwood on the downs by the sea, aerials in the snow, toadstools, logs, stumps,
+//! ferns, roots and fallen leaves in the wood, vents, pipes,
 //! rail lengths, fallen cogs, valve wheels and coal heaps on the engine's plates, dry scrub, cable drums, lightning rods,
 //! fallen insulators, cable runs, junction boxes and copper ore on the
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
@@ -162,6 +163,16 @@ enum Bit {
     Hoop,
     /// A tent peg, its guy line climbing away from the way in three steps.
     Peg,
+    /// A sawn stump, its pale cut face up, now and then a shelf of bracket
+    /// fungus on the side to the player.
+    Stump,
+    /// A fern: a crown and four fronds arching out and down.
+    Fern,
+    /// A root arching out of the floor across the way, sometimes a smaller
+    /// one along it.
+    Root,
+    /// Fallen leaves lying flat, and a twig among them.
+    Litter,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -181,7 +192,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Salt Radio: snow over the frozen river, the station's aerials.
         9 => (&[(Bank, 4.0), (Shard, 2.0), (Stone, 1.5), (Aerial, 1.0)], 0.04),
         // Moth Parade: the floor of a wood at night.
-        8 => (&[(Toadstool, 3.0), (Tuft, 2.0), (Log, 2.0), (Stone, 1.0)], 0.03),
+        // Nothing new is lit: no more light in a drop before C17.
+        8 => (&[(Toadstool, 3.0), (Tuft, 1.5), (Log, 1.5), (Fern, 1.5), (Litter, 1.5), (Stump, 1.0), (Root, 1.0), (Stone, 0.8)], WOOD_SHARE),
         // Parallax Engine: fittings on level plates.
         // Nothing new is lit: no more light in a drop before C17.
         7 => (&[(Bolt, 2.5), (Vent, 1.5), (Pipe, 1.5), (Rail, 1.5), (Cog, 1.5), (Mound, 1.5), (Valve, 1.0), (Coal, 1.0), (Crate, 0.8)], ENGINE_SHARE),
@@ -215,6 +227,13 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
 /// new kinds, 42.9k after (44.2k in a drop), under Undertow's 43.1k, so the
 /// most any biome draws does not rise. At 0.03 it drew 45.2k.
 const FAIR_SHARE: f32 = 0.025;
+
+/// Share of Moth Parade's level columns that get something. The wood had
+/// toadstools, tufts, logs and stones on 3% of its columns, and room in the
+/// budget: 40.6k vertices in view before the stumps, ferns, roots and leaves,
+/// 43.0k after (43.6k in a drop), under Undertow's 43.05k, so the most any
+/// biome draws does not rise. At 0.035 it drew 46k.
+const WOOD_SHARE: f32 = 0.03;
 
 /// Share of Undertow's level columns that get something: the sea bed is near
 /// its vertex budget, so its set is light.
@@ -395,6 +414,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Boards => [0.36, 0.42],
         Bit::Hoop => [0.24, 0.24],
         Bit::Peg => [0.1, 0.44],
+        Bit::Stump => [0.26, 0.38],
+        Bit::Fern => [0.44, 0.31],
+        Bit::Root => [0.4, 0.32],
+        Bit::Litter => [0.36, 0.36],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -884,6 +907,47 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
                 let k = k as f32;
                 f.block([x, y + 0.16 + 0.1 * k, z + 0.18 - 0.24 * k], [0.04, 0.04, 0.24], Mat::Rock);
             }
+        }
+        Bit::Stump => {
+            let h = 0.3 + 0.25 * r(3);
+            f.block([x, y + h / 2.0, z], [0.5, h, 0.5], Mat::Dark);
+            // The cut face: pale wood round a dark heart, a hair above the bark.
+            f.block([x, y + h + 0.01, z], [0.42, 0.02, 0.42], Mat::Pale);
+            f.block([x, y + h + 0.015, z], [0.14, 0.02, 0.14], Mat::Dark);
+            if r(4) < 0.4 {
+                // A shelf of bracket fungus on the side to the player.
+                f.block([x - 0.04, y + h * 0.55, z + 0.3], [0.3, 0.05, 0.14], Mat::Rock);
+            }
+        }
+        Bit::Fern => {
+            // A crown under two crossed fronds; the fronds to the sides droop
+            // at their tips, as the player sees them across the way.
+            let h = 0.28 + 0.12 * r(3);
+            f.block([x, y + h / 2.0, z], [0.14, h, 0.14], Mat::Leaf);
+            f.block([x, y + h, z], [0.6, 0.04, 0.1], Mat::Leaf);
+            f.block([x, y + h - 0.02, z], [0.1, 0.04, 0.6], Mat::Leaf);
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.36 * s, y + h - 0.08, z], [0.14, 0.04, 0.08], Mat::Leaf);
+            }
+        }
+        Bit::Root => {
+            // Out of the floor at both ends, over the top in a low arch.
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.32 * s, y + 0.07, z], [0.14, 0.14, 0.14], Mat::Dark);
+            }
+            f.block([x, y + 0.17, z], [0.64, 0.1, 0.12], Mat::Dark);
+            if r(3) < 0.4 {
+                // A smaller root along the way, under the first.
+                f.block([x + 0.1, y + 0.04, z + 0.06], [0.08, 0.08, 0.52], Mat::Dark);
+            }
+        }
+        Bit::Litter => {
+            // Flat, so the leaves stay part of the floor and never stand out.
+            for (k, (dx, dz)) in [(-0.2f32, 0.1f32), (0.05, -0.18), (0.2, 0.14)].into_iter().enumerate() {
+                let w = 0.14 + 0.08 * r(3 + k as i32);
+                f.block([x + dx, y + 0.01, z + dz], [w, 0.02, w * 0.7], if k % 2 == 0 { Mat::Leaf } else { Mat::Dark });
+            }
+            f.block([x - 0.02, y + 0.03, z - 0.02], [0.5, 0.04, 0.04], Mat::Dark);
         }
         Bit::Mound => unreachable!(),
     }
