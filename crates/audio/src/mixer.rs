@@ -935,6 +935,7 @@ impl Mixer {
             Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
             Sfx::Gunship(_) => Gunship::tone_of(c.variant),
             Sfx::Whoosh => Sfx::whoosh_var(c.variant),
+            Sfx::Smash => Sfx::smash_var(c.variant),
             _ => var,
         };
         let pan = if self.controls.placed() && space::placed(c.sfx) {
@@ -948,8 +949,9 @@ impl Mixer {
         if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
             self.sfx[slot].set_impact(c.variant);
         }
-        // The mine crunch, accents and the fail keep their own §8 lengths.
-        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_) | Sfx::Gunship(_)) {
+        // The mine crunch and an obstacle's smash under it, accents and the
+        // fail keep their own §8 lengths.
+        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Smash) {
             self.sfx[slot].cap_len(self.sfx_tail);
         }
         // GAME_DESIGN §8: combo accents duck under a hit on the same tick,

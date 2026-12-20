@@ -13,6 +13,7 @@ use pulsefire_core::knobs::{self, Knob};
 
 mod overhead;
 mod rush;
+mod smash;
 pub mod thump;
 
 /// Music instruments driven by the sequencer.
@@ -154,6 +155,9 @@ pub enum Sfx {
     /// A wall, or a beam (`var` 1), closing in over the last beat before
     /// it reaches the player, ending as it arrives.
     Rush,
+    /// A wall, or a beam, breaking on the player, under the mine's crunch
+    /// ([`Sfx::smash_variant`]).
+    Smash,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -277,6 +281,7 @@ impl Sfx {
             Sfx::Charge(c) => c.length_secs(),
             Sfx::Gunship(g) => g.length_secs(),
             Sfx::Rush => rush::RUSH_SECS,
+            Sfx::Smash => smash::SMASH_SECS,
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
@@ -342,7 +347,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Rush)
+        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Rush | Sfx::Smash)
     }
 
     /// A phrase over the music that ducks under a hit on the same tick.
@@ -1104,6 +1109,7 @@ impl Voice {
             Patch::Sfx(Sfx::Charge(charge)) => charge.sample(self.freq, t) * v,
             Patch::Sfx(Sfx::Gunship(what)) => self.gunship(what, t, dt),
             Patch::Sfx(Sfx::Rush) => self.rush(t, dt),
+            Patch::Sfx(Sfx::Smash) => self.smash(t, dt),
             Patch::Sfx(Sfx::Obstacle(ObstacleCue::Slug)) => {
                 // A hollow bark that falls an octave and a half: lower and
                 // longer than the arrows' chirps, and no note of the music.
@@ -1343,6 +1349,7 @@ mod tests {
         Patch::Sfx(Sfx::Gunship(Gunship::Leave)),
         Patch::Sfx(Sfx::Gunship(Gunship::Boom)),
         Patch::Sfx(Sfx::Rush),
+        Patch::Sfx(Sfx::Smash),
         Patch::Sfx(Sfx::Reward(Reward::Tick(0))),
         Patch::Sfx(Sfx::Reward(Reward::Tick(9))),
         Patch::Sfx(Sfx::Reward(Reward::Grade)),
@@ -1559,6 +1566,7 @@ mod tests {
                 Sfx::Gunship(Gunship::Leave) => 0.4, // gone before its slug lands
                 Sfx::Gunship(Gunship::Boom) => 0.5, // low, and under the hits
                 Sfx::Rush => 0.3, // in the last beat, ends as it arrives
+                Sfx::Smash => 0.3, // under the crunch, gone within a beat
                 Sfx::BossRise => 1.7, // before the fight, and under the hits
                 Sfx::BossSink => 1.0, // after it
                 Sfx::Charge(Charge::Full | Charge::Over) => 0.2,
