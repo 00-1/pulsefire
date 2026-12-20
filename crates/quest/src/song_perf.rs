@@ -1,0 +1,266 @@
+//! Whole-song frame timing for the first headset sessions: one logcat line
+//! when a run ends (grep `perf song`), so a song's slow tail is not lost
+//! between the once-a-second `perf` lines, whose windows cover 5 s.
+//!
+//! Only frames of live play count (no menus, pause, WATCH or ending). Per
+//! song it keeps fixed histograms of the display interval, CPU and GPU frame
+//! time; percentiles, the mean of the worst 1 % and the maximum come from
+//! them. A frame is late when its display came over 1.5 periods after the
+//! one before; the periods it skipped count as dropped.
+//!
+//! Allocation-free per frame: the histograms are boxed once; only the
+//! summary line at the end of a run allocates.
+
+use pulsefire_core::chart::Difficulty;
+
+/// Histogram bin width.
+const BIN_NS: i64 = 100_000;
+/// 0.1 ms bins up to 51.2 ms; the last bin collects everything slower.
+const BINS: usize = 512;
+
+/// A run, told apart from the next (RESTART keeps song and difficulty).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunKey {
+    pub song: &'static str,
+    pub diff: Difficulty,
+    pub gen: u32,
+}
+
+/// Fixed histogram with an exact maximum.
+struct Hist {
+    bins: [u32; BINS],
+    n: u32,
+    max_ns: i64,
+}
+
+impl Hist {
+    fn push(&mut self, ns: i64) {
+        let ns = ns.max(0);
+        self.bins[((ns / BIN_NS) as usize).min(BINS - 1)] += 1;
+        self.n += 1;
+        self.max_ns = self.max_ns.max(ns);
+    }
+
+    fn clear(&mut self) {
+        self.bins = [0; BINS];
+        self.n = 0;
+        self.max_ns = 0;
+    }
+
+    /// Upper edge of the bin holding the nearest-rank `p` sample, ms (at
+    /// most the maximum).
+    fn pct(&self, p: f64) -> f32 {
+        if self.n == 0 {
+            return 0.0;
+        }
+        let rank = ((f64::from(self.n) * p).ceil() as u32).max(1);
+        let mut seen = 0;
+        let mut at = BINS - 1;
+        for (i, &c) in self.bins.iter().enumerate() {
+            seen += c;
+            if seen >= rank {
+                at = i;
+                break;
+            }
+        }
+        if at == BINS - 1 {
+            return ms(self.max_ns);
+        }
+        ms(((at as i64 + 1) * BIN_NS).min(self.max_ns))
+    }
+
+    /// Mean of the slowest 1 % (at least one sample), ms: bin middles,
+    /// except the slowest sample, which is exact.
+    fn worst_1pct(&self) -> f32 {
+        if self.n == 0 {
+            return 0.0;
+        }
+        let want = self.n.div_ceil(100);
+        let mut left = want - 1;
+        let mut sum = self.max_ns as f64;
+        let mut first = true;
+        for (i, &c) in self.bins.iter().enumerate().rev() {
+            // The maximum is already counted, once, from its own bin.
+            let c = if first && c > 0 {
+                first = false;
+                c - 1
+            } else {
+                c
+            };
+            let take = c.min(left);
+            let mid = ((i as i64 * BIN_NS + BIN_NS / 2) as f64).min(self.max_ns as f64);
+            sum += f64::from(take) * mid;
+            left -= take;
+            if left == 0 {
+                break;
+            }
+        }
+        (sum / f64::from(want) / 1e6) as f32
+    }
+}
+
+fn ms(ns: i64) -> f32 {
+    ns as f32 / 1e6
+}
+
+pub struct SongPerf {
+    run: Option<RunKey>,
+    frame: Box<Hist>,
+    cpu: Box<Hist>,
+    gpu: Box<Hist>,
+    last_display: Option<i64>,
+    period_ns: i64,
+    late: u32,
+    dropped: u32,
+}
+
+impl Default for SongPerf {
+    fn default() -> Self {
+        let hist = || Box::new(Hist { bins: [0; BINS], n: 0, max_ns: 0 });
+        SongPerf { run: None, frame: hist(), cpu: hist(), gpu: hist(), last_display: None, period_ns: 0, late: 0, dropped: 0 }
+    }
+}
+
+impl SongPerf {
+    /// Once a frame, before its samples: the run on now (`None` outside a
+    /// run). The summary of a run that has just ended, if it had frames.
+    pub fn follow(&mut self, run: Option<RunKey>) -> Option<String> {
+        if run == self.run {
+            return None;
+        }
+        let line = self.run.filter(|_| self.cpu.n > 0).map(|k| self.line(k));
+        for h in [&mut self.frame, &mut self.cpu, &mut self.gpu] {
+            h.clear();
+        }
+        (self.last_display, self.late, self.dropped, self.run) = (None, 0, 0, run);
+        line
+    }
+
+    /// One rendered frame of live play: predicted display time, the
+    /// runtime's display period and the CPU frame time. Call `gap` for
+    /// frames that are not live play, so a pause is not an interval.
+    pub fn frame(&mut self, display_ns: i64, period_ns: i64, cpu_ns: i64) {
+        if self.run.is_none() {
+            return;
+        }
+        self.period_ns = period_ns;
+        if let Some(last) = self.last_display.replace(display_ns) {
+            let dt = display_ns - last;
+            self.frame.push(dt);
+            if period_ns > 0 && dt * 2 > period_ns * 3 {
+                self.late += 1;
+                self.dropped += ((dt + period_ns / 2) / period_ns - 1).max(1) as u32;
+            }
+        }
+        self.cpu.push(cpu_ns);
+    }
+
+    /// A frame that is not live play (pause, ending, a display gap).
+    pub fn gap(&mut self) {
+        self.last_display = None;
+    }
+
+    /// GPU time of a live-play frame's command buffer.
+    pub fn gpu(&mut self, ns: i64) {
+        if self.run.is_some() {
+            self.gpu.push(ns);
+        }
+    }
+
+    fn line(&self, k: RunKey) -> String {
+        let hz = if self.period_ns > 0 { 1e9 / self.period_ns as f64 } else { 0.0 };
+        let part = |name: &str, h: &Hist| {
+            format!(
+                "{name} p50 {:.2} p99 {:.2} worst1% {:.2} max {:.2}ms",
+                h.pct(0.50),
+                h.pct(0.99),
+                h.worst_1pct(),
+                ms(h.max_ns)
+            )
+        };
+        format!(
+            "perf song {} {:?} run {} {:.0}Hz frames {} late {} dropped {} | {} | {} | {}",
+            k.song,
+            k.diff,
+            k.gen,
+            hz,
+            self.cpu.n,
+            self.late,
+            self.dropped,
+            part("frame", &self.frame),
+            part("cpu", &self.cpu),
+            part("gpu", &self.gpu)
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P90: i64 = 11_111_111;
+
+    fn key(gen: u32) -> Option<RunKey> {
+        Some(RunKey { song: "glasswork", diff: Difficulty::Normal, gen })
+    }
+
+    #[test]
+    fn a_run_reports_once_when_it_ends_with_late_and_dropped_frames() {
+        let mut p = SongPerf::default();
+        assert_eq!(p.follow(None), None);
+        assert_eq!(p.follow(key(1)), None);
+        let mut t = 0;
+        for i in 0..200 {
+            assert_eq!(p.follow(key(1)), None);
+            // Frame 100 is shown two periods late: one late, two dropped.
+            t += if i == 100 { 3 * P90 } else { P90 };
+            p.frame(t, P90, 4_030_000 + if i == 150 { 20_000_000 } else { 0 });
+            p.gpu(6_000_000);
+        }
+        let line = p.follow(None).expect("summary at the end of the run");
+        assert!(line.starts_with("perf song glasswork Normal run 1 90Hz frames 200 late 1 dropped 2 | frame p50 11.20"), "{line}");
+        assert!(line.contains("max 33.33ms"), "{line}");
+        // Percentiles are bin upper edges. The worst 1 % of 200 CPU frames
+        // are two: 24.03 ms (exact) and 4.05 ms (its bin's middle).
+        assert!(line.contains("| cpu p50 4.10 p99 4.10 worst1% 14.04 max 24.03ms"), "{line}");
+        assert!(line.contains("| gpu p50 6.00 p99 6.00 worst1% 6.00 max 6.00ms"), "{line}");
+        assert_eq!(p.follow(None), None, "reported once");
+    }
+
+    #[test]
+    fn restart_and_pause_split_runs_and_intervals() {
+        let mut p = SongPerf::default();
+        p.follow(key(1));
+        p.frame(0, P90, 1_000_000);
+        p.frame(P90, P90, 1_000_000);
+        // Paused for a second: not an interval, not late.
+        p.gap();
+        p.frame(P90 * 100, P90, 1_000_000);
+        p.frame(P90 * 101, P90, 1_000_000);
+        // RESTART: same song and difficulty, a new run.
+        let line = p.follow(key(2)).unwrap();
+        assert!(line.contains("run 1 90Hz frames 4 late 0 dropped 0"), "{line}");
+        // A run without frames (left before its first live frame) says nothing.
+        assert_eq!(p.follow(None), None);
+        // Outside a run nothing is kept.
+        p.frame(0, P90, 1_000_000);
+        p.gpu(1);
+        assert_eq!(p.follow(key(3)), None);
+        assert_eq!(p.cpu.n, 0);
+        assert_eq!(p.gpu.n, 0);
+    }
+
+    #[test]
+    fn slow_tail_beyond_the_histogram_is_kept_exactly() {
+        let mut h = Hist { bins: [0; BINS], n: 0, max_ns: 0 };
+        for _ in 0..99 {
+            h.push(2_050_000);
+        }
+        h.push(250_000_000);
+        assert_eq!(h.pct(0.5), 2.1);
+        assert_eq!(h.pct(1.0), 250.0);
+        assert_eq!(h.worst_1pct(), 250.0);
+        h.clear();
+        assert_eq!((h.pct(0.99), h.worst_1pct()), (0.0, 0.0));
+    }
+}

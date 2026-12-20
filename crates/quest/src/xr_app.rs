@@ -652,6 +652,8 @@ unsafe fn run_vulkan(
     let mut views = [xr::View { pose: xr::Posef::IDENTITY, fov: xr::Fovf::default() }; VIEW_COUNT as usize];
     let mut stats_at = Instant::now();
     let mut perf_at = Instant::now();
+    // One `perf song` line as each run ends (`song_perf.rs`).
+    let mut song_perf = crate::song_perf::SongPerf::default();
     // Runtime-side counters (XR_META_performance_metrics), once the session runs.
     let mut meta: Option<MetaMetrics> = None;
     let mut hands = hands;
@@ -1279,7 +1281,11 @@ unsafe fn run_vulkan(
             }
         }
         was_in_song = in_song;
+        if let Some(line) = song_perf.follow(game.run_key()) {
+            log::info!("{line}");
+        }
         if !game.playing() {
+            song_perf.gap();
             quality.gap();
         } else if let Some(step) = quality.frame(t_display, fs.predicted_display_period.as_nanos(), busy_ns) {
             log::warn!("quality step {step}: the GPU missed frames");
@@ -1367,6 +1373,9 @@ unsafe fn run_vulkan(
                 let ticks = (ts[1] & mask).wrapping_sub(ts[0] & mask) & mask;
                 let ns = (ticks as f64 * ts_period_ns) as i64;
                 game.perf.gpu(ns);
+                if game.playing() {
+                    song_perf.gpu(ns);
+                }
                 if game.playing() && quality.gpu(ns) {
                     log::warn!("quality: gpu time 0, steps off");
                 }
@@ -1426,6 +1435,9 @@ unsafe fn run_vulkan(
             .map_err(runtime("end frame"))?;
         let cpu = cpu_t0.elapsed();
         game.perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu.as_nanos() as i64);
+        if game.playing() {
+            song_perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu.as_nanos() as i64);
+        }
         if tracing {
             launch_draw += 1;
             if launch_draw <= 4 || cpu > Duration::from_millis(20) {

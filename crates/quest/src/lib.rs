@@ -57,6 +57,7 @@ pub mod reward_preview;
 pub mod runlog;
 pub mod scenery;
 pub mod show;
+pub mod song_perf;
 pub mod songbank;
 pub mod stats;
 pub mod terrain;

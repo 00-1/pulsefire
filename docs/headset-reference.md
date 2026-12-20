@@ -36,6 +36,7 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
 4. **SETTINGS > SYSTEM > PERFORMANCE HUD ON.** Play one Normal song at the default 90 Hz. Then set REFRESH 120 and play the same song again.
    - Include `requesting display refresh`, `display refresh rate now` and any later `display refresh changed` lines. Use the latest reported rate for each song. The HUD Hz predicts app cadence and can differ from the display rate.
    - Send both songs' `perf` lines (frame/cpu/gpu p50/p99, missed, edge->display, `edge->sync`, `cb p99/max/over`).
+   - Also send the `perf song` line each run ends with. It covers the whole run's live play, not 5 s: `late` frames came over 1.5 display periods after the one before, `dropped` counts the periods they skipped, and `worst1%` is the mean of the slowest 1 % of frames (frame interval, CPU, GPU), next to p50, p99 and max. At 90 Hz a GPU `worst1%` above about 11 ms means the song's heaviest moments miss frames.
    - Did 120 feel smoother or more responsive? Did anything stutter?
    - Watch `cb` while the song starts, while a song-select preview wraps, and during dense bursts. Compare `cb p99/max/over` and xruns in a quiet break and the final drop. Can you still hear timed hits over the lead?
    - **Cold launch.** Include `meshes:`, `warm-up draw` and the first `launch draw` and `perf` lines in the log. Does the title freeze briefly as it appears?

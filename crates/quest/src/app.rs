@@ -982,6 +982,16 @@ impl App {
         Some((self.fe.calibration_stimuli(), self.cal_gen?)).filter(|s| !s.0.is_empty())
     }
 
+    /// The run on now (WATCH too), to tell runs apart in whole-song frame
+    /// timing (`song_perf`).
+    pub fn run_key(&self) -> Option<crate::song_perf::RunKey> {
+        self.run.as_ref().map(|r| crate::song_perf::RunKey {
+            song: pulsefire_audio::song::CATALOGUE.get(r.song).map_or("?", |s| s.id),
+            diff: r.diff,
+            gen: r.gen,
+        })
+    }
+
     /// Live play owns the controllers even during a short audio gap.
     /// Menu, loading and WATCH inputs need a usable head pose.
     pub fn playing(&self) -> bool {
