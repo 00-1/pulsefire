@@ -82,7 +82,7 @@ jobs:
           # The release session runs even if the first one fails.
           script: >-
             bash -o pipefail -c 'mkdir -p emulator-out/release; failed=0;
-            timeout -k 5 390 python3 -u tools/android_emulator.py
+            timeout -k 5 400 python3 -u tools/android_emulator.py
             android/app/build/outputs/apk/debug/app-debug.apk emulator-out
             2>&1 | tee emulator-out/session.txt || failed=1;
             timeout -k 5 200 python3 -u tools/android_emulator.py --release

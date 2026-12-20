@@ -32,7 +32,7 @@ import headset_log
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
-LIMIT = 385  # The CI step gives it 390 s.
+LIMIT = 385  # The CI step gives it 400 s.
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
