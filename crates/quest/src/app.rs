@@ -215,6 +215,12 @@ fn lesson(t: &Tutorial, start_bar: u64, rate: u32, arena: Arena) -> Play {
         // MIX ends on a boss, as a song's last drop does.
         play.set_boss([ticks.start, ticks.end].map(|tick| chart.tempo.tick_to_frame(tick, rate)));
     }
+    if let Some(ticks) = t.swoop(start_bar) {
+        // The bars before it swoop in, as a song's drops do.
+        let [from, to] = [ticks.start, ticks.end].map(|tick| chart.tempo.tick_to_frame(tick, rate));
+        let bars = ((ticks.end - ticks.start) / tutorial::BAR) as u32;
+        play.set_drops(std::iter::once(swoop::Drop { from, to, bars }));
+    }
     if t.starts_charged() {
         // The OVERDRIVE lesson: the blocks beat and the letter floats from the start.
         play.score.charge = pulsefire_core::score::CHARGE_NOTES;
@@ -2953,6 +2959,7 @@ mod tests {
     mod overdrive_lesson;
     mod tough_lesson;
     mod mix_boss;
+    mod mix_swoop;
     mod bosses;
     mod effects;
     mod blaster;

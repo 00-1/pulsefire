@@ -801,6 +801,13 @@ impl Tutorial {
         (!self.done() && self.stage() == Stage::Mix).then(|| mix_boss::ticks(start_bar, self.first))
     }
 
+    /// Ticks of the attempt starting at `start_bar` whose targets swoop in,
+    /// as in a song's drops: the MIX bars just before its boss
+    /// ([`mix_swoop`]).
+    pub fn swoop(&self, start_bar: u64) -> Option<std::ops::Range<u64>> {
+        (!self.done() && self.stage() == Stage::Mix).then(|| mix_swoop::ticks(start_bar, self.first))
+    }
+
     /// The attempt is over: what its judge says was missed, called just
     /// before [`Tutorial::finish`]. Only TOUGH uses it, to retry what
     /// slipped ([`tough`]); without it the retry eases plates and shards.
@@ -941,6 +948,8 @@ impl Tutorial {
 mod mix;
 #[path = "tutorial/mix_boss.rs"]
 mod mix_boss;
+#[path = "tutorial/mix_swoop.rs"]
+mod mix_swoop;
 #[path = "tutorial/mix_slug.rs"]
 mod mix_slug;
 #[path = "tutorial/mix_walls.rs"]
