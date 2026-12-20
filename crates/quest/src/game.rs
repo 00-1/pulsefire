@@ -480,12 +480,24 @@ pub fn spring_release(tau: f32) -> f32 {
     (-zw * tau).exp() * ((wd * tau).cos() + zw / wd * (wd * tau).sin())
 }
 
-/// A knock on one target's shell (`target` indexes `Judge::targets`).
+/// A knock on one target's shell (`target` indexes `Judge::targets`). It
+/// springs from song frame `f0` on [`Play::fight_clock`], so a pause holds
+/// the shell where it was knocked and a resume's count-in neither knocks it
+/// again nor lets it settle. `t0`, the display time, only tells knocks
+/// already seen from those of the frame being judged.
 #[derive(Clone, Copy, Debug)]
 struct Kick {
     target: usize,
     dir: [f32; 3],
     t0: f64,
+    f0: i64,
+}
+
+impl Kick {
+    /// Seconds since the knock at song clock `clock`.
+    fn age(&self, clock: i64, rate: u32) -> f32 {
+        (clock - self.f0) as f32 / rate as f32
+    }
 }
 
 /// The shell as seen at a song frame. Shield feedback uses the same
@@ -1147,7 +1159,7 @@ impl Play {
             if self.kicks.len() >= MAX_KICKS {
                 self.kicks.remove(0);
             }
-            self.kicks.push(Kick { target, dir, t0: t });
+            self.kicks.push(Kick { target, dir, t0: t, f0: self.fight_clock(frame) });
         }
         let to = a(ray.origin + ray.dir * end);
         if self.tracers.len() >= 16 {
@@ -1400,8 +1412,8 @@ impl Play {
         let t_now = t;
         self.tracers.retain(|tr| tr.age(t_now) < 1.0);
         self.particles.retain(|p| p.live(t_now));
-        self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         let (clock, rate) = (self.fight_clock(now), self.rate);
+        self.kicks.retain(|k| f64::from(k.age(clock, rate)) < KICK_SECS);
         self.clangs.retain(|c| c.live(clock, rate));
         self.plate_rings.retain(|r| r.age(clock, rate).is_some());
         self.sheds.retain(|s| s.at(clock, rate).is_some());
@@ -1509,16 +1521,18 @@ impl Play {
         self.fx.push(fx);
     }
 
-    /// Visual offset of target `i`'s shell at display time `t` (sum of its
-    /// spring kicks, capped at `KICK_CAP_M`). Drawing only: never judged.
-    pub fn shell_offset(&self, i: usize, t: f64) -> [f32; 3] {
-        Self::kick_offset(&self.kicks, i, t)
+    /// Visual offset of target `i`'s shell when song frame `frame` is drawn
+    /// (sum of its spring kicks, capped at `KICK_CAP_M`). Drawing only:
+    /// never judged.
+    pub fn shell_offset(&self, i: usize, frame: i64) -> [f32; 3] {
+        Self::kick_offset(&self.kicks, i, self.fight_clock(frame), self.rate)
     }
 
-    fn kick_offset(kicks: &[Kick], i: usize, t: f64) -> [f32; 3] {
+    /// The offset `kicks` give target `i` at song clock `clock`.
+    fn kick_offset(kicks: &[Kick], i: usize, clock: i64, rate: u32) -> [f32; 3] {
         let mut o = [0.0f32; 3];
         for k in kicks.iter().filter(|k| k.target == i) {
-            let x = KICK_M * spring_release((t - k.t0) as f32);
+            let x = KICK_M * spring_release(k.age(clock, rate));
             o = [o[0] + k.dir[0] * x, o[1] + k.dir[1] * x, o[2] + k.dir[2] * x];
         }
         let len = dot3(o, o).sqrt();
@@ -2122,7 +2136,7 @@ impl Play {
             if self.drawn_by_another(i, frame) {
                 continue;
             }
-            let Some(TargetView { pos: p, size, to_hit, near, vis }) = self.target_view(&tg, frame, live, || self.shell_offset(i, t)) else {
+            let Some(TargetView { pos: p, size, to_hit, near, vis }) = self.target_view(&tg, frame, live, || self.shell_offset(i, frame)) else {
                 continue;
             };
             let live = live * vis;
@@ -5894,7 +5908,7 @@ mod tests {
         let pose = aim_at(&live, i, f);
         live.shoot(f, Hand::Right, pose, 1.0, &mut Vec::new());
         live.update(f, 1.0, &mut Vec::new());
-        let kick = live.shell_offset(i, 1.0);
+        let kick = live.shell_offset(i, f);
         assert_ne!(kick, [0.0; 3]);
 
         for (ghost, calm) in [(true, false), (true, true), (false, false)] {
@@ -5905,7 +5919,7 @@ mod tests {
             assert_eq!(watch.outcomes(), live.outcomes());
             assert_eq!(watch.last_shot[0], f64::MIN);
             assert_eq!(watch.last_shot[1] == 1.0, ghost);
-            assert!((v(watch.shell_offset(i, 1.0)) - v(kick)).len() < 1e-5);
+            assert!((v(watch.shell_offset(i, f)) - v(kick)).len() < 1e-5);
             let mut scene = Scene::default();
             watch.build_scene(f, 1.01, 0.0, &[pose; 2], &mut scene);
             let arms = scene.lists[MeshId::Cube as usize].iter().filter(|c| c.scale[..3] == [STAR_M, 0.006, 0.006]);
@@ -5940,18 +5954,21 @@ mod tests {
         assert!((off - KICK_M).abs() < 1e-3, "kicked {off} m");
         // Pushed away from the ray (to -x here) and along the shot (away from the player).
         assert!(g[0] < centre[0] && g[2] < centre[2], "{g:?} vs {centre:?}");
-        // The judge's position is untouched, and the shell is home within ~100 ms.
+        // The judge's position is untouched, and the shell is home within
+        // ~100 ms of song time.
         assert_eq!(a(p.judge.position(&tg, f)), centre);
         scene.clear();
-        p.build_scene(f, 10.1, 0.0, &hands, &mut scene);
+        let later = f + RATE as i64 / 10;
+        let centre = a(p.judge.position(&tg, later));
+        p.build_scene(later, 10.1, 0.0, &hands, &mut scene);
         let g = nearest_gem(&scene, centre);
         assert!(((g[0] - centre[0]).powi(2) + (g[2] - centre[2]).powi(2)).sqrt() < 0.003);
         // Stacked kicks never exceed the cap.
         for k in 0..8 {
             p.shoot(f, hand, pose, 20.0 + k as f64 * 0.001, &mut cues);
         }
-        assert!(math::normalize(p.shell_offset(i, 20.008)).iter().all(|c| c.is_finite()));
-        let o = p.shell_offset(i, 20.008);
+        assert!(math::normalize(p.shell_offset(i, f)).iter().all(|c| c.is_finite()));
+        let o = p.shell_offset(i, f);
         assert!((o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt() <= KICK_CAP_M + 1e-5);
         // A shot straight through the shell still hits at hit time.
         let pose = aim_at(&p, i, tg.frame);
@@ -5959,6 +5976,50 @@ mod tests {
         p.update(tg.frame + 10, 21.0, &mut cues);
         assert_ne!(p.judge.state(i), TargetState::Pending);
         assert_eq!(p.score.miss, 0);
+    }
+
+    #[test]
+    fn a_pause_holds_a_knocked_shell_and_the_count_in_does_not_knock_it_again() {
+        let secs = |s: f64| (s * f64::from(RATE)) as i64;
+        let len = |o: [f32; 3]| dot3(o, o).sqrt();
+        let mut p = play();
+        let i = plain(&p, 0);
+        let tg = p.judge.targets()[i];
+        let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
+        // An early graze, 1.2 radii off the centre: knocked, never hit.
+        let f = tg.frame - RATE as i64 / 2;
+        let centre = a(p.judge.position(&tg, f));
+        let r = p.judge.radius * tg.radius_scale;
+        let origin = [0.0, 1.6, 0.0];
+        let aim = [centre[0] + 1.2 * r, centre[1], centre[2]];
+        let pose = HandPose { pos: origin, rot: math::quat_look([aim[0] - origin[0], aim[1] - origin[1], aim[2] - origin[2]]), valid: true };
+        p.shoot(f, hand, pose, 10.0, &mut Vec::new());
+        // Paused 20 ms into the spring, then thirty seconds of menu.
+        let paused = f + secs(0.02);
+        p.update(paused, 10.02, &mut Vec::new());
+        let held = p.shell_offset(i, paused);
+        assert!(len(held) > 0.2 * KICK_M && len(held) < KICK_M, "mid-spring: {held:?}");
+        p.update(paused, 40.0, &mut Vec::new());
+        assert_eq!(p.kicks.len(), 1, "thirty seconds paused keep it");
+        assert_eq!(p.shell_offset(i, paused), held, "and hold it");
+        // The count-in plays back up to the pause, from before the graze:
+        // drawn, the shell stays where the pause left it.
+        for back in [secs(0.4), secs(0.01), 1] {
+            p.update(paused - back, 41.0, &mut Vec::new());
+            assert_eq!(p.kicks.len(), 1, "{back} frames back it is kept");
+            let at = paused - back;
+            let mut scene = Scene::default();
+            p.build_scene(at, 41.0, 0.0, &[HandPose::default(); 2], &mut scene);
+            let home = a(p.judge.position(&tg, at));
+            let drawn = nearest_gem(&scene, home);
+            let off = [drawn[0] - home[0], drawn[1] - home[1], drawn[2] - home[2]];
+            assert!(len([off[0] - held[0], off[1] - held[1], off[2] - held[2]]) < 1e-4, "{back} frames back: drawn {off:?}, held {held:?}");
+        }
+        // Past the pause it springs home and is cleared in time.
+        assert!(len(p.shell_offset(i, paused + secs(0.15))) < 0.003);
+        p.update(f + secs(KICK_SECS + 0.01), 42.0, &mut Vec::new());
+        assert!(p.kicks.is_empty());
+        assert_eq!(p.judge.state(i), TargetState::Pending, "a graze is not a hit");
     }
 
     #[test]

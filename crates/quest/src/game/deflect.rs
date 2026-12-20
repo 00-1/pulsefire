@@ -134,7 +134,7 @@ impl Play {
                 {
                     return None;
                 }
-                let TargetView { pos, size, .. } = self.target_view(&tg, press.frame, live, || Self::kick_offset(prior, i, t))?;
+                let TargetView { pos, size, .. } = self.target_view(&tg, press.frame, live, || Self::kick_offset(prior, i, self.fight_clock(press.frame), self.rate))?;
                 let (c, face) = self.shield_pose(pos, size, side, rocked, i, self.fight_clock(press.frame));
                 struck(ray, c, face, size).map(|depth| (depth, size, i))
             })
@@ -332,7 +332,7 @@ mod tests {
             p.set_modifier(Modifier::Fade);
             let frame = p.judge.targets()[0].frame - p.judge.approach_frames() * 44 / 100;
             let home = plate(&p, frame);
-            p.kicks.push(Kick { target: 0, dir: [-1.0, 0.0, 0.0], t0: 9.995 });
+            p.kicks.push(Kick { target: 0, dir: [-1.0, 0.0, 0.0], t0: 9.995, f0: frame - i64::from(p.rate) / 200 });
             let steel = plate(&p, frame);
             assert_eq!(steel.pos == home.pos, calm);
             // Aim 2 cm inside each edge. Ignoring the previous kick misses

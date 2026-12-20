@@ -111,7 +111,7 @@ impl Play {
         let from = targets.partition_point(|g| g.frame < tg.frame);
         let Some(i) = targets[from..].iter().position(|g| g.id == tg.id && g.frame == tg.frame && g.sub == tg.sub).map(|k| from + k) else { return };
         let live = self.live_scale(t);
-        let Some(TargetView { pos, size, to_hit, vis, .. }) = self.target_view(tg, o.frame, live, || Self::kick_offset(&self.kicks, i, t)) else { return };
+        let Some(TargetView { pos, size, to_hit, vis, .. }) = self.target_view(tg, o.frame, live, || Self::kick_offset(&self.kicks, i, self.fight_clock(o.frame), self.rate)) else { return };
         let s = self.species(tg);
         let body = kind_colour(tg.kind, &self.view.hands);
         let face = self.face_head(pos);

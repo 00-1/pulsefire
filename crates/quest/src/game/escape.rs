@@ -124,7 +124,7 @@ impl Play {
             if tg.id != id || !creature || self.judge.state(i) != TargetState::Done(Judgement::Miss) {
                 continue;
             }
-            let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, t)) else { continue };
+            let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, self.fight_clock(o.frame), self.rate)) else { continue };
             let face = self.face_head(pos);
             // A guard's owner stands beside its weak spot.
             let pos = match tg.form {

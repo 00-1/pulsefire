@@ -97,7 +97,7 @@ impl Play {
         let Some(i) = targets.iter().position(|g| Some(g.id) == o.note_id && g.frame == o.target_frame) else { return };
         let tg = targets[i];
         let Form::Guard { side } = tg.form else { return };
-        let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, t)) else { return };
+        let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, self.fight_clock(o.frame), self.rate)) else { return };
         let face = self.face_head(pos);
         let c = deflect::centre(pos, face, size, side);
         let head = self.judge.arena.head;

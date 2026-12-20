@@ -71,7 +71,7 @@ impl Play {
                 if left == 0 || (self.judge.state(i) != TargetState::Pending && !taken_since) || (!taken_since && self.drawn_by_another(i, press.frame)) {
                     return None;
                 }
-                let TargetView { pos, size, .. } = self.target_view(&tg, press.frame, live, || Self::kick_offset(prior, i, t))?;
+                let TargetView { pos, size, .. } = self.target_view(&tg, press.frame, live, || Self::kick_offset(prior, i, self.fight_clock(press.frame), self.rate))?;
                 let oc = [pos[0] - origin[0], pos[1] - origin[1], pos[2] - origin[2]];
                 let along = dot3(oc, dir);
                 let miss2 = dot3(oc, oc) - along * along;

@@ -195,7 +195,7 @@ mod tests {
             let at = if seen { v(p.seen_at(&tg, f)) } else { p.judge.position(&tg, f) };
             let origin = p.judge.arena.head;
             p.trace_shot(f, Hand::Right, Ray { origin, dir: (at - origin).norm() }, 1.0);
-            p.shell_offset(0, 1.0).iter().any(|x| *x != 0.0)
+            p.shell_offset(0, f).iter().any(|x| *x != 0.0)
         };
         assert!(shoot(true));
         assert!(!shoot(false));

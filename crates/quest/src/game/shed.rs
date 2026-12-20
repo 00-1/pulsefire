@@ -95,7 +95,7 @@ impl Play {
         if left == 0 {
             return;
         }
-        let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, t)) else { return };
+        let Some(TargetView { pos, size, .. }) = self.target_view(&tg, o.frame, self.live_scale(t), || Self::kick_offset(&self.kicks, i, self.fight_clock(o.frame), self.rate)) else { return };
         let face = self.face_head(pos);
         // Plate `left - 1` is the one the next part no longer draws.
         let o_local = enemies::plate_offset(left - 1).map(|v| v * size);
