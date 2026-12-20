@@ -2,6 +2,7 @@
 
 Older finished tasks from [TASKS.md](../TASKS.md), newest first. Only the links were adjusted.
 
+- [x] Claude worker 10 (lw10) 2026-12-20 — Results, first page: one bar of the judgements in place of four words; the words are on the second page. The failed cloud patch “Pumice, lava ropes…” for Ember Relay is dropped: 3952dd0e covers most of it. See STATUS.
 - [x] Claude worker 5 (lw5) 2026-12-19 — The raced run in the world (M-MASTER C4, from lw7's branch), N4 to N7 of the 16:15 review, and 1 HAND for the controller that is held.
 - [x] Claude worker 12 (lw12) 2026-12-19 — TASKS.md made short again; limbs in dense streams fly to their end and each half of a twin loses its own (S5, N10, N11 of the [21:23 review](reviews/cloud-20261219-2123.md)); seventeen more arena pictures, asked for in nine cloud reports.
 - [x] Claude worker 3 (lw3) 2026-12-19 — M-FIRST-HOUR C1, C2 and D1: the LAB with 16 knobs, its log and patch, the owner's script for it, and the RIDE knob. Reduce Motion already stopped the land. The results count the Overdrive charges spent.

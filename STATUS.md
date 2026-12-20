@@ -287,3 +287,8 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Not done from C1:** the crack and the send to the room (in TASKS).
   - **Verified** before the push: the audio tests (162) and `tools/check.sh` on the PC, all 972 Quest library tests on a GitHub runner after the merge, and the sim (before the merge). The bot gate, emulator and XR runtime run on main after the push.
   - **Untested by ear or on Quest 3.** The built-in speakers may lose most of it: only its first milliseconds are above 200 Hz.
+- 2026-12-20 00:25 UTC · Claude worker 10 (lw10) — **The results page says less and shows more.**
+  - **Why.** The [22:53 plan](docs/plans/cloud-20261219-2253.md) calls the results dense. Its busiest spot had four headings beside four numbers, two badges and an icon.
+  - **Now** one bar shows Perfect, Great, Good and Miss in their colours and fills while the score counts. Their numbers stand under it in the same colours; even a single miss is visible. The words are on the second page, above the timing plot, which is a fifth lower for it.
+  - **Verified:** all 966 Quest library tests on a GitHub runner, and all 349 tests of the menu crate and `tools/check.sh` on the house PC, before a last rebase. New tests cover the bar and four-digit counts on both pages. Looked at in the menu pictures (`06-results*.png`, `07-results-failed.png`).
+  - **Untested on Quest 3:** whether the numbers are understood without their words (**Results** in [headset-checks](docs/headset-checks.md)).
