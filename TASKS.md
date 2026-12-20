@@ -125,6 +125,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] progression: after only Easy DAILY clears, even S+ ones, `daily_level` (`game/src/menu/daily.rs`) offers Easy forever. Consider stepping up one level after an S on an unfamiliar song. ([report](docs/cloud/sim-20261220-0045.md))
+- [ ] Owner: DAILY ONE LIFE is nearly unwinnable for a player at about 90 % (8 of 9 lost on Easy), so it breaks a streak about every 5 days. Is that intended (GAME_DESIGN §7)? ([report](docs/cloud/sim-20261220-0045.md))
+- [ ] docs lane: add the two GAME_DESIGN.md lines above (§7 blasters, Tour). ([report](docs/cloud/progression-20261220-0023.md))
+- [ ] Owner on headset: do HELIX's rings block the view down the barrel (`MODELS[6]`, `quest/src/blaster.rs`)? ([report](docs/cloud/progression-20261220-0023.md))
 - [ ] docs lane: in GAME_DESIGN §2, the Boss paragraph: after "It follows the song clock, so a pause holds it and WATCH shows the same." add "So does all the fight does to it (flash, stagger, ringing plates, falling plates, turn and sink): through a resume's count-in it waits as the pause left it and goes on past that point." ([report](docs/cloud/enemies2-20261220-0050.md))
 - [ ] docs lane: GAME_DESIGN §2, Burst row: add "; while it waits, a surge runs from the head down the line of mites on each beat, each tipping along the line towards the next, then straightening for its own beat (`quest/src/game/surge.rs`)". ([report](docs/cloud/enemies1-20261220-0023.md))
 - [ ] Owner, at the headset: in a dense drop, check that the surging burst shows the sweep's direction and never blurs where a mite is aimed. Tune `SURGE` and `RIPPLE_BEATS` in `game/surge.rs`. ([report](docs/cloud/enemies1-20261220-0023.md))
