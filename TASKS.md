@@ -128,6 +128,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `(44, "lookout-rest"), (172, "lookout-drop")` to the `"second-wind"` bank row in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261220-0122.md))
+- [ ] docs lane: add to GAME_DESIGN "Words fade in steps": "The boss's hit flash, its ringing steel and its fallen plates go out in the flat shares of `torn_tone`: the whitening a dither ahead of the glow, odd plates a dither ahead of even ones." ([report](docs/cloud/dither-20261220-0126.md))
 - [ ] lane docs: GAME_DESIGN §10 or OWNER_HEADSET_PASS A4/A5 can say that `headset_log.py` judges whole runs from `perf song` as well as the per-second lines. ([report](docs/cloud/emulator-20261220-0140.md))
 - [ ] Redo cloud patch "GAME_DESIGN takes six pending lines: signature moments on Normal and Easy, burst hand-off, 64-beat hold limit, MIX after" (lane docs, any worker): it did not land (conflict: Applying: Docs: GAME_DESIGN takes six pending lines from other lanes: Normal and Easy signature moments, a lone Easy run at its tip, burst hand-off, t). `git fetch origin refs/cloud-failed/docs-dAiRiM7X && git cherry-pick 9830a81a3c..FETCH_HEAD`
 - [ ] docs lane: add the §7 lesson 6 TOUGH sentence above. ([report](docs/cloud/tutorial-20261220-0215.md))
