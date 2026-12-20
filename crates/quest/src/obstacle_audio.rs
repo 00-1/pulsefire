@@ -44,7 +44,7 @@ pub(crate) fn cues<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item
     let gunships = play.pending_obstacles().iter().filter(|o| o.is_slug()).flat_map(move |o| {
         let (fired, pan) = (o.fired(rate), crate::obstacles::pan(o));
         let aim = FrameEvent { patch: Patch::Sfx(Sfx::Gunship(Gunship::Gather)), vel: GATHER_GAIN, ..FrameEvent::gunship(fired - gather, pan) };
-        [FrameEvent::gunship(fired - before, pan), aim]
+        [FrameEvent { var: engine_tone(play.view.theme), ..FrameEvent::gunship(fired - before, pan) }, aim]
     });
     warnings(song, play).chain(rushes(play)).chain(gunships)
 }
@@ -61,6 +61,29 @@ fn rushes(play: &Play) -> impl Iterator<Item = FrameEvent> + '_ {
         var: if o.kind == Kind::Beam { 1.0 } else { 0.0 },
         ..FrameEvent::gunship(o.frame - len, crate::obstacles::pan(o))
     })
+}
+
+/// How the gunship's engine and its break sound in each biome
+/// (`catalogue::theme`, as drawn): -1 airy and soft where the land is sea,
+/// snow or open downs, +1 gritty and hard over furnaces, coils and steel
+/// (`Gunship::tone_variant`). Timing and level stay the same everywhere; the
+/// eye's whine is the same gunship's in every biome.
+pub(crate) fn engine_tone(theme: u8) -> f32 {
+    match theme {
+        1 => -0.4,  // Glasswork: clean, glassy.
+        2 => 1.0,   // Ember Relay: blast furnaces.
+        3 => -0.6,  // Static Bloom: meadow.
+        4 => -0.3,  // Lantern Drift: rice terraces.
+        5 => 0.7,   // Copper Circuit: coils and a substation.
+        6 => -1.0,  // Undertow: under the sea.
+        7 => 0.9,   // Parallax Engine: steel plates and railway machines.
+        8 => -0.15, // Moth Parade: a lamp-lit bandstand.
+        9 => -0.8,  // Salt Radio: snow.
+        10 => -0.7, // Second Wind: windy downs.
+        11 => 0.4,  // Night Courier: city blocks.
+        12 => 0.3,  // Tin Carousel: tin and brass.
+        _ => 0.0,   // The moor, as designed.
+    }
 }
 
 /// Under the engine's 0.6: it is a warning of the shot, not a feature.
@@ -218,5 +241,40 @@ mod tests {
         assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Whoosh)));
         assert_eq!(play.judge.obstacles().current(), Some(&wall));
         assert_eq!(warnings(&song, &play).collect::<Vec<_>>(), original[1..]);
+    }
+
+    #[test]
+    fn the_gunship_sounds_soft_over_sea_and_snow_and_hard_over_furnaces_and_steel() {
+        use pulsefire_game::catalogue::theme;
+        let tone = |id| engine_tone(theme(id));
+        for spec in pulsefire_audio::song::CATALOGUE {
+            assert!((-1.0..=1.0).contains(&tone(spec.id)), "{}", spec.id);
+        }
+        assert_eq!(tone("first-light"), 0.0, "the moor is the sound as designed");
+        for id in ["ember-relay", "copper-circuit", "parallax-engine"] {
+            assert!(tone(id) >= 0.7, "{id}");
+        }
+        for id in ["undertow", "salt-radio", "second-wind"] {
+            assert!(tone(id) <= -0.7, "{id}");
+        }
+        // Most biomes are told apart.
+        let mut all: Vec<i32> = (0..=12).map(|t| (engine_tone(t) * 100.0) as i32).collect();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 13);
+
+        // Each engine coming in carries its biome; the eye's whine does not.
+        let rate = 48_000;
+        let song = Prepared::build(find("moth-parade").unwrap(), rate);
+        let mut play = Play::with_arena(song.chart(Difficulty::Hard), rate, Arena { obstacles: Level::Full, ..Arena::default() });
+        for id in ["undertow", "first-light", "ember-relay"] {
+            play.view.theme = theme(id);
+            let engines: Vec<_> = cues(&song, &play).filter(|e| matches!(e.patch, Patch::Sfx(Sfx::Gunship(_)))).collect();
+            assert!(engines.len() >= 4, "{id}");
+            for e in engines {
+                let want = if e.patch == Patch::Sfx(Sfx::Gunship(Gunship::Swoop)) { tone(id) } else { 0.0 };
+                assert_eq!(e.var, want, "{id} {e:?}");
+            }
+        }
     }
 }

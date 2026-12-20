@@ -30,6 +30,19 @@ const GATHER_SECS: f32 = 0.42;
 const LEAVE_SECS: f32 = 0.4;
 
 impl Gunship {
+    /// A feedback command's variant carrying a biome's `tone` for the
+    /// engine and the break: -1 airy and soft (sea, snow, open downs),
+    /// 0 as designed, +1 gritty and hard (furnace, steel). The scheduled
+    /// engine carries it in its event's `var` instead.
+    pub fn tone_variant(tone: f32) -> u32 {
+        (tone.clamp(-1.0, 1.0) * 1000.0).round() as i32 as u32
+    }
+
+    /// The tone back from [`Self::tone_variant`]; 0 is the designed sound.
+    pub(crate) fn tone_of(variant: u32) -> f32 {
+        (variant as i32 as f32 / 1000.0).clamp(-1.0, 1.0)
+    }
+
     pub(super) fn length_secs(self) -> f32 {
         match self {
             Self::Swoop => 0.9,
@@ -48,9 +61,10 @@ impl Voice {
                 // a low-pass that stays below the hits, with air around them.
                 let x = (t / self.len).min(1.0);
                 let f = 150.0 * (1.3 * (x / 0.7).min(1.0)).exp2();
-                let raw = tri(adv(&mut self.ph[0], f, dt)) + tri(adv(&mut self.ph[1], f * 1.07, dt));
+                let raw = self.rotors(f, dt);
                 let air = self.noise.next() * 0.35;
-                let dark = onepole(&mut self.lp, raw * 0.5 + air, 500.0 + 500.0 * x, dt);
+                let corner = (500.0 + 500.0 * x) * self.bright();
+                let dark = onepole(&mut self.lp, raw + air, corner, dt);
                 let swell = (x / 0.65).min(1.0).powi(2) * ((1.0 - x) / 0.35).min(1.0);
                 dark * swell * self.vel * 0.5
             }
@@ -70,9 +84,10 @@ impl Voice {
                 // an octave as it goes, under a low-pass that closes.
                 let x = (t / self.len).min(1.0);
                 let f = 370.0 * (-1.6 * x).exp2();
-                let raw = tri(adv(&mut self.ph[0], f, dt)) + tri(adv(&mut self.ph[1], f * 1.07, dt));
+                let raw = self.rotors(f, dt);
                 let air = self.noise.next() * 0.35;
-                let dark = onepole(&mut self.lp, raw * 0.5 + air, 1000.0 - 750.0 * x, dt);
+                let corner = (1000.0 - 750.0 * x) * self.bright();
+                let dark = onepole(&mut self.lp, raw + air, corner, dt);
                 let fade = (t / 0.015).min(1.0) * (1.0 - x).powi(2);
                 dark * fade * self.vel * 0.5
             }
@@ -84,10 +99,34 @@ impl Voice {
                     return 0.0;
                 }
                 let thud = sine(adv(&mut self.ph[0], 70.0 + 110.0 * decay(t, 0.05), dt)) * decay(t, 0.12);
-                let rubble = onepole(&mut self.lp, n, 250.0 + 1400.0 * decay(t, 0.06), dt) * decay(t, 0.14);
+                let corner = (250.0 + 1400.0 * decay(t, 0.06)) * self.bright();
+                let rubble = onepole(&mut self.lp, n, corner, dt) * decay(t, 0.14);
                 (thud * 0.6 + rubble * 1.1) * (t / 0.004).min(1.0) * self.vel * 0.5
             }
         }
+    }
+
+    /// The biome's tone ([`Gunship::tone_variant`]), whichever way it came.
+    fn tone(&self) -> f32 {
+        self.var.clamp(-1.0, 1.0)
+    }
+
+    /// The engine's two rotors a little apart, at half level. In a gritty
+    /// biome they sit further apart, so they beat rougher, and are pushed
+    /// towards a squared-off edge; in an airy one closer, so they hum smoother.
+    fn rotors(&mut self, f: f32, dt: f32) -> f32 {
+        let (grit, airy) = (self.tone().max(0.0), (-self.tone()).max(0.0));
+        let apart = 1.07 + 0.05 * grit - 0.04 * airy;
+        let raw = tri(adv(&mut self.ph[0], f, dt)) + tri(adv(&mut self.ph[1], f * apart, dt));
+        // Squared off by a hard clip, at about the level it had.
+        let hard = (raw * 3.0).clamp(-2.0, 2.0) * 0.55;
+        (raw + (hard - raw) * grit) * 0.5
+    }
+
+    /// Low-pass corners scale with the tone: darker where airy, harder where
+    /// gritty, an octave apart from end to end.
+    fn bright(&self) -> f32 {
+        (0.5 * self.tone()).exp2()
     }
 }
 
@@ -96,8 +135,12 @@ mod tests {
     use super::*;
 
     fn render(what: Gunship) -> Vec<f32> {
+        render_toned(what, 0.0)
+    }
+
+    fn render_toned(what: Gunship, tone: f32) -> Vec<f32> {
         let mut v = Voice::default();
-        v.start(Patch::Sfx(Sfx::Gunship(what)), 0.0, 1.0, 0.0, 0.0, 0.0, 1);
+        v.start(Patch::Sfx(Sfx::Gunship(what)), 0.0, 1.0, 0.0, 0.0, tone, 1);
         let mut buf = vec![0.0f32; 2 * 48_000];
         v.render_add(&mut buf, 1.0 / 48_000.0);
         buf.chunks(2).map(|f| f[0]).collect()
@@ -160,5 +203,49 @@ mod tests {
         assert!(crossings(&leave, 0.02, 0.1) > 1.3 * crossings(&leave, 0.25, 0.35));
         let swoop = render(Gunship::Swoop);
         assert!(level(&leave, 0.0, 0.1) < level(&swoop, 0.5, 0.6));
+    }
+
+    #[test]
+    fn the_biome_tone_goes_from_airy_to_gritty_at_about_the_same_level() {
+        let level = |x: &[f32], (from, to): (f32, f32)| {
+            let x = &x[(from * 48_000.0) as usize..(to * 48_000.0) as usize];
+            (x.iter().map(|s| s * s).sum::<f32>() / x.len() as f32).sqrt()
+        };
+        // Brightness: how sharply the signal turns from one sample to the next.
+        let edge = |x: &[f32], (from, to): (f32, f32)| {
+            let d: Vec<f32> = x[(from * 48_000.0) as usize..(to * 48_000.0) as usize].windows(3).map(|w| w[2] - 2.0 * w[1] + w[0]).collect();
+            level(&d, (0.0, (d.len() - 1) as f32 / 48_000.0)) / level(x, (from, to))
+        };
+        for (what, span) in [(Gunship::Swoop, (0.4, 0.75)), (Gunship::Leave, (0.02, 0.3)), (Gunship::Boom, (BOOM_AFTER, 0.3))] {
+            let neutral = render(what);
+            let tones = [-1.0, -0.5, 0.0, 0.5, 1.0].map(|t| render_toned(what, t));
+            // Brighter and harder at every step from the sea to the furnace.
+            for w in tones.windows(2) {
+                assert!(edge(&w[1], span) > 1.05 * edge(&w[0], span), "{what:?}: {} -> {}", edge(&w[0], span), edge(&w[1], span));
+            }
+            // Still the same warning in the mix: no biome makes it stand out
+            // or vanish, and 0 is the sound as designed.
+            for (t, x) in [-1.0, -0.5, 0.0, 0.5, 1.0].iter().zip(&tones) {
+                let k = level(x, span) / level(&neutral, span);
+                assert!((0.8..1.25).contains(&k), "{what:?} at tone {t}: {k}");
+            }
+            assert_eq!(tones[2], neutral);
+        }
+        // The engine's timing is the biome's no matter: still silent after its length.
+        for t in [-1.0, 1.0] {
+            let leave = render_toned(Gunship::Leave, t);
+            assert!(leave[(LEAVE_SECS * 48_000.0) as usize + 48..].iter().all(|&s| s == 0.0));
+            assert!(leave[..24].iter().all(|s| s.abs() < 0.01));
+        }
+    }
+
+    #[test]
+    fn a_tone_survives_its_trip_through_a_feedback_variant() {
+        for t in [-1.0, -0.35, 0.0, 0.4, 1.0] {
+            assert!((Gunship::tone_of(Gunship::tone_variant(t)) - t).abs() < 1e-3);
+        }
+        assert_eq!(Gunship::tone_of(0), 0.0, "an untoned command sounds as designed");
+        assert_eq!(Gunship::tone_of(Gunship::tone_variant(7.0)), 1.0);
+        assert_eq!(Gunship::tone_of(Gunship::tone_variant(-7.0)), -1.0);
     }
 }

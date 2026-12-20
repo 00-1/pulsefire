@@ -24,9 +24,10 @@ impl Play {
             return;
         }
         let out = (obstacles::gunner::OUT_SECS * rate as f32) as i64;
+        let tone = Gunship::tone_variant(crate::obstacle_audio::engine_tone(self.view.theme));
         let turning = self.pending_obstacles().iter().filter(|o| o.is_slug() && (from + 1..=frame).contains(&(o.frame - out)));
         for o in turning {
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Gunship(Gunship::Leave), pan: obstacles::pan(o), gain: LEAVE_GAIN, variant: o.frame as u32 }));
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Gunship(Gunship::Leave), pan: obstacles::pan(o), gain: LEAVE_GAIN, variant: tone }));
         }
     }
 }
@@ -60,6 +61,7 @@ mod tests {
     #[test]
     fn each_gunship_is_heard_turning_away_once_on_its_side_and_is_gone_before_its_slug_lands() {
         let (mut p, slugs) = play();
+        p.view.theme = pulsefire_game::catalogue::theme("undertow");
         let o = slugs[0];
         let out = (obstacles::gunner::OUT_SECS * RATE as f32) as i64;
         let len = (Sfx::Gunship(Gunship::Leave).length_secs() * RATE as f32) as i64;
@@ -74,6 +76,7 @@ mod tests {
         }
         let [s] = leaves(&cues)[..] else { panic!("one turn expected: {cues:?}") };
         assert_eq!(s.pan, obstacles::pan(&o));
+        assert_eq!(s.variant, Gunship::tone_variant(-1.0), "under the sea it sounds soft");
         assert!(s.gain < 0.45, "under the engine and the whine");
         // As it starts its turn, and quiet again before the slug arrives.
         let at = heard.unwrap();
@@ -90,6 +93,7 @@ mod tests {
     #[test]
     fn a_gunship_already_broken_by_the_shot_does_not_turn_away() {
         let (mut p, slugs) = play();
+        p.view.theme = pulsefire_game::catalogue::theme("ember-relay");
         let o = slugs[0];
         let out = (obstacles::gunner::OUT_SECS * RATE as f32) as i64;
         let free = |p: &Play, f: i64| !p.judge.targets().iter().any(|t| (t.frame - f).abs() < 8_000);
@@ -100,7 +104,9 @@ mod tests {
         let dir = Arena::default().head + o.slug_at(shot, RATE).unwrap() - muzzle;
         p.feed(Input { frame: shot, hand: Hand::Right, kind: InputKind::Press, ray: Ray { origin: muzzle, dir } }, 1.01, &mut cues);
         p.update(shot, 1.01, &mut cues);
-        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Gunship(Gunship::Boom))), "it broke");
+        // Over the furnaces it breaks hard.
+        let hard = Gunship::tone_variant(1.0);
+        assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Gunship(Gunship::Boom) && s.variant == hard)), "it broke: {cues:?}");
         cues.clear();
         for f in (shot..o.frame).step_by(STEP as usize) {
             p.gunships_turning(f, &mut cues);

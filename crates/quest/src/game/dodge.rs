@@ -104,7 +104,8 @@ impl Play {
         let fired = self.judge.obstacles().list().iter().find(|w| w.is_slug() && w.frame == o.target_frame).copied();
         let gunner = fired.and_then(|w| obstacles::gunner::burst(&w, &self.view, o.frame, self.rate, self.judge.arena.head, &mut self.particles, MAX_PARTICLES, t));
         if let Some(pos) = gunner {
-            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Gunship(Gunship::Boom), pan: self.listener.pan(v(pos)), gain: 1.0, variant: 0 }));
+            let tone = Gunship::tone_variant(crate::obstacle_audio::engine_tone(self.view.theme));
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Gunship(Gunship::Boom), pan: self.listener.pan(v(pos)), gain: 1.0, variant: tone }));
             self.push_fx(Fx { kind: FxKind::Shock { radius: 2.2, secs: 0.28 }, pos, t0: t, colour: [0.4, 0.2, 0.16] });
         }
     }

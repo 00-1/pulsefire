@@ -932,6 +932,7 @@ impl Mixer {
             Sfx::Clang => (c.variant == Sfx::BIG_CLANG) as u8 as f32,
             Sfx::Metronome => (c.variant == 1) as u8 as f32,
             Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
+            Sfx::Gunship(_) => Gunship::tone_of(c.variant),
             _ => var,
         };
         let pan = if self.controls.placed() && space::placed(c.sfx) {
@@ -1602,6 +1603,23 @@ mod tests {
             assert!(pcm[2 * (downbeat - 480)..].iter().all(|x| x.abs() < 1e-6));
         }
         assert!(play(192, true).iter().all(|&x| x == 0.0));
+    }
+
+    #[test]
+    fn a_gunship_command_carries_its_biome_tone_to_the_voice() {
+        let play = |tone: f32| {
+            let q = Arc::new(SfxQueue::new());
+            q.push(SfxCmd { sfx: Sfx::Gunship(Gunship::Leave), pan: 0.0, gain: 0.35, variant: Gunship::tone_variant(tone) });
+            render_all(&mut Mixer::new(48_000, q), 9_600, 192).chunks(2).map(|f| f[0]).collect::<Vec<f32>>()
+        };
+        // How sharply it turns, against how loud it is: the gritty one is harder.
+        let edge = |x: &[f32]| {
+            let turn: f32 = x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).powi(2)).sum();
+            (turn / x.iter().map(|s| s * s).sum::<f32>()).sqrt()
+        };
+        let (airy, plain, gritty) = (play(-1.0), play(0.0), play(1.0));
+        assert!(plain.iter().any(|s| s.abs() > 0.001));
+        assert!(edge(&airy) < edge(&plain) && edge(&plain) < edge(&gritty), "{} {} {}", edge(&airy), edge(&plain), edge(&gritty));
     }
 
     #[test]
