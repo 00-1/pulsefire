@@ -437,3 +437,6 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **The red [CI run](https://github.com/00-1/pulsefire/actions/runs/50566901365) explained.** Moth Parade's new pluck reply (ceeddda2) and the x4 arpeggio together covered hits by 3.2 dB above 2 kHz, where the limit is 3. The arpeggio is 2 dB softer in that song: 2.8 dB.
   - **Verified** before a last rebase, on GitHub runners: the workspace tests, [all Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50564979395) and the sim; `tools/check.sh` on the PC. The Android and emulator workflows run on main after the push.
   - **Untested by ear or on Quest 3** (**Touch** in [headset-checks](docs/headset-checks.md)). The `sim-out` WAV files are enough to judge it.
+
+- **CI red on main** ([CI](https://github.com/00-1/pulsefire/actions/runs/50567489912)) after cloud patch(es) 31b03275 "Starfish, worm casts, brain coral and wreck jars on Undertow's sea bed", efb34447 "Menus: the stick pushed out past  or  flips the song". Not proven to be the cause; not reverted.
+- **CI red on main** ([CI](https://github.com/00-1/pulsefire/actions/runs/50567494714)) after cloud patch(es) 17d5a1b7 "sim: clears table at OBSTACLES LOW, the default". Not proven to be the cause; not reverted.
