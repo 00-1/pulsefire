@@ -48,3 +48,21 @@ fn a_perfect_run_that_keeps_the_charge_does_not_pass() {
     assert!(!passed);
     assert_eq!(spent, 0);
 }
+
+/// The full tutorial with every lesson run out of tries, nothing pressed.
+fn mix_after(mut t: Tutorial) -> Tutorial {
+    let idle = pulsefire_core::score::ScoreState::new(Difficulty::Easy, true);
+    while t.stage() != Stage::Mix {
+        t.finish(&idle, 0.0);
+    }
+    t
+}
+
+#[test]
+fn the_mix_after_a_kept_charge_starts_with_one_and_the_first_launch_without() {
+    let arena = Arena::default();
+    let full = super::super::lesson(&mix_after(Tutorial::new(true)), 40, 48_000, arena);
+    assert!(full.score.charged(), "OVERDRIVE ran out holding its charge");
+    let first = super::super::lesson(&mix_after(Tutorial::first(true)), 40, 48_000, arena);
+    assert!(!first.score.charged(), "the first launch never taught OVERDRIVE");
+}

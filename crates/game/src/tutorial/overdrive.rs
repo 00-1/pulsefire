@@ -4,6 +4,11 @@
 //! hands them one: the gold blocks beat on both guns and the button's letter
 //! floats over each (`quest/src/game/overdrive.rs`). Pressing A or X and
 //! shooting on is the whole lesson. No words, no demo.
+//!
+//! A player whose last try still held the charge gets one more at the
+//! start of MIX: the blocks beat and the letter floats there
+//! too, and a press now pays double on the run's mixed targets. MIX notes,
+//! judging and its always-pass rule stay the same.
 
 use pulsefire_core::chart::{Chart, Difficulty, NoteKind};
 use pulsefire_core::score::{multiplier_for, ScoreState, CHARGE_NOTES};
@@ -167,6 +172,93 @@ mod tests {
         (s.perfect, s.miss) = (5, 5);
         assert_eq!(t.finish(&s, 0.0), Verdict::Retry);
         assert_eq!(t.chart(2).notes, full.notes);
+    }
+
+    /// The full tutorial up to MIX, every other lesson passed, OVERDRIVE
+    /// ending on the `tries` given (its last one passing or running out).
+    fn to_mix(hand: Option<Hand>, tries: &[ScoreState]) -> Tutorial {
+        let mut t = Tutorial::new(true);
+        if let Some(h) = hand {
+            t = t.one_handed(h);
+        }
+        let mut tries = tries.iter();
+        while t.stage() != Stage::Mix {
+            if t.stage() == Stage::Overdrive {
+                assert!(t.starts_charged());
+                let v = t.finish(tries.next().expect("a try for each attempt"), 0.0);
+                assert!(v != Verdict::Retry || t.stage() == Stage::Overdrive);
+                continue;
+            }
+            let c = t.chart(1);
+            let mut s = ScoreState::new(c.difficulty, true);
+            for o in Judge::new(&c, 48_000, Arena::default()).perfect_outcomes() {
+                s.apply(&o);
+            }
+            s.obstacles_passed = if t.stage() == Stage::Slug { 2 } else { 3 };
+            assert_eq!(t.finish(&s, 0.0), Verdict::Passed, "{:?}", t.stage());
+        }
+        assert!(tries.next().is_none(), "every try was played");
+        t
+    }
+
+    #[test]
+    fn a_charge_kept_to_the_last_try_comes_back_in_the_mix() {
+        let kept = play(None);
+        let mut missed = play(Some(2 * 128_000 + 64_000));
+        (missed.perfect, missed.miss) = (5, 5);
+        let pressed = play(Some(2 * 128_000 + 64_000));
+        for hand in [None, Some(Hand::Left), Some(Hand::Right)] {
+            let clean = to_mix(hand, std::slice::from_ref(&pressed));
+            assert!(!clean.starts_charged(), "{hand:?}: a passed lesson leaves MIX as it was");
+            // Ran out, the last try never pressed: whatever the ones before did.
+            for tries in [[kept.clone(), kept.clone(), kept.clone()], [missed.clone(), missed.clone(), kept.clone()]] {
+                let t = to_mix(hand, &tries);
+                assert!(t.starts_charged(), "{hand:?}");
+                // The same run: notes, obstacles and the pass rule.
+                assert_eq!(t.chart(9).notes, clean.chart(9).notes, "{hand:?}");
+                assert_eq!(t.obstacles(9, 48_000, false), clean.obstacles(9, 48_000, false));
+                let mut idle = ScoreState::new(Difficulty::Easy, true);
+                idle.charge = CHARGE_NOTES;
+                assert_eq!(t.clone().finish(&idle, 0.0), Verdict::Done);
+            }
+            // Ran out having pressed on the last try: the button is known.
+            for tries in [[missed.clone(), missed.clone(), missed.clone()], [kept.clone(), kept.clone(), missed.clone()]] {
+                assert!(!to_mix(hand, &tries).starts_charged(), "{hand:?}");
+            }
+            // A pass after a kept charge.
+            assert!(!to_mix(hand, &[kept.clone(), pressed.clone()]).starts_charged(), "{hand:?}");
+        }
+        // The first launch has no OVERDRIVE and its MIX no charge.
+        let mut first = Tutorial::first(true);
+        let idle = ScoreState::new(Difficulty::Easy, true);
+        while first.stage() != Stage::Mix {
+            first.finish(&idle, 0.0);
+        }
+        assert!(!first.starts_charged());
+    }
+
+    #[test]
+    fn a_press_in_the_mix_pays_double_on_its_targets() {
+        let t = to_mix(None, &[play(None), play(None), play(None)]);
+        let c = t.chart(9);
+        let judge = Judge::new(&c, 48_000, Arena::default());
+        let run = |press: Option<i64>| {
+            let mut s = ScoreState::new(c.difficulty, true);
+            s.charge = CHARGE_NOTES;
+            let mut outs = judge.perfect_outcomes();
+            if let Some(f) = press {
+                outs.insert(0, press_at(f));
+            }
+            for o in &outs {
+                s.apply(o);
+            }
+            s
+        };
+        // Pressed half a bar in, before the second shot.
+        let (kept, spent) = (run(None), run(Some(9 * 128_000 + 64_000)));
+        assert_eq!((kept.overdrives, spent.overdrives), (0, 1));
+        assert!(spent.score > kept.score, "{} vs {}", spent.score, kept.score);
+        assert_eq!(spent.perfect, kept.perfect);
     }
 
     #[test]

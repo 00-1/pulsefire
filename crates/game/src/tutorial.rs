@@ -531,7 +531,8 @@ pub struct Tutorial {
     isolate_dodges: bool,
     /// The last SLUG attempt was hit: slower slugs ([`slug`]).
     slow_slugs: bool,
-    /// The last OVERDRIVE attempt kept its charge: a bar to look first.
+    /// The last OVERDRIVE attempt kept its charge: a bar to look first,
+    /// and a charge in MIX if that was the last try.
     charge_kept: bool,
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
@@ -620,9 +621,16 @@ impl Tutorial {
     pub fn done(&self) -> bool {
         self.stage >= self.stages.len()
     }
-    /// The current attempt starts with a full Overdrive charge.
+    /// The current attempt starts with a full Overdrive charge: the
+    /// OVERDRIVE lesson, and MIX after its last try kept the charge
+    /// ([`overdrive`]).
     pub fn starts_charged(&self) -> bool {
-        !self.done() && self.stage() == Stage::Overdrive
+        !self.done()
+            && match self.stage() {
+                Stage::Overdrive => true,
+                Stage::Mix => self.ran_out(Stage::Overdrive) && self.charge_kept,
+                _ => false,
+            }
     }
 
     /// `lesson` was played and ran out of tries. Matched by lesson: solo
@@ -803,6 +811,9 @@ impl Tutorial {
         } else {
             Verdict::Retry
         };
+        if stage == Stage::Overdrive && v != Verdict::Passed {
+            self.charge_kept = score.overdrives == 0;
+        }
         if v == Verdict::Retry {
             if stage == Stage::Holds {
                 self.hold_drill = if score.ticks_held == 0 { HoldDrill::Sustain } else { HoldDrill::Turn };
@@ -815,9 +826,6 @@ impl Tutorial {
             }
             if stage == Stage::Slug {
                 self.slow_slugs = score.obstacles_hit > 0;
-            }
-            if stage == Stage::Overdrive {
-                self.charge_kept = score.overdrives == 0;
             }
             self.tries += 1;
         } else {
