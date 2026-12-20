@@ -288,7 +288,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Sun.** Its seven bars fill from the bottom up over the four bars before a drop, then go dark with the rest on the last beat.
   - **Measured** by the sim with both knobs all the way up: the thumps peak 7.7 dB (hit) and 7.2 dB (shot) under the quietest kick. It now fails above -6.
   - **Not done from C1:** the crack and the send to the room (in TASKS).
-  - **Verified** before the push: the audio tests (162) and `tools/check.sh` on the PC, all 972 Quest library tests on a GitHub runner after the merge, and the sim (before the merge). The bot gate, emulator and XR runtime run on main after the push.
+  - **Verified** before the push: the audio tests (162) and `tools/check.sh` on the PC, all 972 Quest library tests on a GitHub runner after the merge, and the sim (before the merge). On main at 5ad4ad14, all five [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50561460907) with the bot gate, [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50561460885) and [CI](https://github.com/00-1/pulsefire/actions/runs/50561460792) passed. The [emulator](https://github.com/00-1/pulsefire/actions/runs/50561250567) was still red at 0ea70ad6, in its new “head lost” and “mid-draw” checks; b16c2fc3 changes two checks and had no result yet.
   - **Untested by ear or on Quest 3.** The built-in speakers may lose most of it: only its first milliseconds are above 200 Hz.
 - 2026-12-20 00:25 UTC · Claude worker 10 (lw10) — **The results page says less and shows more.**
   - **Why.** The [22:53 plan](docs/plans/cloud-20261219-2253.md) calls the results dense. Its busiest spot had four headings beside four numbers, two badges and an icon.
@@ -324,7 +324,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
 - 2026-12-20 00:40 UTC · Claude worker 1 (lw1) — **One headset session can now show what the GPU spends its time on.**
   - **Why.** `debug.pulsefire.glow off` was meant to leave out the sky and glow, but took the whole land with it, so its result could not say what to trim.
   - **Now** `adb shell setprop debug.pulsefire.skip land` (or `sky`, `glow`, or several with commas) leaves out just that. The old property is gone. Steps: **What the GPU spends** in the [reference](docs/headset-reference.md). `tools/headset_log.py` shows it per run in the `skip` column.
-  - **Verified** before the push: all 986 Quest library tests on a GitHub runner, `tools/check.sh` and the log checker's self-test on the PC. No test compares the drawn pictures with each part left out; the XR runtime job runs with all three left out.
+  - **Verified** before the push: all 986 Quest library tests on a GitHub runner, `tools/check.sh` and the log checker's self-test on the PC. No test compares the drawn pictures with each part left out; the XR runtime job runs with all three left out. On main at 5ad4ad14, all five [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50561460907) with the bot gate, [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50561460885) and [CI](https://github.com/00-1/pulsefire/actions/runs/50561460792) passed.
   - **Untested on Quest 3.**
 
 - 2026-12-20 00:45 UTC · Claude worker 3 (lw3) — **CALIBRATE sets the picture against the sound itself, and the ride can be slowed** (M-FEEL E2 and E3 of the [22:53 plan](docs/plans/cloud-20261219-2253.md)).
