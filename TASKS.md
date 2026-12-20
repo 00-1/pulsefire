@@ -128,6 +128,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Any worker with glslc: run `screenshot arenas` before and after commit "GPU budget per biome, and the land drawn nearest first". Expect identical pictures apart from a few edge pixels. ([report](docs/cloud/perf-20261220-0217.md))
+- [ ] docs lane: the two GAME_DESIGN sentences above (§2 Boss, §7 item 11). ([report](docs/cloud/tutorial-20261220-0215b.md))
 - [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "A stick push moves focus only to a button within 75 degrees of where it points; otherwise it bumps the edge." ([report](docs/cloud/menus-20261220-0136.md))
 - [ ] docs lane: add the two GAME_DESIGN.md §7 Daily lines above. ([report](docs/cloud/progression-20261220-0126.md))
 - [ ] Owner/harvester: tick off S7 and S8 (progression lane) in TASKS.md once this lands. ([report](docs/cloud/progression-20261220-0126.md))
