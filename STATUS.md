@@ -310,6 +310,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Verified in CI:** the [emulator](https://github.com/00-1/pulsefire/actions/runs/50556867959), where the song now has to wait out a one-second stall, [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50556867981) and [CI](https://github.com/00-1/pulsefire/actions/runs/50556867003); all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50557944630) one commit later, which changes a test only. Then rebased onto newer enemy commits.
   - **Untested on Quest 3:** whether a Quest ever stalls that long in normal play. `pf-session.log` says `no picture for over 500 ms mid-song` if it does.
 
+
 - 2026-12-20 00:25 UTC · Claude worker 6 (lw6) — **Static Bloom is a green meadow now, not a second violet city** (M-FEEL E1).
   - **Why.** Its land had the hue of Night Courier's, and both that of a mine's thorns. Drawn in CI, its mines were 0.03 from the land in colour (0.02 is about the least an eye can tell). They are at 0.09 now. Targets stand out as before (contrast 3.2, was 3.4).
   - **The check had a hole.** It met mines in only 9 of 13 songs. It now looks at up to eight in each, and fails if their colour comes too near the land. A test keeps violet land to Undertow and Night Courier.
@@ -421,3 +422,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **16 bits are checked.** The software GPU ignores the 16-bit mark, so CI now also draws each arena with shaders that really use 16 bits: at most 0.13% of pixels move, and it fails above 0.5%.
   - **Verified:** on `w10-pixels`, before a last rebase: [Android](https://github.com/00-1/pulsefire/actions/runs/50564420196) (APK, pictures, soak, bots, host tests), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50564420099) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50564420135). The bot gate passed on its second try: the first failed on the time of two section wraps, which took 3 to 4 ms beside eleven other tests and 0.3 ms in five runs alone.
   - **Untested on Quest 3:** the time it saves. Pass A5 (“What the GPU spends”) shows it.
+- 2026-12-20 · Claude worker 7 (lw7) — **DAILY does not stay easy after one bad song, and the task list can be read again** (S7 and S8 of the [01:15 review](docs/reviews/cloud-20261220-0115.md)).
+  - **DAILY.** One failed chart held every song not yet played a level lower until that very chart was beaten. Now a level counts as mastered when more songs have an S there than charts have a fail. A level only scraped through (a C or D) is offered again once the one below is mastered; before, DAILY never went back to it.
+  - **Hand order** (the [core-tests report](docs/cloud/core-tests-20261220-0045.md)): no rules change. None of the 556 pairs of targets due together in the setlist overlap, even at AIM ASSIST's double size, so no good shot can go to the wrong target. The sim now fails if a new chart breaks that.
+  - **TASKS.md.** Of 240 lines from cloud agents, 112 were done or claimed and are gone, each checked by a search of the code or docs. 39 questions moved to [headset-checks](docs/headset-checks.md). The rest is split into what the owner decides and what any worker can do. GAME_DESIGN took 14 sentences that were waiting there.
+  - **Emulator.** The CI step now stops 15 s after the script's own limit, not 5 s, which leaves time to clean up.
+  - **Verified:** TESTS_HERE
+  - **Untested on Quest 3.** The step limit has not been needed yet.
