@@ -43,7 +43,7 @@ impl Play {
                 self.heads.push(frame, Input::head(frame, h).ray);
             }
         }
-        self.heads.drain_to(now - self.judge.windows.late_grace, Hand::Left, InputKind::Head, &mut self.pending);
+        self.heads.drain_to(now.saturating_sub(self.judge.windows.late_grace), Hand::Left, InputKind::Head, &mut self.pending);
         if self.dodge.closes().is_some_and(|end| frame > end) {
             let tracked = self.dodge.tracked_clear().is_some();
             if let Some((o, hit)) = self.dodge.close() {

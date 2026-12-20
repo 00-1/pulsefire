@@ -674,7 +674,7 @@ impl Judge {
     /// judgement past the frame an empty poll would settle.
     pub fn dodge_sync(&self, now: i64, display_done: bool) -> Option<Input> {
         let frame = self.obstacles.closes()?;
-        if self.arena.rules < DODGE_SYNC_RULES || now - self.windows.late_grace < frame {
+        if self.arena.rules < DODGE_SYNC_RULES || now.saturating_sub(self.windows.late_grace) < frame {
             return None;
         }
         let kind = match (self.waiting_for_head, display_done) {
