@@ -128,6 +128,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] docs lane: add the two GAME_DESIGN.md §7 Daily changes above. ([report](docs/cloud/progression-20261220-0046.md))
+- [ ] Harvester/owner: this closes the "progression: after only Easy DAILY clears…" line in TASKS.md (From cloud agents). ([report](docs/cloud/progression-20261220-0046.md))
+- [ ] Owner: close the TASKS line "Profile (low priority, review #11 remainder) … trailing fields" — `tails` already covers it. ([report](docs/cloud/profile-20261220-0046.md))
 - [ ] Owner on headset: lean past a wall and duck a beam. Does the rush tell you when without covering the hits, and is it too loud in a drop? The level is `RUSH_GAIN` (0.4) in `quest/src/obstacle_audio.rs`. ([report](docs/cloud/gunship-audio-20261220-0038.md))
 - [ ] Holders of `sim/src/mix.rs`: add a `("obstacle rush", Sfx::Rush, 0.4)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0038.md))
 - [ ] docs lane: GAME_DESIGN §8 / Obstacles: "In the last beat a wall or beam is heard closing in, from the side it blocks, ending as it reaches you; a beam's buzz climbs into its overhead whoosh." ([report](docs/cloud/gunship-audio-20261220-0038.md))
