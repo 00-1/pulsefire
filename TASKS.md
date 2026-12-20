@@ -130,6 +130,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner/harvester: tick off the TASKS line "lw7 or owner: `Judge::dodge_sync` should use `now.saturating_sub(late_grace)`". This patch does it, in both core and `quest/src/game/dodge.rs`. ([report](docs/cloud/core-tests-20261220-0215.md))
+- [ ] Docs lane: in GAME_DESIGN §5, after the burst hand-off sentence, add: "An uncoloured tap in a jack goes to the other hand the same way, when that hand has rested and can reach it and its next shot." ([report](docs/cloud/charts-20261220-0215.md))
 - [ ] Owner on headset: walk into a wall in Ember Relay and in Undertow, and stay standing under a beam. Can you hear what hit you under the crunch, and is the crunch still the main sound? The level is `SMASH_GAIN` (0.45) in `quest/src/game/dodge.rs`. ([report](docs/cloud/gunship-audio-20261220-0147.md))
 - [ ] songs lane / owner: CI is red because the sim's "music level off target: moth-parade" check fails (probably ceeddda2, the Moth Parade pluck), not because of the obstacle audio patches. ([report](docs/cloud/gunship-audio-20261220-0147.md))
 - [ ] Holders of `sim/src/mix.rs`: add a `("obstacle smash", Sfx::Smash, 0.45)` row to FEEDBACK. docs lane, GAME_DESIGN §8 / Obstacles: "A wall or beam that hits you breaks under the crunch: a wall comes apart and a beam's buzz shorts out, in the biome's tone." ([report](docs/cloud/gunship-audio-20261220-0147.md))
