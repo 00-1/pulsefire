@@ -42,9 +42,10 @@ mod tests {
             let b = (p.tick / BAR) as usize;
             let step = p.tick % BAR / S16;
             assert!(!onset(p.tick, &[spec.lead, spec.bass, Instr::Kick, Instr::Clap, Instr::Snare]), "descant at step {step} of bar {b} starts with the hook, bass or drums");
-            // The lead is holding a note through it.
+            // The hook holds a note through it, on the lead or the voice that
+            // answers for it (`hook`).
             assert!(
-                song.events.iter().any(|e| e.instr == spec.lead && e.vel > 0.5 && e.tick < p.tick && p.tick < e.tick + e.len),
+                song.events.iter().any(|e| e.instr == spec.lead && e.salience >= 1 && e.tick < p.tick && p.tick < e.tick + e.len),
                 "bar {b} step {step}: no hook note held"
             );
             // A chord tone, above the hook's register.
