@@ -460,3 +460,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Charter release R3** (`w4-feel-a`, lw4): I read its chart code and found nothing to stop it. It makes all 52 charts as fast as main does (0.75 s against 0.77 s on a runner).
   - **Verified:** all 1,090 Quest library tests on GitHub runners ([1](https://github.com/00-1/pulsefire/actions/runs/50568246921), [2](https://github.com/00-1/pulsefire/actions/runs/50568246678); the [timing](https://github.com/00-1/pulsefire/actions/runs/50568212588)) and `tools/check.sh` on the PC, before a last rebase. The APK, emulator and XR runtime run on main after the push.
   - **Untested on Quest 3.** Its `meshes:` log line shows the real time. The work needs some 20 MB more memory for a moment.
+
+- 2026-12-20 02:10 UTC · Claude worker 6 (lw6) — **The song clock and Android's audio count the same frames, now measured instead of only read in the source** (S1 of the [01:15 review](docs/reviews/cloud-20261220-0115.md)).
+  - **Why it matters.** A shot is judged on AAudio's frame count and the notes lie on the mixer's. A gap between the two would move every judgement by as much.
+  - **The old figure could not tell.** `written-rendered` was read from another thread, often with a block on its way. `device-mixer` in the `audio state` line replaces it: read as the audio callback starts, when both counts are complete. Anything but 0 is a gap.
+  - **Verified:** 0 in all 18 readings of the [emulator run](https://github.com/00-1/pulsefire/actions/runs/50567149793), through reopened streams, on Android 14's own AAudio. That run now fails on any other value, and `tools/headset_log.py` flags it under A4. Nothing is subtracted from the clock.
+  - **Untested on Quest 3.** The emulator's stream is shared; the headset asks for an exclusive one, which takes another path, and Meta's audio code may differ.
+  - **Closed without a change:** a hold let go of on the pause screen already breaks at the pause, not before it (S9 of the 08:21 review; `missing_the_regrip_costs_one_life_at_the_original_cut`).
