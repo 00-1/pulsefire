@@ -5,7 +5,8 @@
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
 //! Second Wind's lighthouse and jetty (`harbour`) and tower mill whose sails
 //! open in drops (`mill`), Salt Radio's relay mast
-//! (`relay`), Moth Parade's great lamp with its moths (`lamp`), Parallax
+//! (`relay`), Moth Parade's great lamp with its moths (`lamp`) and bandstand
+//! whose lamps and valance light in drops (`bandstand`), Parallax
 //! Engine's signal box and bracket signal (`signal`) and pithead whose cages
 //! pass each other in drops (`pithead`), Undertow's wreck with its
 //! bow dragged down (`wreck`),
@@ -23,6 +24,7 @@
 use super::*;
 
 mod abbey;
+mod bandstand;
 mod carousel;
 mod coaster;
 mod city;
@@ -72,6 +74,7 @@ enum Gate {
 #[derive(Clone, Copy, PartialEq)]
 enum Side {
     Abbey,
+    Bandstand,
     Crystal,
     Forge,
     Garden,
@@ -120,7 +123,7 @@ fn sides(theme: usize) -> [Side; 3] {
         5 => [Substation; 3],
         6 => [Wreck, Stack, Tower],
         7 => [Signal, Tower, Pithead],
-        8 => [Lamp, Tower, Temple],
+        8 => [Lamp, Bandstand, Temple],
         9 => [Relay, Viaduct, Stack],
         10 => [Mill, Lighthouse, Viaduct],
         11 => [Clock, Gasholder, Flats],
@@ -157,6 +160,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Substation => x * side >= substation::BANK,
         Side::Relay => relay::taken(x, z, side),
         Side::Lamp => lamp::taken(x, z, side),
+        Side::Bandstand => bandstand::taken(x, z, side),
         Side::Mill => mill::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
         Side::Pithead => pithead::taken(x, z, side),
@@ -321,6 +325,7 @@ impl Faces {
             Side::Lighthouse => self.lighthouse(piece, side),
             Side::Relay => self.relay(piece, side),
             Side::Lamp => self.lamp(piece, side),
+            Side::Bandstand => self.bandstand(piece, side),
             Side::Mill => self.mill(piece, side),
             Side::Signal => self.signal(piece, side),
             Side::Pithead => self.pithead(piece, side),

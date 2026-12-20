@@ -115,6 +115,8 @@ Compare `kinds-parallax-engine-lift.png` 125 ms before the shot with `kinds-para
 
 ## Moth Parade
 
+An iron [bandstand](../crates/quest/src/terrain/structures/bandstand.rs) stands on the right bank where the ruined keep was, across the way from the great lamp: a stone plinth on a pale step, eight slender pale columns with a low rail, a stepped dark roof with a valance under its eaves and a lantern on top. At rest the lantern and two eave lamps burn and the valance is pale; in a drop the band has struck up: every eave lamp burns, the valance is lit and the lantern grows. It stands beyond the field, at the right of the view.
+
 [Four moths](../crates/quest/src/enemies/parade.rs) fly through the night wood. The luna trails two tails. The hawk moth folds its striped wings into a triangle. The plume moth spreads a narrow fringe on either side. The Atlas moth wears steel plates below its eyes and has a hook at each wingtip.
 
 The luna, plume and Atlas [follow the shuffle](research/astra4-20261219-1152.md). Their wings lift and sweep back through the long eighth, then return in half the time. The giant Atlas in the last drop takes two beats per stroke. Reduce Motion holds the wings level.
