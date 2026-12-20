@@ -8,7 +8,7 @@
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
 //! lanterns in the paddies, daisies in the
 //! meadow, cinders, basalt stubs, iron ingots, lengths of chain, tipped
-//! crucibles and ash heaps by the lava, glass clusters, chips, split
+//! crucibles, ash heaps, lava ropes and fumaroles by the lava, glass clusters, chips, split
 //! geodes, broken panes, scree, cracks and glass veins on the canyon floor, shells, urchins, anemones and sand
 //! ripples on the sea bed, heather and fallen dressed stones on the moor).
 //! Each is under a metre, stays inside its column of ground and keeps clear of
@@ -148,6 +148,10 @@ enum Bit {
     Crucible,
     /// A low heap of pale ash in two steps.
     Ash,
+    /// Lava ropes: three low folds across the way where the crust set.
+    Ropes,
+    /// A fumarole: a ring of rock round a dark throat, its far lip higher.
+    Fumarole,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -179,8 +183,9 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Static Bloom: a meadow, light, as its garden already fills the view.
         3 => (&[(Daisy, 3.0), (Mound, 1.5), (Stone, 1.0)], 0.03),
         // Ember Relay: cooled slag and broken columns on the black rock.
-        // Nothing new is lit: no more light in a drop before C17.
-        2 => (&[(Stub, 3.0), (Cinder, 2.0), (Stone, 1.5), (Ingot, 1.2), (Ash, 1.2), (Chain, 1.0), (Mound, 1.0), (Crucible, 0.8)], FORGE_SHARE),
+        // Nothing new is lit: no more light in a drop before C17. The lava's
+        // own shapes, ropes and fumaroles, are dark: no more pale by the field.
+        2 => (&[(Stub, 2.5), (Cinder, 2.0), (Ingot, 1.2), (Ash, 1.2), (Ropes, 1.2), (Stone, 1.0), (Chain, 1.0), (Mound, 1.0), (Crucible, 0.8), (Fumarole, 0.8)], FORGE_SHARE),
         // Glasswork: glass grown and broken on the canyon's rock floor.
         // Nothing new is lit: no more light in a drop before C17.
         1 => (&[(Cluster, 3.0), (Chips, 2.0), (Stone, 1.5), (Scree, 1.5), (Mound, 1.5), (Shard, 1.2), (Fissure, 1.2), (Pane, 1.0), (Vein, 1.0), (Geode, 0.7)], CANYON_SHARE),
@@ -229,8 +234,10 @@ const MESA_SHARE: f32 = 0.055;
 /// Share of Ember Relay's level columns that get something. The black rock
 /// had stubs, cinders and stones only, and room in the budget (41.5k vertices
 /// in view before the forge's leavings, 43.9k after: under Tin Carousel's
-/// 44.9k, so the most any biome draws does not rise).
-const FORGE_SHARE: f32 = 0.1;
+/// 44.9k, so the most any biome draws does not rise). The ropes and
+/// fumaroles cost more than stubs: 0.1 with them drew 44.7k, so 0.095 keeps
+/// the biome at 43.9k.
+const FORGE_SHARE: f32 = 0.095;
 
 /// Night Courier's cars run in these lanes (`terrain::movers`): nothing there.
 fn in_lane(theme: usize, x: f32) -> bool {
@@ -364,6 +371,8 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Chain => [0.1, 0.45],
         Bit::Crucible => [0.22, 0.44],
         Bit::Ash => [0.3, 0.26],
+        Bit::Ropes => [0.42, 0.32],
+        Bit::Fumarole => [0.32, 0.32],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -799,6 +808,20 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             let w = 0.44 + 0.14 * r(3);
             f.block([x, y + 0.06, z], [w, 0.12, w * 0.85], Mat::Pale);
             f.block([x + 0.04, y + 0.16, z - 0.03], [w * 0.5, 0.08, w * 0.45], Mat::Pale);
+        }
+        Bit::Ropes => {
+            // Each fold a little lower than the one behind it, bowed to one side.
+            let s = if r(3) < 0.5 { -1.0 } else { 1.0 };
+            for (k, dz) in [-0.22f32, 0.0, 0.22].into_iter().enumerate() {
+                let h = 0.12 - 0.025 * k as f32;
+                f.block([x + 0.05 * s * (1.0 - k as f32), y + h / 2.0, z + dz], [0.76, h, 0.12], Mat::Dark);
+            }
+        }
+        Bit::Fumarole => {
+            // The ring, the dark throat inside it, and its far lip built up.
+            f.block([x, y + 0.08, z], [0.6, 0.16, 0.6], Mat::Rock);
+            f.block([x, y + 0.161, z], [0.32, 0.02, 0.32], Mat::Dark);
+            f.block([x + 0.1 * (r(3) - 0.5), y + 0.2, z - 0.22], [0.34, 0.08, 0.14], Mat::Rock);
         }
         Bit::Mound => unreachable!(),
     }
