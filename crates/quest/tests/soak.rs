@@ -239,6 +239,11 @@ const CYCLES: usize = 5;
 /// restart or section wrap (judge, replay and effect buffers). The chart hash
 /// used to format the whole chart into heap strings there (~700).
 const SPIKE_LIMIT: u64 = 120;
+/// CPU time of a play frame in a release build, median and p99 (us), in the
+/// quietest cycle: about twice the slowest GitHub runner's. Six runs on
+/// 20 December 2026 took 9 to 13 and 17 to 26, so this does not trip on a
+/// slow runner, only on work that does not belong in every frame.
+const FRAME_US: [u64; 2] = [26, 52];
 /// Allowed heap growth between the end of the second cycle and the end of the last.
 const GROWTH_LIMIT: i64 = 256 * 1024;
 
@@ -433,6 +438,7 @@ fn twenty_minute_session_keeps_the_heap_flat() {
 
     let mut live = Vec::new();
     let mut p99s = Vec::new();
+    let mut quietest = [u64::MAX; 2];
     let mut worst = 0;
     let mut sim_frames = 0u64;
     let mut steady_frames = 0usize;
@@ -453,6 +459,9 @@ fn twenty_minute_session_keeps_the_heap_flat() {
         let bad = f.steady_allocating();
         if !bad.is_empty() {
             steady_bad.push((c, bad.len(), bad.iter().take(8).copied().collect::<Vec<_>>()));
+        }
+        for (q, p) in quietest.iter_mut().zip([0.5, 0.99]) {
+            *q = (*q).min(Frames::pct(&f.ns, p) / 1000);
         }
         println!(
             "soak cycle {c}: {} steady frames, {} allocating (max {}); {} transition frames (run built or screen changed)",
@@ -490,6 +499,10 @@ fn twenty_minute_session_keeps_the_heap_flat() {
     );
     assert!(p99s.iter().all(|&p| p == 0), "allocations in steady play: p99 per cycle {p99s:?} (run with PULSEFIRE_ALLOC_SITES=1 for the call sites)");
     assert!(worst <= SPIKE_LIMIT, "worst play frame made {worst} allocations (limit {SPIKE_LIMIT}; PULSEFIRE_ALLOC_SITES=1 shows the sites)");
+    println!("soak: quietest cycle's frame us p50 {} p99 {} (limits {FRAME_US:?})", quietest[0], quietest[1]);
+    if !cfg!(debug_assertions) {
+        assert!(quietest.iter().zip(FRAME_US).all(|(&q, most)| q <= most), "a play frame costs {quietest:?} us of CPU (p50, p99), over {FRAME_US:?}: something new in App::frame is slow");
+    }
     let growth = live[CYCLES - 1] - live[1];
     println!("soak: heap growth after the warm-up cycles {:.1} KiB (limit {} KiB)", growth as f64 / 1024.0, GROWTH_LIMIT / 1024);
     assert!(growth <= GROWTH_LIMIT, "heap grows by {growth} bytes over {} cycles: {live:?}", CYCLES - 2);
