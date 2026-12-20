@@ -121,10 +121,11 @@ impl TempoMap {
         add(s.num, s.den, dn, dd)
     }
 
-    /// Song frame of `tick` at `rate` Hz, rounded once to nearest.
+    /// Song frame of `tick` at `rate` Hz, rounded once to nearest. A tick
+    /// too far for an `i64` frame gives `i64::MAX`, never a wrapped one.
     pub fn tick_to_frame(&self, tick: u64, rate: u32) -> i64 {
         let (n, d) = self.seconds_exact(tick);
-        round_div(n * i128::from(rate), d) as i64
+        round_div(n * i128::from(rate), d).min(i128::from(i64::MAX)) as i64
     }
 
     pub fn tick_to_seconds(&self, tick: u64) -> f64 {
@@ -156,6 +157,12 @@ impl TempoMap {
     /// whole beat, and everywhere while the tempo holds still.
     pub fn even_beat_at_seconds(&self, secs: f64) -> f64 {
         let beat = self.beat_at_seconds(secs);
+        // From the first whole beat after the last change the tempo holds,
+        // however far on (a wild clock stamp, or infinity).
+        let last = self.segs.last().map_or(0, |s| s.tick);
+        if beat >= last.div_ceil(u64::from(PPQ)) as f64 {
+            return beat;
+        }
         // The count-in runs at the first beat's pace.
         let whole = beat.max(0.0) as u64;
         let (from, to) = (whole * u64::from(PPQ), (whole + 1) * u64::from(PPQ));
