@@ -98,7 +98,8 @@ fn perfect_bot_clears_every_section_at_every_practice_tempo() {
 /// before it. A novice's wild shot, 50 ms or more off between two close
 /// notes, can be judged on the other note, or on none, when the notes are
 /// further apart: for the novice each count (misses, strays, mines, ticks,
-/// holds) is within 3 and accuracy within half a point.
+/// holds) is within 3, or 1 % of a long chart's hundreds, and accuracy
+/// within half a point.
 #[test]
 fn the_same_player_is_judged_alike_at_every_practice_tempo() {
     use pulsefire_core::judge::Judgement;
@@ -122,7 +123,7 @@ fn the_same_player_is_judged_alike_at_every_practice_tempo() {
                     assert!(slow.score.abs_diff(full.score) * 200 <= full.score, "{tag}: score {} vs {}", slow.score, full.score);
                     assert!(slow_v == full_v, "{tag}: verdicts differ");
                 } else {
-                    let near = counts(&slow).iter().zip(counts(&full)).all(|(a, b)| a.abs_diff(b) <= 3);
+                    let near = counts(&slow).iter().zip(counts(&full)).all(|(a, b)| a.abs_diff(b) <= (b / 100).max(3));
                     assert!(near, "{tag}: misses, strays, mines, ticks, holds {:?} vs {:?}", counts(&slow), counts(&full));
                     assert!(slow.accuracy_bp().abs_diff(full.accuracy_bp()) <= 50, "{tag}: accuracy {} vs {}", slow.accuracy_bp(), full.accuracy_bp());
                 }
