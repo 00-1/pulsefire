@@ -14,7 +14,7 @@ fn effects_and_readouts_never_change_a_verdict() {
         }
         let mut d = Driver::new(profile);
         // Loose enough for every grade.
-        d.style = BotStyle { jitter_ms: 28.0, jitter_max_ms: 70.0, ..BotStyle::human(7) };
+        d.style = BotStyle { jitter_ms: 34.0, jitter_max_ms: 110.0, ..BotStyle::human(7) };
         d.idle(5);
         d.press(Act::Play);
         let mut tries = 0;

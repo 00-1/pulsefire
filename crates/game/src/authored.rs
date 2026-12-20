@@ -138,7 +138,8 @@ fn dropped_obstacle(c: &Chart) -> Option<u64> {
 /// The `obstacle` lines of `c` the game leaves out at `level`, in order.
 fn unplayed(c: &Chart, seated: bool, level: Level) -> impl Iterator<Item = u64> + '_ {
     let j = Judge::new(c, CHECK_RATE, Arena { seated, obstacles: level, ..Arena::default() });
-    let played: Vec<i64> = j.obstacles().list().iter().map(|o| o.frame).collect();
+    // A slug the game adds itself may come on the beat of a line left out.
+    let played: Vec<i64> = j.obstacles().list().iter().filter(|o| !o.is_slug()).map(|o| o.frame).collect();
     c.obstacles.iter().map(|&(t, _)| t).filter(move |&t| !played.contains(&c.tempo.tick_to_frame(t, CHECK_RATE)))
 }
 
@@ -272,15 +273,15 @@ mod tests {
         }
     }
 
-    /// 1 HAND and LOW (the 16:15 review's gap). Parallax Engine Expert with
+    /// 1 HAND and LOW (the 16:15 review's gap). Glasswork Expert with
     /// every wall and beam the game itself would place standing: under 1
-    /// HAND some of them hide a target that moved in, so the gate refuses
-    /// the file until those lines go. What it accepts then plays every line
+    /// HAND one of them hides a target that moved in, so the gate refuses
+    /// the file until that line goes. What it accepts then plays every line
     /// one-handed on both sides, standing and seated, and LOW plays every
     /// second one of them, the first included, at LOW's spacing.
     #[test]
     fn placed_obstacles_hold_under_one_hand_and_low_keeps_a_spaced_subset() {
-        let spec = CATALOGUE.iter().find(|s| s.id == "parallax-engine").unwrap();
+        let spec = CATALOGUE.iter().find(|s| s.id == "glasswork").unwrap();
         let s = Song::generate(*spec);
         let d = Difficulty::Expert;
         let mut c = s.chart(d);

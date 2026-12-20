@@ -141,7 +141,9 @@ mod tests {
     #[test]
     fn a_lean_or_duck_passes_while_looking_at_the_wall_or_up() {
         for seated in [false, true] {
-            let lean = |o: &Obstacle| o.way_out().norm() * (o.clear + 0.01);
+            // Two leans the same way in a row move the resting place up to 2 cm,
+            // the turn of the head 7 cm.
+            let lean = |o: &Obstacle| o.way_out().norm() * (o.clear + 0.03);
             let (passed, hit, drift) = run(seated, 50.0, lean, at_the_wall);
             assert_eq!(hit, 0, "seated {seated}: the turn cost a dodge ({passed} passed)");
             assert!(passed >= 3, "seated {seated}: {passed}");

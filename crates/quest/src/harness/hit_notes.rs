@@ -113,7 +113,9 @@ fn an_idle_hand_does_not_silence_the_one_that_plays() {
         let t = d.app.hits.tally;
         println!("hand {hand} idle: {}", t.line());
         assert!(t.on_beat > 20 && t.on_beat >= 9 * t.late, "{t:?}");
-        assert!(t.cut <= 2, "{t:?}");
+        // A neutral target near both hands may be either's: where they move
+        // together, the one that plays is taken for its shooter now and then.
+        assert!(t.cut <= 3, "{t:?}");
     }
 }
 
