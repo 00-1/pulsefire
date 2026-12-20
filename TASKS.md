@@ -130,6 +130,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner by ear (pass F1): is Ember Relay's drop counter-line heard over the hook, or lost? Change the velocities in `audio/src/song/ember.rs` (`LINE`), or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0105.md))
+- [ ] docs lane: in GAME_DESIGN §2, Armoured and Shielded rows: add "A pause holds a falling plate or shield, and a resume's count-in does not drop it again." ([report](docs/cloud/enemies2-20261220-0130.md))
+- [ ] Owner on headset (Moth Parade): do the pale cut faces of the stumps near the field catch the eye like targets? If so, use `Mat::Rock` for the face in `Bit::Stump` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261220-0046.md))
 - [ ] Owner/harvester: tick off the five "docs lane:" lines (132, 134, 135, 141, 142) and the docs "Redo cloud patch" line in TASKS.md. ([report](docs/cloud/docs-20261220-0046.md))
 - [ ] Redo cloud patch "GAME_DESIGN: five pending lines from other lanes (HELIX, boss resume, burst surge, MIX, BACK focus)" (lane docs, any worker): it did not land (conflict: Applying: Docs: GAME_DESIGN takes five pending lines from other lanes: HELIX blaster and its tour goal, the boss waiting through a resume, the burst s). `git fetch origin refs/cloud-failed/docs-ZfUep9G3 && git cherry-pick 0ea70ad6cc..FETCH_HEAD`
 - [ ] Owner: with AIM ASSIST, a good player (about 90 % on Hard) clears every Expert song with health on, against 4 of 12 without it, and still gets crowns and medals blocked. Is that the intended strength (GAME_DESIGN §7 Accessibility)? ([report](docs/cloud/sim-20261220-0115.md))
