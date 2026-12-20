@@ -240,10 +240,10 @@ const CYCLES: usize = 5;
 /// used to format the whole chart into heap strings there (~700).
 const SPIKE_LIMIT: u64 = 120;
 /// CPU time of a play frame in a release build, median and p99 (us), in the
-/// quietest cycle: about twice the slowest GitHub runner's. Six runs on
-/// 20 December 2026 took 9 to 13 and 17 to 26, so this does not trip on a
-/// slow runner, only on work that does not belong in every frame.
-const FRAME_US: [u64; 2] = [26, 52];
+/// quietest cycle: twice the slowest GitHub runner's. Seven runs on 20
+/// December 2026 took 9 to 17 and 17 to 32, so this does not trip on a slow
+/// runner, only on work that does not belong in every frame.
+const FRAME_US: [u64; 2] = [34, 64];
 /// Allowed heap growth between the end of the second cycle and the end of the last.
 const GROWTH_LIMIT: i64 = 256 * 1024;
 
