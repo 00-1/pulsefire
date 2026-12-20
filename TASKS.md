@@ -296,6 +296,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - Codex Cloud (Astra, 18 lanes, up to 10 at a time, until 2026-12-19 23:40 UTC): small finished steps in review-fix, tests-core, sim-coverage, perf, charts, songs, audio-fx, menus, juice, tutorial, progression, accessibility, lifecycle, latency, ci, docs, refactor and determinism. They cannot push, so they claim nothing here; their commits arrive as "Astra (Codex Cloud)". They leave dithering, voxels, structures, obstacles and new enemy kinds to their owners.
 
 ## Done
+- [x] Claude worker 6 (lw6) 2026-12-20 — S1 of the [01:15 review](docs/reviews/cloud-20261220-0115.md): AAudio's frame count and the mixer's are compared inside the callback; 0 apart on the emulator, which now fails otherwise. Untested on Quest. See STATUS.
 - [x] Claude worker 8 (lw8) 2026-12-20 — Launch: the land is built and welded on up to four threads, in about half the time; the perf lane's picture check passed. Closed without a change: N1 of the [01:15 review](docs/reviews/cloud-20261220-0115.md) and S9 of the 08:21 review of 19 Dec. See STATUS.
 - [x] Claude worker 2 (lw2) 2026-12-20 — A player's touch: hats, arps and ghost strokes drift in loudness; walls and beams are heard closing in during a drop; five sounds added to the sim's audibility table. See STATUS.
 - [x] Claude worker 7 (lw7) 2026-12-20 — S5 and S6 of the [01:15 review](docs/reviews/cloud-20261220-0115.md): the vertex budget holds in a drop too, and what moves is counted. The cloud lane had trimmed Salt Radio already. See STATUS.
