@@ -55,6 +55,7 @@ fn still_screen(d: &mut crate::harness::Driver) {
 fn plays_without_allocating(mut d: crate::harness::Driver, song: &str, act: &[pulsefire_game::Act], check: impl Fn(&crate::game::Play)) {
     use pulsefire_game::{Act, Screen};
 
+    d.app.settle_bank();
     d.alloc_probe = Some(|| CALLS.with(Cell::get));
     d.idle(30);
     d.press(Act::Play);
@@ -104,6 +105,7 @@ fn the_results_count_allocates_only_where_the_panel_changes() {
     use pulsefire_game::{Act, Screen};
 
     let mut d = crate::harness::Driver::new(pulsefire_game::Profile { tutorial_done: true, calibrated: true, ..Default::default() });
+    d.app.settle_bank();
     d.alloc_probe = Some(|| CALLS.with(Cell::get));
     d.idle(30);
     d.press(Act::Play);

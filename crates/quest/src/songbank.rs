@@ -295,6 +295,15 @@ impl SongBank {
         }
     }
 
+    /// After [`SongBank::fill`]: waits until the song the worker had in hand
+    /// has come and been dropped, for tests that count what a frame frees.
+    #[cfg(test)]
+    pub fn settle(&mut self) {
+        // It builds in order, so what it is asked for now comes last.
+        self.request(PRACTICE, 90);
+        self.wait_at(PRACTICE, 90);
+    }
+
     pub fn get(&self, i: usize) -> Option<Arc<Prepared>> {
         self.songs.get(i).cloned().flatten()
     }

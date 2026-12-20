@@ -369,13 +369,17 @@ fn a_refresh_rate_changes_with_the_next_frame_and_a_stop_can_go_unseen() {
 
         // Hidden, not stopped: a try is refused, and no fault of a game that
         // was told of the loss. Of any other it is.
-        (state().running, state().state, state().events_lost) = (true, SessionState::FOCUSED, false);
-        state().events.clear();
+        {
+            let mut s = state();
+            (s.running, s.state, s.events_lost) = (true, SessionState::FOCUSED, false);
+            s.events.clear();
+        }
         assert_eq!(control::command(&["hide", "unseen"]).unwrap(), "ok");
         assert_eq!((next(), next()), (Some(sys::EventDataEventsLost::TYPE), None));
         let misuse = state().misuse.len();
         assert_eq!(end_session(sys::Session::NULL), R::ERROR_SESSION_NOT_STOPPING);
-        assert_eq!((state().misuse.len(), state().running), (misuse, true));
+        assert_eq!(state().misuse.len(), misuse);
+        assert!(state().running);
         state().events_lost = false;
         assert_eq!(end_session(sys::Session::NULL), R::ERROR_SESSION_NOT_STOPPING);
         assert_eq!(state().misuse.len(), misuse + 1);

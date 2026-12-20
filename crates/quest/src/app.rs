@@ -985,6 +985,12 @@ impl App {
         self.bank.fill(self.rate);
     }
 
+    /// Lets the song bank's worker finish what it was building.
+    #[cfg(test)]
+    pub(crate) fn settle_bank(&mut self) {
+        self.bank.settle();
+    }
+
     /// The running (or watched) play with its request generation and last
     /// judged song frame, for desktop bots (`harness`).
     pub fn running(&self) -> Option<(&Play, u32, i64)> {
