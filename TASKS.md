@@ -131,6 +131,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Before pushing anything that adds notes to a song's drops (everyone, cloud lanes too): run `cargo run --release -p pulsefire-sim -- layers SONG-ID`. It exits 0 even over a limit: look for a line after the table. Moth Parade has 0.2 dB left before its layers cover hits, so anything new there needs something else lowered.
 
 ## From cloud agents
+- [ ] Owner/harvester: in TASKS.md, tick off these docs-lane lines, which this patch covers: "Words fade in steps … charge_tone" (dither-0202), "§10 … comp dropped" (emulator-0215c), "§2 Swoops, §7 item 11" (tutorial-0147), "§2, Shielded row … mid-swing" (enemies2-0152) and "Tin Carousel's toys … lone horse" (enemies1-0142). ([report](docs/cloud/docs-20261220-0215.md))
 - [ ] Owner: a slug shot down early is worth the multiplier at the shot, not at its beat, so it can be worth less than dodging it (at most 1,800 points per chart seen). Should a shot slug score at `factor_at(o.frame)` the way a dodge does (`core/src/score.rs`, Part::Obstacle)? That needs a `judge::RULES` bump. ([report](docs/cloud/sim-20261220-0207.md))
 - [ ] docs: GAME_DESIGN §2 Volleys, "Both give 100 × multiplier": add "at the moment it is passed or shot", unless the scoring is changed. ([report](docs/cloud/sim-20261220-0207.md))
 - [ ] docs lane: add the §7 lesson 8 DODGE sentence above. ([report](docs/cloud/tutorial-20261220-0207.md))
