@@ -130,6 +130,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Redo cloud patch "Shield rock-back follows the song clock: a pause holds it, a count-in shot meets it" (lane enemies2, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/game/deflect.rs CONFLICT (content): Merge conflict in crates/quest/src/game.rs Patch failed at ). `git fetch origin refs/cloud-failed/enemies2-xSTjbkvT && git cherry-pick a4f995c5d6..FETCH_HEAD`
 - [ ] docs lane: GAME_DESIGN §2, Shielded row: add "A pause also holds a struck shield mid-swing, and a resume's count-in does not rock it again." ([report](docs/cloud/enemies2-20261220-0152.md))
 - [ ] docs lane: GAME_DESIGN §2 or §8 (wherever Tin Carousel's toys are described): "a lone horse rocks on its pole, head dipping at the bottom of the ride; the drum crouches to the oom-pah (`quest/src/enemies/tin.rs`)". ([report](docs/cloud/enemies1-20261220-0142.md))
 - [ ] Owner, at the headset: in Tin Carousel, check that the pony's rock and the drum's pah read as the waltz and never blur the beat. Tune `ROCK`, `OOM` and `PAH` in `enemies/tin.rs`. ([report](docs/cloud/enemies1-20261220-0142.md))
