@@ -83,6 +83,14 @@ pub struct Press {
     pub xr_to_mono: Option<i64>,
 }
 
+/// Whether a located pose is made of numbers, whatever its flags say. One
+/// that is not would fire a shot nobody can judge and leave a replay that
+/// never loads.
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
+pub(crate) fn usable(p: HandPose) -> bool {
+    p.pos.iter().chain(&p.rot).all(|c| c.is_finite()) && p.rot.iter().any(|c| *c != 0.0)
+}
+
 impl Press {
     /// Prefer the edge. If history is missing, try one closer observation
     /// before using the predicted hand. Use the offset from this poll even
@@ -353,6 +361,20 @@ mod tests {
 
     const MS: i64 = 1_000_000;
     const UP: Sample = Sample { down: false, changed: false, last_change_time: 0 };
+
+    #[test]
+    fn a_hand_located_nowhere_is_not_usable() {
+        let good = HandPose { pos: [0.2, 1.3, -0.3], rot: [0.0, 0.0, 0.0, 1.0], valid: true };
+        assert!(usable(good));
+        for bad in [f32::NAN, f32::INFINITY] {
+            for i in 0..7 {
+                let mut p = good;
+                if i < 3 { p.pos[i] = bad } else { p.rot[i - 3] = bad }
+                assert!(!usable(p), "{i}");
+            }
+        }
+        assert!(!usable(HandPose { rot: [0.0; 4], ..good }), "turned no way at all");
+    }
 
     #[test]
     fn missing_history_on_a_500_degree_per_second_swing() {

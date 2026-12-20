@@ -22,6 +22,7 @@ mod play_space;
 mod replay_load;
 mod resting;
 mod rewards;
+mod section_lead;
 pub use play_space::{PlaySpace, yaw_of};
 use replay_load::Refused;
 
@@ -501,16 +502,18 @@ impl SectionLoop {
     }
 
     /// Loop bounds for section `s` of `prep`: enough whole bars of count-in
-    /// (at least one) for the section's first targets to fly in from their
-    /// spawn point, and one beat of tail so the last note is judged before
-    /// the wrap.
-    fn new(prep: &Prepared, chart: &pulsefire_core::chart::Chart, s: &pulsefire_game::practice::PracticeSection, approach: i64, rate: u32) -> SectionLoop {
+    /// (at least one, at most four) for the section's first targets to fly
+    /// in from their spawn point and its `obstacles` to come into view, and
+    /// one beat of tail so the last note is judged before the wrap.
+    fn new(prep: &Prepared, chart: &pulsefire_core::chart::Chart, s: &pulsefire_game::practice::PracticeSection, approach: i64, obstacles: &[pulsefire_core::obstacle::Obstacle], rate: u32) -> SectionLoop {
         let beat = prep.beat_frames(rate);
         let bar_frame = |bar: i64| prep.beat_frame(bar * 4, rate);
         let first = i64::from(s.start_bar);
         let start = bar_frame(first);
+        let end = prep.tempo.tick_to_frame(s.end_tick(), rate);
+        let seen = section_lead::first_seen(obstacles, start..end, rate).unwrap_or(i64::MAX);
         let mut k = 1;
-        while k < 4 && start - bar_frame(first - k) < approach + beat {
+        while k < 4 && (start - bar_frame(first - k) < approach + beat || seen < bar_frame(first - k)) {
             k += 1;
         }
         let end = prep.tempo.tick_to_frame(s.end_tick() + u64::from(pulsefire_core::tempo::PPQ), rate);
@@ -922,7 +925,7 @@ impl App {
             let c = [input.head[0] - y.sin() * d, input.head[1] - 0.1, input.head[2] - y.cos() * d];
             let rot = crate::math::quat_look([c[0] - input.head[0], c[1] - input.head[1], c[2] - input.head[2]]);
             let r = START_TARGET_SIZE * (1.0 + 4.0 * k);
-            scene.push(MeshId::Shock, c, [r, r, r], rot, [white[0], white[1], white[2], 1.0 - k]);
+            scene.push(MeshId::Shock, c, [r, r, r], rot, [white[0], white[1], white[2], crate::shock_tone::level(k)]);
             return;
         }
         let Some((c, yaw)) = st.at else { return };
@@ -1664,9 +1667,11 @@ impl App {
                     self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                 }
                 self.fe.endless_cleared(&score, &mut self.cmds);
-                // Both ends are on beats. The tail beat has no targets.
+                // Both ends are on beats. The tail beat has no targets: one
+                // spent there still pays for its whole length and no more.
                 let beat = |frame| r.prep.beat_index(frame, self.rate);
-                let overdrive_beats = r.endless.as_ref().map_or(0, |e| (beat(score.overdrive.end) - beat(e.cut)).max(0));
+                let whole = pulsefire_core::judge::OVERDRIVE_BEATS as i64;
+                let overdrive_beats = r.endless.as_ref().map_or(0, |e| (beat(score.overdrive.end) - beat(e.cut)).clamp(0, whole));
                 self.endless_carry = Some(EndlessCarry { score, arena: Some(r.play.judge.arena), hand_loss: r.hand_loss, hand: r.hand, overdrive_beats });
             }
             self.run_commands(host, self.placed_head);
@@ -2387,7 +2392,7 @@ impl App {
                     }
                     (prep, play, None)
                 };
-                let section = practice.map(|s| SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate));
+                let section = practice.map(|s| SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), play.judge.obstacles().list(), self.rate));
                 // ENDLESS plays its section once, with a life bar.
                 let (section, endless) = match section {
                     Some(l) if self.fe.endless_active() => (None, Some((EndlessDrop { end: l.loop_end, cut: l.loop_end - l.fade }, l))),

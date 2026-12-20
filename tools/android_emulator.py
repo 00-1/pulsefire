@@ -275,8 +275,7 @@ def faulty_runtime(log, out):
     now = headset.stats()["counts"].get("frames", 0)
     need(now > drawn, f"hitch: frames drawn after it ({now - drawn} in 2 s)")
     need(shell(f"pidof {PKG}") == pid and "fatal:" not in log.text(song), "hitch: the game plays on")
-    if "run pause" in log.text(song):
-        print("note    the run paused across the hitch")
+    need("run pause" in log.text(song), "hitch: the song waits, so nothing unseen is judged")
     log.mark()
     headset.say("fault wait fail")
     log.wait(r"fatal: wait frame: ", "failed wait: the runtime's failure is said")

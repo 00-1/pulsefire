@@ -18,9 +18,11 @@ adb install -r pf/pulsefire-debug.apk
 
 It appears in the library under Unknown Sources. The first launch leads you from STAND / SIT to a first song. Follow the [first Quest session](docs/OWNER_HEADSET_PASS.md) for setup and calibration.
 
-**Before playing**, clear room to lean and duck. In SETTINGS → COMFORT, choose SEATED for shorter leans and no ducks. OBSTACLES → LOW spaces hazards farther apart in songs. OFF removes them and skips the DODGE lesson.
+**Before playing**, clear room to lean and duck. In SETTINGS → COMFORT, choose SEATED for shorter leans and no ducks. OBSTACLES → LOW spaces hazards farther apart in songs. OFF removes them and skips the DODGE and SLUG lessons.
 
 **DODGE** with your head. The blocks change with the scenery. Look for the red edge and follow the white arrow into the opening. Two beats before contact, one low pulse means lean left, two higher pulses mean lean right and a falling tone means duck.
+
+**SLUGS** are red shots that gunships fire straight at your head, heard as a low bark when fired. Shoot one with either hand, or move your head aside.
 
 **One controller?** Switch 2 HANDS to 1 HAND and choose LEFT or RIGHT before STAND / SIT. To change this later, set DOMINANT HAND and 1 HAND in SETTINGS → INPUT.
 
@@ -50,7 +52,7 @@ The artifact also holds `pulsefire-release.apk`, the same game as a store would 
 | --- | --- |
 | TRIGGER, GRIP or BOTH (SETTINGS → INPUT → FIRE) | Fire, select |
 | Menu button | Pause |
-| A / X | Confirm |
+| A / X | Confirm; in a song, spend a full Overdrive charge |
 | B / Y | Back |
 | Thumbstick | Move focus, adjust |
 
@@ -64,7 +66,7 @@ With BOTH, either button fires. Release both on that hand before firing again. P
 | `crates/audio` | Synth, sequencer, songs, auto-charter, mixer |
 | `crates/game` | Menus, profile, progression, tutorial |
 | `crates/quest` | The app: OpenXR, Vulkan, AAudio, gameplay |
-| `crates/sim` | Headless renders and mix reports |
+| `crates/sim` | Simulated players, chart export, audio renders and mix reports |
 
 `cargo test` runs the portable crates and `cargo test --manifest-path crates/quest/Cargo.toml` the app's host tests. `tools/check.sh` is the quick check before a push: Clippy, and the binaries those tests leave out. `tools/try.sh 'COMMAND'` runs any command on a GitHub runner with your uncommitted changes, for when the local machine is busy. The APK is built by [the Android workflow](.github/workflows/android.yml). `tools/xr_desktop.sh` runs the app's real OpenXR loop on Linux against Monado with a scripted player, under the Khronos validation layers ([workflow](.github/workflows/xr-runtime.yml)). `tools/android_emulator.py` plays the APK on an Android emulator ([workflow](.github/workflows/android-emulator.yml)). `python3 tools/make_icon.py` redraws the icon and splash.
 

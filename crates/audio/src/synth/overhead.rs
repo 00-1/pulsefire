@@ -22,6 +22,8 @@ const POST_HZ: f32 = 70.0;
 /// The buzz falls from this to [`BUZZ_END`] Hz as the beam goes behind.
 pub(super) const BUZZ_HZ: f32 = 150.0;
 const BUZZ_END: f32 = 88.0;
+/// log2(BUZZ_END / BUZZ_HZ), checked below.
+const BUZZ_FALL: f32 = -0.769_387_07;
 
 impl Sfx {
     /// [`Sfx::Whoosh`] variant for an obstacle passed cleanly: `overhead`
@@ -69,12 +71,12 @@ impl Voice {
         let air = (top - low) * (t / 0.025).min(1.0) * (1.0 - x);
         // Buzz: a narrow pulse, rounded off and flickering, that drops
         // about a ninth as it passes and fades a little after the air.
-        let hz = self.freq * (BUZZ_END / BUZZ_HZ).powf(x);
+        let hz = self.freq * (x * BUZZ_FALL).exp2();
         let p = super::adv(&mut self.ph[1], hz, dt);
         let raw = pulse(p, 0.3, hz * dt);
         let round = onepole(&mut self.lp2, raw, 700.0, dt);
         let flicker = 0.75 + 0.25 * sine(super::adv(&mut self.ph[2], 41.0, dt));
-        let buzz = round * flicker * (t / 0.012).min(1.0) * (1.0 - x).powf(1.5);
+        let buzz = round * flicker * (t / 0.012).min(1.0) * (1.0 - x) * (1.0 - x).sqrt();
         (air * 0.5 + buzz * 0.2) * self.vel
     }
 
@@ -118,6 +120,11 @@ mod tests {
         let (mut a, mut b) = (0.0, 0.0);
         let low: Vec<f32> = s.iter().map(|&x| onepole(&mut b, onepole(&mut a, x, 400.0, 1.0 / RATE), 400.0, 1.0 / RATE)).collect();
         (rms(&low) / rms(s)).powi(2)
+    }
+
+    #[test]
+    fn the_fall_is_between_the_two_pitches() {
+        assert!((BUZZ_FALL - (BUZZ_END / BUZZ_HZ).log2()).abs() < 1e-6, "{}", (BUZZ_END / BUZZ_HZ).log2());
     }
 
     #[test]

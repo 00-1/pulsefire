@@ -891,8 +891,8 @@ mod tests {
         assert_eq!(p.len(), 2 * THEMES * PIECES + usize::from(MOVING));
         let mut seen = Vec::new();
         for theme in 0..THEMES {
-            let [most, lit] = [false, true].map(|drop| (0..64).map(|i| {
-                laid(theme as u8, f64::from(i) * 0.5).map(|l| {
+            let [most, lit] = [false, true].map(|drop| (0..320).map(|i| {
+                laid(theme as u8, f64::from(i) * 0.1).map(|l| {
                     let q = p[usize::from(if drop { l.for_drop() } else { l.piece })];
                     if l.behind { q.all } else { q.ahead }
                 }).sum::<u32>()

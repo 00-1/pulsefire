@@ -28,14 +28,18 @@ fn into_the_second_drop(beats: i64) -> Rig {
 
 #[test]
 fn what_is_left_of_an_overdrive_pays_in_the_next_drop() {
-    for beats in [1, 5, OVERDRIVE_BEATS as i64] {
-        let rig = into_the_second_drop(beats);
+    // Spent in the tail beat or on the clearing frame, it ends 17 or 18
+    // beats after the last bar, but was paid for 16.
+    let whole = OVERDRIVE_BEATS as i64;
+    for ends in [1, 5, whole, whole + 1, whole + 2] {
+        let beats = ends.min(whole);
+        let rig = into_the_second_drop(ends);
         let r = rig.app.run.as_ref().unwrap();
         let first = r.play.judge.targets()[0].frame;
         let span = r.play.score.overdrive.clone();
         // The section opens on a bar; its first target is in that bar.
         let bar = r.prep.beat_index(first, RATE) / 4 * 4;
-        assert_eq!(span.end, r.prep.beat_frame(bar + beats, RATE), "{beats} beats");
+        assert_eq!(span.end, r.prep.beat_frame(bar + beats, RATE), "{ends} beats");
         assert_eq!(r.prep.beat_index(span.end, RATE) - r.prep.beat_index(span.start, RATE), OVERDRIVE_BEATS as i64);
         let m = r.play.score.multiplier();
         assert_eq!(r.play.score.factor_at(r.prep.beat_frame(bar, RATE)), 2 * m);

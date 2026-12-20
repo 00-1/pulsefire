@@ -119,6 +119,31 @@ mod tests {
     }
 
     #[test]
+    fn a_flinch_does_not_move_the_riders_as_they_leave() {
+        let mut p = splitter();
+        let head = p.judge.targets()[0].frame;
+        let at = a(p.judge.position(&p.judge.targets()[0], head));
+        // Something beside it is hit just before its beat.
+        p.startle([at[0] + 0.6, at[1], at[2]], startle::REACH, 10.0 - 0.04);
+        let mites = |frame| {
+            let mut sc = Scene::default();
+            p.build_scene(frame, 10.0, 0.0, &[HandPose::default(); 2], &mut sc);
+            let r = p.judge.radius;
+            let out = |p: &[f32; 4]| (0..3).map(|k| (p[k] - at[k]).powi(2)).sum::<f32>().sqrt() > 0.3 * r;
+            let mut x: Vec<[f32; 4]> = bodies(&sc).map(|b| b.pos).filter(out).collect();
+            x.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            x
+        };
+        let (rides, leaves) = (mites(head - 1), mites(head));
+        assert_eq!((rides.len(), leaves.len()), (2, 2));
+        for (a, b) in rides.iter().zip(&leaves) {
+            for k in 0..3 {
+                assert!((a[k] - b[k]).abs() < 1e-3, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
     fn mites_ride_on_the_whole_splitter() {
         let p = splitter();
         let head = p.judge.targets()[0].frame;

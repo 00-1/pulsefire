@@ -1,4 +1,4 @@
-//! A head pose the runtime calls tracked but whose position is not a
+//! A head pose the runtime calls tracked but whose position or turn is not a
 //! number counts as untracked: it must not move the resting place walls
 //! and beams are measured from, place a run that starts on it, pass the
 //! rest of the song's obstacles, or spoil the saved replay.
@@ -8,7 +8,16 @@ use pulsefire_audio::song::CATALOGUE;
 use pulsefire_core::{chart::Difficulty, obstacle::VIEW_M, replay::Replay};
 
 #[test]
-fn a_glitched_head_between_walls_changes_nothing_after_it() {
+fn a_head_at_no_place_changes_nothing_after_it() {
+    glitch_between_walls(|d, on| d.glitched_head = on);
+}
+
+#[test]
+fn a_head_turned_no_way_changes_nothing_after_it() {
+    glitch_between_walls(|d, on| d.glitched_turn = on);
+}
+
+fn glitch_between_walls(set: fn(&mut Driver, bool)) {
     let mut d = Driver::new(Profile { tutorial_done: true, calibrated: true, ..Profile::default() });
     d.app.fe.profile.settings.set(pulsefire_game::Key::Obstacles, 2);
     d.idle(5);
@@ -31,12 +40,12 @@ fn a_glitched_head_between_walls_changes_nothing_after_it() {
 
     d.bot_until(limit, |d| d.app.running().is_none_or(|(_, _, f)| f >= passed.frame + sec / 2));
     assert_eq!(d.app.running().unwrap().0.score.obstacles_hit, 0);
-    d.glitched_head = true;
+    set(&mut d, true);
     for _ in 0..45 {
         d.bot_step();
         assert!(wall.distance(d.app.running().unwrap().2, RATE) > VIEW_M, "the glitch ends before the next wall is in view");
     }
-    d.glitched_head = false;
+    set(&mut d, false);
     d.dodges = false;
     let after = wall.frame + 20 * STEP;
     d.bot_until(limit, |d| d.app.running().is_none_or(|(_, _, f)| f >= after));

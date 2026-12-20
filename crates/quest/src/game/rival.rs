@@ -63,7 +63,11 @@ impl Play {
         let life = self.rival_life();
         let colour = self.rival.unwrap_or(OWN);
         for s in pace.shots(frame, life) {
-            let fade = 1.0 - (frame - s.frame) as f32 / life as f32;
+            // In flat steps, the hands a dither apart (`ghost_tone`).
+            let fade = crate::ghost_tone::shot(s.from.x >= 0.0, (frame - s.frame) as f32 / life as f32);
+            if fade <= 0.0 {
+                continue;
+            }
             let [from, to] = SHOT_SPAN.map(|k| a(head + s.from + (s.to - s.from) * k));
             beam(scene, a(head), from, to, SHOT_HALF_M, colour, SHOT_LEVEL * fade * live);
         }
@@ -141,6 +145,22 @@ mod tests {
         let end = shots[0].pos[2] - shots[0].scale[2] / 2.0;
         assert!(end > target.z + p.judge.radius, "ends at {end}, target at {}", target.z);
         assert_eq!(draw(&p, beat + 48_000).0.len(), 0);
+
+        // It goes out in flat shares of its level, never brighter on the way.
+        let life = p.rival_life();
+        let mut seen: Vec<f32> = Vec::new();
+        for f in beat..beat + life {
+            let level = draw(&p, f).0.first().map_or(0.0, |b| b.color[3]);
+            assert!(seen.last().is_none_or(|&l| level <= l), "brightened at {}", f - beat);
+            if seen.last() != Some(&level) {
+                seen.push(level);
+            }
+        }
+        let shares: Vec<f32> = seen.iter().map(|l| l / SHOT_LEVEL).collect();
+        assert_eq!(shares.len(), 5, "{shares:?}");
+        for (s, want) in shares.iter().zip([1.0, 0.75, 0.5, 0.25, 0.0]) {
+            assert!((s - want).abs() < 1e-5, "{shares:?}");
+        }
 
         // From a hand below the eyes the line is long enough to be seen.
         let (eye, gun) = (p.judge.arena.head, pulsefire_core::geom::Vec3 { x: 0.2, y: -0.4, z: -0.3 });
