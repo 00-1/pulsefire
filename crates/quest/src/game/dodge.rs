@@ -199,7 +199,8 @@ mod tests {
                 let [l, r] = posts[..] else { panic!("two posts expected: {posts:?}") };
                 assert_eq!((l.pan, r.pan), (-POST_PAN, POST_PAN));
                 assert_ne!(l.variant, r.variant);
-                assert!(l.gain < w.gain && r.gain < w.gain);
+                // A post is the quieter sound at the same gain (`synth/overhead.rs`).
+                assert!(l.gain <= w.gain && r.gain <= w.gain);
             } else {
                 assert!(posts.is_empty(), "{kind:?} has no posts: {posts:?}");
             }

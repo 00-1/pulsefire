@@ -439,7 +439,7 @@ pub fn append(report: &mut String) -> Vec<String> {
     // `var` tells a beam closing in from a wall (quest `obstacle_audio.rs`).
     let rush = |beam, vel| FrameEvent { patch: Patch::Sfx(Sfx::Rush), vel, var: Sfx::rush_var(beam, 0.0), ..FrameEvent::gunship(0, 0.0) };
     let warnings = warnings.map(|(name, cue)| (name, FrameEvent::obstacle(0, cue)));
-    let warnings = warnings.into_iter().chain([("wall rush", rush(false, 0.7)), ("beam rush", rush(true, 0.9))]).map(|(name, event)| {
+    let warnings = warnings.into_iter().chain([("wall rush", rush(false, 0.7)), ("beam rush", rush(true, 0.8))]).map(|(name, event)| {
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         mixer.load(Arc::from([event]), 0);
         mixer.set_playing(true);

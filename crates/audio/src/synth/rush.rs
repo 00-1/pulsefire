@@ -148,9 +148,9 @@ mod tests {
         let overhead = render(Sfx::Whoosh, 0.0, Sfx::whoosh_hz(Sfx::whoosh_variant(true, 0)));
         let peak = |s: &[f32]| s.chunks(480).map(rms).fold(0.0, f32::max);
         // Still plainly heard under it.
-        for (rush, gain, pass) in [(&wall, 0.7, &whoosh), (&beam, 0.9, &overhead)] {
+        for (rush, gain, pass) in [(&wall, 0.7, &whoosh), (&beam, 0.8, &overhead)] {
             let (a, b) = (peak(rush) * gain / 0.6, peak(pass));
-            assert!(a < 0.98 * b && a > 0.5 * b, "{a} vs {b}");
+            assert!(a < 0.95 * b && a > 0.5 * b, "{a} vs {b}");
         }
     }
 

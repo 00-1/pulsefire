@@ -96,7 +96,7 @@ const GATHER_GAIN: f32 = 0.45;
 /// the chirp said where. A beam's is darker, so the music hides more of it.
 /// The sim's audibility table holds both (`sim/src/mix.rs`).
 const RUSH_GAIN: f32 = 0.7;
-const BEAM_RUSH_GAIN: f32 = 0.9;
+const BEAM_RUSH_GAIN: f32 = 0.8;
 
 #[cfg(test)]
 mod tests {
@@ -221,7 +221,7 @@ mod tests {
                     // it is quieter than it at these gains), and a
                     // beam's own darker sound.
                     assert_eq!(r.pan, crate::obstacles::pan(o));
-                    assert_eq!(r.vel, if o.kind == Kind::Beam { 0.9 } else { 0.7 });
+                    assert_eq!(r.vel, if o.kind == Kind::Beam { 0.8 } else { 0.7 });
                     assert_eq!(Sfx::rush_parts(r.var), (o.kind == Kind::Beam, engine_tone(play.view.theme)));
                     kinds[match o.kind { Kind::WallLeft => 0, Kind::WallRight => 1, _ => 2 }] = true;
                 }
