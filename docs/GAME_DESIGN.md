@@ -267,7 +267,7 @@ The **rating** (`core/src/rating.rs`) measures this. Each hand tires with every 
 
 **The last drop is the top** (`EARLY_SHARE`, `audio/src/song.rs`). Earlier drops may use only part of the cap and of the hands' reach, set per song and difficulty by `cargo run --release -p pulsefire-audio --example early`. A test holds the last drop to at least the rating of the others (Easy 85%). Parallax Engine starts its last drop on another figure on Normal (`LAST_FIGURE`), because the next one in its order hardly moved. A drop between the first and the last has its own thinning, colours and figures. From Normal on every drop has a long note. Normal meets a splitter at most once in four bars.
 
-**Signature moments** (`audio/src/song/moments.rs`). The two bars before the last drop are written by hand, one idea per song. The hats stop and the lead plays every shot, higher for higher targets, so the shots are the solo. Hard and Expert play all of it, Normal the notes on the beats. Easy and the tutorial keep the plain build. The bar before it gives way: its last shots go until two hands can reach the moment's first (`lead_in`).
+**Signature moments** (`audio/src/song/moments.rs`). The two bars before the last drop are written by hand, one idea per song. The hats stop and the lead plays every shot, higher for higher targets, so the shots are the solo. Hard and Expert play all of it, Normal the notes on the beats. Easy plays it at about half size: taps two beats or more apart, at most one column either side of the middle, so a hand reaches each in time. The tutorial keeps the plain build. The bar before it gives way: its last shots go until two hands can reach the moment's first (`lead_in`).
 
 | Song | Moment |
 | --- | --- |
