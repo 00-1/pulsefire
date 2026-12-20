@@ -29,8 +29,7 @@ const SCAN: usize = 12;
 /// from it. Unchanged when it holds still or its beat is here.
 pub(super) fn surge(st: Stance, along: [f32; 3], sub: u8, to_hit: f32) -> Stance {
     let Some(beat) = st.beat else { return st };
-    let late = (to_hit / STRAIGHTEN_SECS).clamp(0.0, 1.0);
-    let w = twin_lean::tug(beat - f64::from(sub) * RIPPLE_BEATS) * late * late;
+    let w = twin_lean::tug(beat - f64::from(sub) * RIPPLE_BEATS) * posture::left(to_hit, STRAIGHTEN_SECS);
     if w <= 0.0 {
         return st;
     }

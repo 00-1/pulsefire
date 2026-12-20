@@ -34,8 +34,7 @@ pub(super) fn tug(beat: f64) -> f32 {
 /// straight above or below it, or its beat is here.
 pub(super) fn lean(st: Stance, partner: [f32; 3], to_hit: f32) -> Stance {
     let Some(beat) = st.beat else { return st };
-    let late = (to_hit / STRAIGHTEN_SECS).clamp(0.0, 1.0);
-    let w = tug(beat) * late * late;
+    let w = tug(beat) * posture::left(to_hit, STRAIGHTEN_SECS);
     if w <= 0.0 {
         return st;
     }

@@ -26,6 +26,7 @@ mod neck;
 mod overdrive;
 mod plate_ring;
 mod popups;
+mod posture;
 mod rest;
 mod rival;
 mod scoring;
@@ -2084,23 +2085,21 @@ impl Play {
                         id: tg.id,
                     };
                     let seat = st.face;
-                    let st = startle::flinch(&self.startles, st, head, t);
-                    let st = cower::cower(st, hands, cower::feared(tg.kind), to_hit, t);
-                    let st = partner_at.map_or(st, |(_, q)| twin_lean::lean(st, q, to_hit));
-                    let st = if calm { st } else { self.burst_line(i, frame).map_or(st, |d| surge::surge(st, d, tg.sub, to_hit)) };
+                    let st = self.posture(i, frame, st, hands, partner_at.map(|(_, q)| q), to_hit, t);
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
-                            // leans out from behind the shield.
+                            // leans out from behind the shield. Both keep their
+                            // places when it flinches or cowers, as the shield does.
                             let sign = if side == Hand::Left { -1.0 } else { 1.0 };
                             let at = |x: f32, z: f32| {
-                                let o = math::quat_rotate(st.face, [x * size, 0.0, z * size]);
+                                let o = math::quat_rotate(seat, [x * size, 0.0, z * size]);
                                 [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
                             };
                             enemies::draw_timed(scene, s, &Stance { pos: at(sign * GUARD_BODY, -0.5), ..st }, Some(to_hit));
                             let (steel, face) = self.shield_pose(p, size, side, &self.clangs, i, t);
                             enemies::shield(scene, &Stance { face, ..st }, steel);
-                            let spot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
+                            let spot = math::quat_mul(seat, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
                             scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
                         }
                         _ => shell_scene(scene, self.view.shell, s, &st, to_hit),
