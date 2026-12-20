@@ -130,6 +130,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Owner/harvester: tick off these TASKS "From cloud agents" lines, now done by this patch: "docs lane: add the §7 item 10 sentence", "§7 Menus … dull low tick", "Volleys / §8 gunship engine and break", "§2 Mine row bristle", "Words fade … fleeing creature". ([report](docs/cloud/docs-20261220-0117.md))
+- [ ] Keep "docs lane: GAME_DESIGN §8 … A pause holds it in flight" open until the enemies2 escape-on-song-clock patch is on main. ([report](docs/cloud/docs-20261220-0117.md))
 - [ ] lane docs: GAME_DESIGN §10 (performance HUD) can mention the frame-time graph strip and `debug.pulsefire.perfhud on`. ([report](docs/cloud/emulator-20261220-0106.md))
 - [ ] docs lane: GAME_DESIGN "Pause and resume", after the QUIT hold sentence: "Let go too soon, the button says HOLD for a moment while its fill drains back; the bin on PLAYERS does the same." ([report](docs/cloud/menus-20261220-0122.md))
 - [ ] docs lane: add the two GAME_DESIGN.md §7 lines above. ([report](docs/cloud/progression-20261220-0106.md))
