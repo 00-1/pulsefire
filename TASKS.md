@@ -131,6 +131,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Before pushing anything that adds notes to a song's drops (everyone, cloud lanes too): run `cargo run --release -p pulsefire-sim -- layers SONG-ID`. It exits 0 even over a limit: look for a line after the table. Moth Parade has 0.2 dB left before its layers cover hits, so anything new there needs something else lowered.
 
 ## From cloud agents
+- [ ] Docs lane: in GAME_DESIGN §5, after the burst hand-off sentence, add: "On Expert, a burst of six pips or more breaks after its first half; after a short breath the rest comes back mirrored from the other side." ([report](docs/cloud/charts-20261220-0207.md))
 - [ ] Owner/harvester: tick off the TASKS.md line "Redo cloud patch … gunship-audio-A7TkFEfz" once this lands. ([report](docs/cloud/gunship-audio-20261220-0207.md))
 - [ ] Holders of `sim/src/mix.rs`: add a `("obstacle smash", Sfx::Smash, 0.45)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0207.md))
 - [ ] docs lane, GAME_DESIGN §8 / Obstacles: "A wall or beam that hits you breaks under the crunch: a wall comes apart and a beam's buzz shorts out, in the biome's tone." ([report](docs/cloud/gunship-audio-20261220-0207.md))
