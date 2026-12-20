@@ -5,7 +5,9 @@
 //! shrinking away within [`FLEE_SECS`]. The grey blocks and the red MISS stay
 //! where it was. Burst mites, splitter shards, an armoured one with plates still to come
 //! and mines do not flee; nothing comes at the player. Drawing only: the judge
-//! and the score do not change, and Reduce Motion leaves it out.
+//! and the score do not change, and Reduce Motion leaves it out. It runs on
+//! the song clock ([`Play::fight_clock`]), so a pause holds it in flight and
+//! a resume's count-in does not send it off again.
 
 use super::*;
 
@@ -27,7 +29,7 @@ const FLAP: f64 = 5.0;
 const GREYED: f32 = 0.7;
 const GREY: [f32; 3] = [0.35, 0.35, 0.4];
 
-/// One creature that got away at display time `t0`.
+/// One creature that got away at song frame `f0`.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Fleeing {
     species: Species,
@@ -38,13 +40,13 @@ pub(super) struct Fleeing {
     side: f32,
     /// The song's beat when it got away.
     beat: f64,
-    t0: f64,
+    f0: i64,
 }
 
 impl Fleeing {
-    /// How it stands at display time `t`, `None` once it has gone.
-    pub(super) fn at(&self, t: f64) -> Option<Stance> {
-        let age = (t - self.t0) as f32;
+    /// How it stands at song frame `clock`, `None` once it has gone.
+    pub(super) fn at(&self, clock: i64, rate: u32) -> Option<Stance> {
+        let age = (clock - self.f0) as f32 / rate as f32;
         if !(0.0..FLEE_SECS).contains(&age) {
             return None;
         }
@@ -62,9 +64,9 @@ impl Fleeing {
     }
 }
 
-pub(super) fn fleeing_scene(fleeing: &[Fleeing], t: f64, scene: &mut Scene) {
+pub(super) fn fleeing_scene(fleeing: &[Fleeing], clock: i64, rate: u32, scene: &mut Scene) {
     for f in fleeing {
-        if let Some(st) = f.at(t) {
+        if let Some(st) = f.at(clock, rate) {
             enemies::draw(scene, f.species, &st);
         }
     }
@@ -140,7 +142,8 @@ impl Play {
             if self.fleeing.len() >= MAX_FLEEING {
                 self.fleeing.remove(0);
             }
-            self.fleeing.push(Fleeing { species: s, from, vel: dash(right, side, self.away(pos)), side, beat, t0: t });
+            let f0 = self.fight_clock(o.frame);
+            self.fleeing.push(Fleeing { species: s, from, vel: dash(right, side, self.away(pos)), side, beat, f0 });
         }
     }
 }
@@ -158,15 +161,24 @@ mod tests {
         Play::new(&Chart::parse(&src).unwrap(), RATE, HEAD)
     }
 
-    /// Let every target expire, from display time `t`.
+    /// Let every target expire, from display time `t`, stopping on the
+    /// frame the last is called: what fled is still in flight.
     fn expire(p: &mut Play, t: f64) {
         let mut cues = Vec::new();
-        let last = p.judge.targets().iter().map(|g| g.frame).max().unwrap();
         let mut f = p.judge.targets()[0].frame;
-        while f < last + i64::from(RATE) {
-            f += 480;
+        while (0..p.judge.targets().len()).any(|i| !matches!(p.judge.state(i), TargetState::Done(_))) {
+            f += 48;
             p.update(f, t, &mut cues);
         }
+    }
+
+    fn secs(s: f64) -> i64 {
+        (s * f64::from(RATE)).round() as i64
+    }
+
+    /// How `f` stands `s` seconds of song after it got away.
+    fn at(f: &Fleeing, s: f64) -> Option<Stance> {
+        f.at(f.f0 + secs(s), RATE)
     }
 
     fn bodies(scene: &Scene) -> Vec<Instance> {
@@ -184,14 +196,14 @@ mod tests {
             assert_eq!(f.species, p.species(&tg));
             assert_eq!(f.side, out, "{cell}: flees over the side it stood on");
             // It stands where it was drawn, its back turned once it has turned.
-            let start = f.at(2.0).unwrap();
+            let start = at(&f, 0.0).unwrap();
             assert!((0..3).all(|k| (start.pos[k] - f.from.pos[k]).abs() < 1e-6));
             let along = math::normalize([0, 1, 2].map(|k| f.from.pos[k] - HEAD[k]));
-            let turned = f.at(2.0 + f64::from(TURN_SECS)).unwrap();
+            let turned = at(&f, f64::from(TURN_SECS)).unwrap();
             let fwd = math::quat_rotate(turned.face, [0.0, 0.0, 1.0]);
             assert!(dot3(fwd, along) > 0.99, "{cell}: its back to the player");
             // Up, out and away.
-            let later = f.at(2.3).unwrap();
+            let later = at(&f, 0.3).unwrap();
             let moved = [0, 1, 2].map(|k| later.pos[k] - start.pos[k]);
             let right = math::quat_rotate(f.from.face, [1.0, 0.0, 0.0]);
             assert!(moved[1] > 0.3 && out * dot3(moved, right) > 0.3 && dot3(moved, along) > 0.4, "{cell}: {moved:?}");
@@ -205,10 +217,10 @@ mod tests {
             assert!(p.fx.iter().any(|x| x.kind == FxKind::Mark(Judgement::Miss)));
             // Drawn, then gone and cleared.
             let mut s = Scene::default();
-            fleeing_scene(&p.fleeing, 2.2, &mut s);
+            fleeing_scene(&p.fleeing, p.fleeing[0].f0 + secs(0.2), RATE, &mut s);
             assert_eq!(bodies(&s).len(), 1);
             let mut s = Scene::default();
-            fleeing_scene(&p.fleeing, 2.0 + f64::from(FLEE_SECS), &mut s);
+            fleeing_scene(&p.fleeing, p.fleeing[0].f0 + secs(f64::from(FLEE_SECS)), RATE, &mut s);
             assert!(bodies(&s).is_empty());
             p.update(tg.frame + i64::from(RATE) * 2, 2.0 + f64::from(FLEE_SECS), &mut Vec::new());
             assert!(p.fleeing.is_empty());
@@ -224,14 +236,14 @@ mod tests {
             let mut last = f32::MIN;
             let mut size = f32::MAX;
             for i in 0..40 {
-                let st = f.at(1.0 + f64::from(i) * 0.01).expect("still there");
+                let st = at(&f, f64::from(i) * 0.01).expect("still there");
                 let far = (0..3).map(|k| (st.pos[k] - HEAD[k]).powi(2)).sum::<f32>().sqrt();
                 assert!(far >= last - 1e-5, "{cell}: nearer at {i}");
                 assert!(st.size <= size, "{cell}: grows at {i}");
                 (last, size) = (far, st.size);
             }
             assert!(size < 0.1 * f.from.size, "{cell}: all but gone");
-            assert!(f.at(1.0 + f64::from(FLEE_SECS)).is_none());
+            assert!(at(&f, f64::from(FLEE_SECS)).is_none());
             assert!(FLEE_SECS <= crate::debris::MAX_SECS);
         }
     }
@@ -246,7 +258,7 @@ mod tests {
         let seen = |q: [f32; 3]| math::normalize([0, 1, 2].map(|k| q[k] - HEAD[k]));
         while f <= next.frame + i64::from(RATE) / 10 {
             p.update(f, secs(f), &mut cues);
-            if let Some(st) = p.fleeing.first().and_then(|x| x.at(secs(f))) {
+            if let Some(st) = p.fleeing.first().and_then(|x| x.at(f, RATE)) {
                 let fled = *fled.get_or_insert(f);
                 let live = p.judge.position(&next, f);
                 let far = (0..3).map(|k| (st.pos[k] - HEAD[k]).powi(2)).sum::<f32>().sqrt();
@@ -285,11 +297,57 @@ mod tests {
         expire(&mut tough, 1.0);
         assert_eq!(tough.fleeing.len(), 1, "only once its last beat is missed");
 
-        // At most MAX_FLEEING in the air: three twins, the oldest go first.
-        let mut many = chart("twin 960 1 - b2,e2\ntwin 1440 2 - b2,e2\ntwin 1920 3 - b2,e2\n");
+        // At most MAX_FLEEING in the air: three twins well inside one
+        // flight, the oldest go first.
+        let mut many = chart("twin 960 1 - b2,e2\ntwin 1080 2 - b1,e1\ntwin 1200 3 - b3,e3\n");
         expire(&mut many, 1.0);
         assert_eq!(many.fleeing.len(), MAX_FLEEING);
         assert_eq!(many.fleeing.iter().filter(|x| x.from.id == 1).count(), 0, "the first twin gave way");
         assert_eq!(many.fleeing.iter().filter(|x| x.from.id == 3).count(), 2);
+    }
+
+    /// A pause holds it in flight, the count-in (beats back) leaves it
+    /// where the pause did, and past the pause it flies on and is gone.
+    #[test]
+    fn a_pause_holds_it_in_flight_and_the_count_in_does_not_send_it_off_again() {
+        let mut p = chart("tap 960 1 any f2\n");
+        let tg = p.judge.targets()[0];
+        let drawn = |p: &Play, frame: i64, t: f64| {
+            let mut s = Scene::default();
+            p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut s);
+            let b = bodies(&s);
+            assert!(b.len() <= 1, "only the fleeing one: {}", b.len());
+            b.first().map(|g| (g.pos, g.scale))
+        };
+        // Called a miss: it starts off from that frame.
+        let mut f = tg.frame;
+        while p.fleeing.is_empty() {
+            f += 48;
+            p.update(f, 10.0, &mut Vec::new());
+        }
+        let missed = p.fleeing[0].f0;
+        assert_eq!(missed, f);
+        let start = drawn(&p, missed, 10.0).expect("in flight");
+        // Paused part way.
+        let paused = missed + secs(0.2);
+        p.update(paused, 10.2, &mut Vec::new());
+        let held = drawn(&p, paused, 10.2).expect("still in flight");
+        assert!((0..3).map(|k| (held.0[k] - start.0[k]).powi(2)).sum::<f32>() > 0.1, "it has moved");
+        assert_eq!(drawn(&p, paused, 40.2), Some(held), "thirty seconds paused hold it");
+        p.update(paused, 40.2, &mut Vec::new());
+        assert_eq!(p.fleeing.len(), 1);
+        // The count-in starts beats back and plays up to the pause.
+        for back in [secs(2.0), secs(1.0), secs(0.1)] {
+            p.update(paused - back, 41.0, &mut Vec::new());
+            assert_eq!(drawn(&p, paused - back, 41.0), Some(held), "{back} frames back it waits");
+            assert_eq!(p.fleeing.len(), 1, "and is not sent off twice");
+        }
+        // Past the pause it flies on, smaller, and is gone in time.
+        let on = drawn(&p, paused + secs(0.1), 42.0).expect("flies on");
+        assert!(on.1[0] < held.1[0]);
+        let gone = missed + secs(f64::from(FLEE_SECS));
+        assert_eq!(drawn(&p, gone, 42.3), None);
+        p.update(gone, 42.3, &mut Vec::new());
+        assert!(p.fleeing.is_empty());
     }
 }
