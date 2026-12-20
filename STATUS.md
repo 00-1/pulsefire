@@ -14,7 +14,7 @@
 | Progress | Stars, three missions per chart, medals, unlocks, records, replays, four player slots with a crown per chart |
 | Title | PULSEFIRE in voxel letters over the valley; shoot them and they break with a note |
 | First launch | STAND or SIT, 24 clicks (steady taps are taken without a press), the lessons Easy charts need, then a first song on Easy; every step can be skipped. The other lessons come just before the first chart that needs them. The title and song select show more as the player progresses |
-| Setup | Calibration per audio output, seated mode, aim assist, hand colours, recentre, refresh rate |
+| Setup | Calibration per audio output (tap to clicks, then slide a ring onto them), seated mode, aim assist, hand colours, recentre, refresh rate |
 | Responsiveness | AAudio low-latency stream, shots judged on the audio clock at trigger time (practice at sync time if XR conversion is unavailable), a `perf` log line and HUD |
 
 **How it is checked**
@@ -323,3 +323,12 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Now** `adb shell setprop debug.pulsefire.skip land` (or `sky`, `glow`, or several with commas) leaves out just that. The old property is gone. Steps: **What the GPU spends** in the [reference](docs/headset-reference.md). `tools/headset_log.py` shows it per run in the `skip` column.
   - **Verified** before the push: all 986 Quest library tests on a GitHub runner, `tools/check.sh` and the log checker's self-test on the PC. No test compares the drawn pictures with each part left out; the XR runtime job runs with all three left out.
   - **Untested on Quest 3.**
+
+- 2026-12-20 00:45 UTC · Claude worker 3 (lw3) — **CALIBRATE sets the picture against the sound itself, and the ride can be slowed** (M-FEEL E2 and E3 of the [22:53 plan](docs/plans/cloud-20261219-2253.md)).
+  - **Why.** Step 2 asked for taps to silent flashes. That measured how well a player guesses the next flash, and its error went straight into where every target is drawn.
+  - **Now** a ring closes on each click. Stick left or right moves the picture in 2 ms steps until the two meet; ACCEPT keeps it, and B/Y or SKIP does not. It starts by itself after the taps, from an estimate, so a Bluetooth player begins near the answer ([GAME_DESIGN, Calibration flow](docs/GAME_DESIGN.md#calibration-flow)).
+  - **RIDE SPEED** (COMFORT): 100, 75 or 50%. Only the land slows; targets and obstacles keep their times, which a test checks.
+  - **SYSTEM** is a fifth settings tab: refresh rate, performance HUD and judge overlay moved there from COMFORT.
+  - **CALIBRATE on the title after a new audio output** already stayed until it is done, also over a relaunch, so nothing changed there.
+  - **Verified in CI** on `w3-sync-1`: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50559309685), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50559309876), [CI](https://github.com/00-1/pulsefire/actions/runs/50559315605) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50559309703), where a scripted player 30 ms off finds the offset with the stick. Then moved onto newer commits, with Clippy and the binaries clean on the PC.
+  - **Untested on Quest 3:** how exactly a person can tell when ring and click meet, and whether walls that overtake a slowed land look wrong (both in [headset-checks](docs/headset-checks.md)).
