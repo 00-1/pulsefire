@@ -128,6 +128,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Review owner: N14 (suspected, shown not to happen; now guarded by `game/one_window.rs`) and N8 of the 00:15 review can be closed once this lands. ([report](docs/cloud/obstacles-20261220-0032.md))
+- [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `(36, "band-rest"), (96, "band-drop")` to the `"moth-parade"` bank row in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261220-0038.md))
+- [ ] docs lane: add to GAME_DESIGN "Words fade in steps": "A shed armour plate's steel and rivets lose their glow in four flat shares, the steel a dither ahead of the rivets, while it shrinks smoothly." ([report](docs/cloud/dither-20261220-0038.md))
 - [ ] Owner/harvester: this patch is in the old emulator scope. Take it or drop it. lw3 and lw6 also edit `tools/android_emulator.py`, so harvest with a 3-way merge. ([report](docs/cloud/emulator-20261220-0038.md))
 - [ ] Owner or CI: `LIMIT` is now 385 s against the CI step's 390 s stop. Raise the step's limit to about 400 s. ([report](docs/cloud/emulator-20261220-0038.md))
 - [ ] progression: after only Easy DAILY clears, even S+ ones, `daily_level` (`game/src/menu/daily.rs`) offers Easy forever. Consider stepping up one level after an S on an unfamiliar song. ([report](docs/cloud/sim-20261220-0045.md))
