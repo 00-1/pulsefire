@@ -138,7 +138,10 @@ pub const PIP_RADIUS_SCALE_EASY: f32 = 0.9;
 ///   (`obstacle::NORMAL_WITHOUT_SLUGS`). Older runs meet them there.
 /// * 38: a shielded target's weak spot on Easy and Normal is larger than
 ///   those charts' pips ([`guard_radius_scale`]). Older runs keep 0.85.
-pub const RULES: u16 = 38;
+/// * 39: walls and beams ride in at their beat's average pace, like the
+///   land (`obstacle::EVEN_PACE_RULES`); in swung songs they were at 0.75x.
+///   Older runs meet the old pace.
+pub const RULES: u16 = 39;
 /// Oldest rules with Overdrive, and how long it lasts.
 pub const OVERDRIVE_RULES: u16 = 36;
 pub const OVERDRIVE_BEATS: u64 = 16;

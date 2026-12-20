@@ -71,14 +71,34 @@ const SEEN_MS: i64 = 120;
 /// Rules from which the planner looks up to three beats ahead for another
 /// kind rather than repeat the last one.
 pub const VARIETY_RULES: u16 = 34;
+/// Rules from which an obstacle rides in at its beat's average pace (one
+/// `M_PER_BEAT` per beat), like the land. Before, it took the tempo at its
+/// tick, which in a swung song is the slow first eighth: 0.75x, so walls
+/// and beams slid back over the ground and came into view early.
+pub const EVEN_PACE_RULES: u16 = 39;
+
+/// Metres per second at which one passing on `tick` rides in under `rules`.
+pub fn pace(tick: u64, tempo: &TempoMap, rules: u16) -> f32 {
+    if rules < EVEN_PACE_RULES {
+        return M_PER_BEAT * tempo.bpm_at(tick) as f32 / 60.0;
+    }
+    // The beat that brings it in, or the first one for one on beat 0.
+    let from = tick.saturating_sub(u64::from(PPQ));
+    let beat = tempo.tick_to_seconds(from + u64::from(PPQ)) - tempo.tick_to_seconds(from);
+    (f64::from(M_PER_BEAT) / beat) as f32
+}
 
 impl Obstacle {
     /// One that passes on `tick`, at the pace of the land there.
     pub fn at(kind: Kind, tick: u64, tempo: &TempoMap, rate: u32, seated: bool) -> Obstacle {
+        Obstacle::under(kind, tick, tempo, rate, seated, crate::judge::RULES)
+    }
+    /// [`Obstacle::at`] as a run under `rules` meets it.
+    fn under(kind: Kind, tick: u64, tempo: &TempoMap, rate: u32, seated: bool, rules: u16) -> Obstacle {
         Obstacle {
             kind,
             frame: tempo.tick_to_frame(tick, rate),
-            speed: M_PER_BEAT * tempo.bpm_at(tick) as f32 / 60.0,
+            speed: pace(tick, tempo, rules),
             clear: match (kind, seated) {
                 (Kind::Beam, _) => DUCK_M,
                 (Kind::Slug { .. }, false) => SLUG_CLEAR_M,
@@ -168,7 +188,7 @@ pub(crate) fn plan(chart: &Chart, targets: &[Target], holds: &[Hold], rate: u32,
     }
     let beat = u64::from(PPQ);
     let gap = spacing_beats(chart.difficulty, level) * beat;
-    let place = Place { chart, targets, holds, rate, strike: arena.strike, seated };
+    let place = Place { chart, targets, holds, rate, strike: arena.strike, seated, rules: arena.rules };
     // The first one leaves the player two bars of targets; none comes in the
     // last bar, so the run never ends with one still on its way.
     let (from, to) = (first.tick + 8 * beat, last.saturating_sub(4 * beat));
@@ -236,6 +256,7 @@ struct Place<'a> {
     rate: u32,
     strike: f32,
     seated: bool,
+    rules: u16,
 }
 
 impl Place<'_> {
@@ -257,7 +278,7 @@ impl Place<'_> {
             self.targets.iter().filter(|t| t.frame >= early && t.frame <= frame).all(|t| open(t.frame, t.az, t.el))
                 && self.holds.iter().filter(|h| h.end >= early && h.start <= frame).all(|h| h.path.iter().all(|&(az, el)| open(h.start.max(early), az, el)))
         };
-        kinds.into_iter().map(|kind| Obstacle::at(kind, tick, &chart.tempo, rate, self.seated)).find(fits)
+        kinds.into_iter().map(|kind| Obstacle::under(kind, tick, &chart.tempo, rate, self.seated, self.rules)).find(fits)
     }
 }
 
@@ -407,6 +428,24 @@ mod tests {
         j.update_inputs(&[], j.last_frame() + i64::from(RATE), &mut out);
         out.retain(|o| o.part == Part::Obstacle);
         (out, inputs)
+    }
+
+    #[test]
+    fn they_ride_in_at_the_pace_of_their_beat_even_when_swung() {
+        use crate::tempo::TempoChange;
+        let beat = u64::from(PPQ);
+        // 2:1 eighths at 120 BPM, as a swung song's map.
+        let swung = TempoMap::new(&(0..64).map(|i| TempoChange { tick: i * beat / 2, bpm_milli: if i % 2 == 0 { 90_000 } else { 180_000 } }).collect::<Vec<_>>()).unwrap();
+        for tick in [0, beat, 8 * beat, 20 * beat] {
+            assert!((pace(tick, &swung, crate::judge::RULES) - 6.0).abs() < 1e-4, "{tick}");
+            assert!((pace(tick, &swung, EVEN_PACE_RULES - 1) - 4.5).abs() < 1e-4, "older runs keep the first eighth's pace");
+        }
+        let straight = TempoMap::constant(120_000);
+        assert_eq!(pace(8 * beat, &straight, crate::judge::RULES), pace(8 * beat, &straight, EVEN_PACE_RULES - 1));
+        // Across a tempo change, the beat that brings it in.
+        let step = TempoMap::new(&[TempoChange { tick: 0, bpm_milli: 120_000 }, TempoChange { tick: 8 * beat, bpm_milli: 180_000 }]).unwrap();
+        assert!((pace(8 * beat, &step, crate::judge::RULES) - 6.0).abs() < 1e-4);
+        assert!((pace(9 * beat, &step, crate::judge::RULES) - 9.0).abs() < 1e-4);
     }
 
     #[test]

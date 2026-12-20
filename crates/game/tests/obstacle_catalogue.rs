@@ -10,7 +10,7 @@ use pulsefire_core::autoplay;
 use pulsefire_core::chart::{Chart, Difficulty, Hand, NoteKind};
 use pulsefire_core::geom::{v3, Ray, Vec3};
 use pulsefire_core::judge::{Arena, Form, Input, InputKind, Judge, Judgement, Outcome, Part};
-use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, LEAN_SEATED_M, VARIETY_RULES};
+use pulsefire_core::obstacle::{spacing_beats, Kind, Level, Obstacle, EDGE_M, EVEN_PACE_RULES, LEAN_SEATED_M, M_PER_BEAT, VARIETY_RULES};
 use pulsefire_core::tempo::PPQ;
 use pulsefire_game::authored;
 
@@ -475,4 +475,35 @@ fn placed_obstacles_keep_their_rules_under_mirror_one_hand_and_low() {
     }
     assert!(kept[0] < kept[1], "LOW keeps fewer: {kept:?}");
     assert!(moved > 0, "1 HAND changes which lines fit somewhere");
+}
+
+/// Walls and beams ride in with the land (rules 39, GAME_DESIGN §2): each
+/// covers `M_PER_BEAT` in the beat before it passes, so it stands still on
+/// the ground. Under rules 38 the swung songs brought them at the slow
+/// first eighth's pace (0.75x): they slid back over the land and came into
+/// view a third early, and one passing on Second Wind's tempo step came at
+/// the new tempo over the old land. Older runs still meet them so, and no
+/// other song changes.
+#[test]
+fn walls_and_beams_ride_in_at_the_pace_of_the_land() {
+    let beat_m = |c: &Chart, o: &Obstacle| {
+        let beat = (c.tempo.beat_at_seconds(o.frame as f64 / f64::from(RATE))).round() as u64;
+        o.distance(c.tempo.tick_to_frame((beat - 1) * u64::from(PPQ), RATE), RATE)
+    };
+    let mut slid: Vec<String> = Vec::new();
+    for (name, c) in charts() {
+        for seated in [false, true] {
+            let now = Arena { obstacles: Level::Full, seated, ..Arena::default() };
+            let walls = |a: Arena| Judge::new(&c, RATE, a).obstacles().list().iter().filter(|o| !o.is_slug()).copied().collect::<Vec<_>>();
+            for o in walls(now) {
+                assert!((beat_m(&c, &o) - M_PER_BEAT).abs() < 0.01, "{name} seated {seated}: {} m in its last beat", beat_m(&c, &o));
+            }
+            let song = c.song.clone();
+            if walls(Arena { rules: EVEN_PACE_RULES - 1, ..now }).iter().any(|o| (beat_m(&c, o) - M_PER_BEAT).abs() > 0.01) && !slid.contains(&song) {
+                slid.push(song);
+            }
+        }
+    }
+    slid.sort_unstable();
+    assert_eq!(slid, ["moth-parade", "second-wind", "tin-carousel"]);
 }
