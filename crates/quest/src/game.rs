@@ -2023,7 +2023,8 @@ impl Play {
             Some(p) if track.is_some() && self.fail_t.is_none() => hit_glow::between(t - self.hit_glow, beat, &self.hit_window, &self.tempo, p.accents()),
             _ => 0.0,
         };
-        arena(scene, &self.view, if calm { 0.0 } else { beat }, None, pulse, hit, fade, track, self.heat.at(t));
+        let ride = if calm { 0.0 } else { self.tempo.even_beat_at_seconds(frame as f64 / f64::from(self.rate)) };
+        arena(scene, &self.view, if calm { 0.0 } else { beat }, Ride::Song(ride), pulse, hit, fade, track, self.heat.at(t));
 
         // Freeze decorative rotation and wobble only. Approach and tracking use the song frame.
         let spin_time = if calm { 0.0 } else { t };
@@ -2549,7 +2550,7 @@ pub fn menu_scene(scene: &mut Scene, head: [f32; 3], t: f64, beat: Option<(f64, 
         _ => None,
     };
     let ride = if reduce_motion { 0.0 } else { t * f64::from(knobs::get(Knob::MenuRide)) };
-    arena(scene, view, b, Some(ride), pulse, 0.0, 0.0, track, MENU_HEAT);
+    arena(scene, view, b, Ride::Menu(ride), pulse, 0.0, 0.0, track, MENU_HEAT);
     // Menus: no free sights. The menu's pointer laser (one hand at a time) is
     // the only ray, so the idle hand shows no second laser and the pointing
     // hand no 6 m sight through the panel.
@@ -2733,6 +2734,38 @@ pub struct PulseTrack {
     pub show: ShowTrack,
 }
 
+/// Flashes of the arena in any one second: more than three can set off a
+/// seizure in some people (WCAG 2.3.1), and the land's lamps are a large
+/// part of the view.
+pub const FLASHES_A_SECOND: usize = 3;
+
+/// The kicks that light the land: those that would be a fourth flash within
+/// a second are only heard. Kicks on the beat go first. One on an accent
+/// adds no flash of its own.
+fn unhurried(kicks: Vec<f64>, accents: &[f64], tempo: &pulsefire_core::TempoMap) -> Vec<f64> {
+    let secs = |beat: f64| tempo.tick_to_seconds((beat * f64::from(pulsefire_core::tempo::PPQ)).round() as u64);
+    let mut lit: Vec<f64> = accents.iter().map(|&b| secs(b)).collect();
+    let mut keep = vec![false; kicks.len()];
+    for on_beat in [true, false] {
+        for (k, &beat) in kicks.iter().enumerate().filter(|(_, b)| (b.fract() == 0.0) == on_beat) {
+            let t = secs(beat);
+            let at = lit.partition_point(|&l| l < t);
+            if lit.get(at) == Some(&t) {
+                keep[k] = true;
+                continue;
+            }
+            // With it in place, does any run of one too many fit in a second?
+            lit.insert(at, t);
+            let first = at.saturating_sub(FLASHES_A_SECOND);
+            keep[k] = !lit[first..].windows(FLASHES_A_SECOND + 1).take(at - first + 1).any(|w| w[FLASHES_A_SECOND] - w[0] < 1.0);
+            if !keep[k] {
+                lit.remove(at);
+            }
+        }
+    }
+    kicks.into_iter().zip(keep).filter_map(|(b, k)| k.then_some(b)).collect()
+}
+
 impl PulseTrack {
     pub fn from_song(song: &pulsefire_audio::song::Song) -> PulseTrack {
         use pulsefire_audio::song::{SeqEvent, Song};
@@ -2743,9 +2776,11 @@ impl PulseTrack {
             v.dedup();
             v
         }
+        let accents = beats(song, |e| e.salience >= 3);
+        let kicks = beats(song, |e| e.instr == pulsefire_audio::synth::Instr::Kick && e.vel > 0.0);
         PulseTrack {
-            accents: beats(song, |e| e.salience >= 3),
-            kicks: beats(song, |e| e.instr == pulsefire_audio::synth::Instr::Kick && e.vel > 0.0),
+            kicks: unhurried(kicks, &accents, &song.tempo),
+            accents,
             show: ShowTrack::from_song(song),
         }
     }
@@ -2801,19 +2836,34 @@ impl Heat {
     }
 }
 
+/// How far the land has come, in beats of 3 m.
+#[derive(Clone, Copy)]
+enum Ride {
+    /// At the menus' own slow pace.
+    Menu(f64),
+    /// With the song, evenly within each beat
+    /// ([`pulsefire_core::TempoMap::even_beat_at_seconds`]): a land that swung with a
+    /// shuffle would surge twice a beat, the motion most likely to sicken.
+    Song(f64),
+}
+
 /// `heat` 0..=1 lights the show's beams (the multiplier in play). Without a
 /// `track` the light is steady and the land the plain one. `beat` times the
-/// lights and the ride. Menus give their own `ride`; a song never does, as
-/// its obstacles come at the speed of the land.
+/// lights, `ride` everything that moves with the land.
 #[allow(clippy::too_many_arguments)]
-fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: ArenaPulse, hit: f32, fade: f32, track: Option<&ShowTrack>, heat: f32) {
+fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Ride, music: ArenaPulse, hit: f32, fade: f32, track: Option<&ShowTrack>, heat: f32) {
     let show = &track.map_or_else(Show::default, |t| t.at(beat));
     // Menus show the plain land: its pieces lie at no beat of the preview.
-    let drops = track.filter(|_| ride.is_none());
+    let drops = track.filter(|_| matches!(ride, Ride::Song(_)));
     // In a song the land may lag the music (RIDE SPEED, and the LAB's knob):
     // comfort first.
-    let pace = if ride.is_none() { f64::from(knobs::get(Knob::Ride) * view.ride) } else { 1.0 };
-    let ride = ride.unwrap_or(beat * pace);
+    let (ride, pace) = match ride {
+        Ride::Menu(way) => (way, 1.0),
+        Ride::Song(way) => {
+            let pace = f64::from(knobs::get(Knob::Ride) * view.ride);
+            (way * pace, pace)
+        }
+    };
     // Each light takes the brighter cue. Never add a hit to a downbeat.
     let kick = music.kick.max(0.5 * hit);
     let pulse = music.backdrop.max(hit);
@@ -3947,7 +3997,7 @@ mod tests {
                     shared(&sc, &format!("{} menu, beat {beat}", spec.id));
                     let mut sc = Scene::default();
                     let show = (!calm).then_some(&track.show);
-                    super::arena(&mut sc, &view, beat, None, track.at(beat), 0.4, 0.3, show, 1.0);
+                    super::arena(&mut sc, &view, beat, super::Ride::Song(beat), track.at(beat), 0.4, 0.3, show, 1.0);
                     shared(&sc, &format!("{} song, beat {beat}", spec.id));
                     movers += sc.ground.iter().filter(|g| g.inst.color[3] != 0.0).count();
                 }
@@ -4063,7 +4113,7 @@ mod tests {
         // The world passes, unless motion is reduced.
         let ground = |p: &Play, beat: f64| {
             let mut sc = Scene::default();
-            p.build_scene(before, 0.0, beat, &hands, &mut sc);
+            p.build_scene((beat * 24_000.0) as i64, 0.0, beat, &hands, &mut sc);
             sc.ground.iter().map(|g| g.inst).collect::<Vec<_>>()
         };
         assert_ne!(ground(&p, 4.0)[0].pos[2], ground(&p, 4.37)[0].pos[2]);
@@ -5930,7 +5980,26 @@ mod tests {
     }
 
     #[test]
+    fn the_music_never_flashes_the_arena_more_than_three_times_a_second() {
+        let mut quiet = 0;
+        for spec in pulsefire_audio::song::CATALOGUE {
+            let song = Song::generate(spec);
+            let track = PulseTrack::from_song(&song);
+            let mut lit: Vec<f64> = track.kicks().iter().chain(track.accents()).map(|b| song.tempo.tick_to_seconds((b * 480.0).round() as u64)).collect();
+            lit.sort_by(f64::total_cmp);
+            lit.dedup();
+            assert!(lit.windows(super::FLASHES_A_SECOND + 1).all(|w| w[super::FLASHES_A_SECOND] - w[0] >= 1.0), "{}", spec.id);
+            let kicks = song.events.iter().filter(|e| e.instr == pulsefire_audio::synth::Instr::Kick && e.vel > 0.0 && e.tick <= song.end_tick());
+            let heard = kicks.map(|e| e.tick).collect::<std::collections::BTreeSet<_>>().len();
+            assert!(track.kicks().len() * 10 >= heard * 8, "{}: {} of {heard} kicks light the land", spec.id, track.kicks().len());
+            quiet += heard - track.kicks().len();
+        }
+        assert!(quiet > 0, "some song kicks faster than the lights may follow");
+    }
+
+    #[test]
     fn menus_ride_slowly_by_the_clock_whatever_plays() {
+        use pulsefire_core::tempo::PPQ;
         let view = play().view;
         let none = [HandPose::default(); 2];
         let z = |t: f64, beat: Option<f64>| {
@@ -5949,9 +6018,45 @@ mod tests {
         let menu = f64::from(moved) / 0.5;
         for spec in pulsefire_audio::song::CATALOGUE {
             let song = Song::generate(spec);
-            let slowest = (0..=song.end_tick()).step_by(960).map(|t| song.tempo.bpm_at(t)).fold(f64::MAX, f64::min);
-            let play = slowest / 60.0 * terrain::RIDE_M_PER_BEAT;
+            let way = |beat: u64| song.tempo.tick_to_seconds(beat * u64::from(PPQ));
+            let longest = (0..song.end_tick() / u64::from(PPQ)).map(|b| way(b + 1) - way(b)).fold(0.0, f64::max);
+            let play = terrain::RIDE_M_PER_BEAT / longest;
             assert!(menu <= 0.3 * play + 1e-3, "{}: {menu} m/s against {play}", spec.id);
+        }
+    }
+
+    /// Comfort: between two frames the land moves as far as between the two
+    /// before, in every song. Only a change of tempo may change its speed, in
+    /// one step. Walls and beams come at that same speed.
+    #[test]
+    fn the_land_never_surges_within_a_beat() {
+        use pulsefire_core::obstacle::{Kind, Obstacle};
+        use pulsefire_core::tempo::PPQ;
+        const HZ: f64 = 90.0;
+        for spec in pulsefire_audio::song::CATALOGUE {
+            let chart = Song::generate(spec).chart(Difficulty::Easy);
+            let tempo = &chart.tempo;
+            let p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            let z = |frame: i64| {
+                let mut sc = Scene::default();
+                let t = frame as f64 / f64::from(RATE);
+                p.build_scene_with(frame, t, tempo.beat_at_seconds(t), None, false, &[HandPose::default(); 2], &mut sc);
+                f64::from(sc.ground[0].inst.pos[2])
+            };
+            // Four bars from the count-in on, and four over each change.
+            let changes = spec.tempo_changes.iter().map(|&(bar, _)| tempo.tick_to_seconds(u64::from(bar) * 4 * u64::from(PPQ)));
+            let mut steps = 0;
+            for from in std::iter::once(0.0).chain(changes) {
+                let at = |i: i32| z(((from + f64::from(i) / HZ) * f64::from(RATE)).round() as i64);
+                let run: Vec<f64> = (-180..360).map(at).collect();
+                let moved: Vec<f64> = run.windows(2).map(|w| (w[1] - w[0]).rem_euclid(f64::from(terrain::PIECE_M))).collect();
+                steps += moved.windows(2).filter(|w| (w[1] - w[0]).abs() > 1e-3).count();
+            }
+            // A change inside a frame's step shows in two of them.
+            assert!(steps <= 2 * spec.tempo_changes.len(), "{}: {steps} changes of speed", spec.id);
+            let wall = Obstacle::at(Kind::Beam, 16 * u64::from(PPQ), tempo, RATE, false).speed;
+            let beat = tempo.tick_to_seconds(17 * u64::from(PPQ)) - tempo.tick_to_seconds(16 * u64::from(PPQ));
+            assert!((f64::from(wall) - terrain::RIDE_M_PER_BEAT / beat).abs() < 1e-3, "{}: {wall} m/s", spec.id);
         }
     }
 

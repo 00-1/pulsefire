@@ -11,7 +11,7 @@
 | **Every shot answered within one frame** | A trigger edge produces a sound, a haptic pulse and a light flash. The audio command is queued before the next mixer burst, and the visual appears on the next displayed frame. Feedback never waits on judgement bookkeeping. |
 | **The audio clock is the referee** | [Two times for one shot](ARCHITECTURE.md#two-times-for-one-shot) maps button edges and tracked poses to song frames. Replaying the same ordered inputs at those frames must reproduce the score. |
 | **The music is the level** | One sequencer schedule drives the drums, the target times and the light pulses, so nothing can drift apart. |
-| **Comfortable and readable** | The land glides straight towards the player at a constant speed, 3 m a beat: no turns, no acceleration, and no walking by stick. Reduce Motion stops it. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
+| **Comfortable and readable** | The land glides straight towards the player at a constant speed, 3 m a beat and even within each beat also in a shuffle (`TempoMap::even_beat_at_seconds`): no turns, no acceleration (Second Wind's one change of tempo is a single step), and no walking by stick. Reduce Motion stops it. Play works seated or standing. Only imminent targets are bright, and the arena stays dark. |
 | **Honest feedback** | Every judgement shows whether it was early or late and by how many milliseconds (optional). Calibration is fast and visible. |
 
 ## 2. Core loop
@@ -817,7 +817,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.
 * In the target field, feedback flashes stay at or below 40% of the brightness of an imminent target. The distant scenery and the platform rim have separate limits below.
 * Combo accents are ducked under a hit on the same tick.
-* Salience-3 accents light the backdrop and kicks light the land. A Perfect or Great shot can also light the beat sun, sky, beat lines and platform rim at up to 35% of an accent, and the land’s lamps at up to 17.5% of a kick. Each light uses the stronger cue. The hit fades to about 30% of its peak in 100 ms and ends at 500 ms.
+* Salience-3 accents light the backdrop and kicks light the land, together at most three times in any second (WCAG 2.3.1, for photosensitive players; `unhurried` in `quest/src/game.rs`, measured in pixels by the `flashes` screenshot set). A Perfect or Great shot can also light the beat sun, sky, beat lines and platform rim at up to 35% of an accent, and the land’s lamps at up to 17.5% of a kick. Each light uses the stronger cue. The hit fades to about 30% of its peak in 100 ms and ends at 500 ms.
 * Burst pips count as shots. A twin lights the arena once, on completion. Hold ticks, mines and obstacles add no light. Reduce Motion, calibration and the fail sequence omit the hit lighting.
 
 ## 9. Art direction and performance budget

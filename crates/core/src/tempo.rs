@@ -144,6 +144,28 @@ impl TempoMap {
         beat_base + (secs - start) * (cur.bpm_milli as f64 / 1000.0) / 60.0
     }
 
+    /// [`Self::tick_to_seconds`] in plain floats, for every frame's drawing.
+    fn seconds_near(&self, tick: u64) -> f64 {
+        let s = self.seg_for(tick);
+        s.num as f64 / s.den as f64 + (tick - s.tick) as f64 * 60_000.0 / (f64::from(PPQ) * f64::from(s.bpm_milli))
+    }
+
+    /// Beat position for motion the eye follows (the ride): each beat runs at
+    /// its own average pace, so a swung map's long and short eighths do not
+    /// make the land surge. The same as [`Self::beat_at_seconds`] on every
+    /// whole beat, and everywhere while the tempo holds still.
+    pub fn even_beat_at_seconds(&self, secs: f64) -> f64 {
+        let beat = self.beat_at_seconds(secs);
+        // The count-in runs at the first beat's pace.
+        let whole = beat.max(0.0) as u64;
+        let (from, to) = (whole * u64::from(PPQ), (whole + 1) * u64::from(PPQ));
+        if self.segs.partition_point(|s| s.tick <= from) == self.segs.partition_point(|s| s.tick < to) {
+            return beat;
+        }
+        let (start, end) = (self.seconds_near(from), self.seconds_near(to));
+        whole as f64 + (secs - start) / (end - start)
+    }
+
     pub fn bpm_at(&self, tick: u64) -> f64 {
         self.seg_for(tick).bpm_milli as f64 / 1000.0
     }
@@ -190,6 +212,36 @@ mod tests {
         );
         let dup = [TempoChange { tick: 0, bpm_milli: 120_000 }, TempoChange { tick: 0, bpm_milli: 90_000 }];
         assert_eq!(TempoMap::new(&dup).unwrap_err(), TempoError::NotIncreasing(0));
+    }
+
+    /// 2:1 eighths, as the catalogue's shuffles are mapped.
+    fn swung(bpm_milli: u32, eighths: u64) -> TempoMap {
+        let eighth = |i: u64| TempoChange { tick: i * 240, bpm_milli: if i % 2 == 0 { bpm_milli * 3 / 4 } else { bpm_milli * 3 / 2 } };
+        TempoMap::new(&(0..eighths).map(eighth).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn an_even_beat_does_not_surge_in_a_swung_map() {
+        let m = swung(120_000, 128);
+        for k in 0..64u64 {
+            let s = m.tick_to_seconds(k * 480);
+            assert!((m.even_beat_at_seconds(s) - k as f64).abs() < 1e-9, "beat {k}");
+        }
+        // From the count-in on, two beats a second at any moment.
+        for i in -270..2800 {
+            let s = f64::from(i) / 90.0;
+            assert!((m.even_beat_at_seconds(s) - 2.0 * s).abs() < 1e-9, "{s} s");
+        }
+        assert!((m.beat_at_seconds(0.25) - 0.375).abs() < 1e-9, "the music's own beat still swings");
+    }
+
+    #[test]
+    fn an_even_beat_is_the_beat_where_the_tempo_holds() {
+        let m = TempoMap::new(&[TempoChange { tick: 0, bpm_milli: 105_000 }, TempoChange { tick: 480 * 4, bpm_milli: 140_000 }]).unwrap();
+        for i in -200..2000 {
+            let s = f64::from(i) / 90.0;
+            assert_eq!(m.even_beat_at_seconds(s), m.beat_at_seconds(s), "{s} s");
+        }
     }
 
     #[test]
