@@ -89,6 +89,9 @@ FORMATS = {
     "hits": "hit notes on_beat={} late={} cut={}",
     "end": "run end cleared={} grade={}",
     "lab": "lab {} {from} -> {to} song={song} beat={beat}",
+    # The whole-run summary (`song_perf.rs`) and each of its three parts.
+    "song_perf": "perf song {} {:?} run {} {:.0}Hz frames {} late {} dropped {}",
+    "song_part": "{name} p50 {:.2} p99 {:.2} worst1% {:.2} max {:.2}ms",
 }
 
 
@@ -112,6 +115,7 @@ MIN_INTERVALS = 1000
 # Refusals the game answers with a fallback: worth a look, not a fault.
 TOLERATED = re.compile(r"touch_controller_plus bindings: |foveation level |foveated swapchain failed |fragment density map failed |request \S+ Hz failed: |performance metrics enable: |perf level \S+ sustained-high: ")
 GPU_BUDGET_MS = {72: 10.5, 90: 8.5, 120: 6.5}
+SONG_PART = re.compile(r"\| (frame|cpu|gpu) p50 (\S+) p99 (\S+) worst1% (\S+) max (\S+)ms")
 
 
 def num(x):
@@ -220,6 +224,8 @@ class Log:
                 self.run["switches"].append(f"{before} -> {after} Hz")
         if "frame" in got:
             self.perf(got)
+        if "song_perf" in got:
+            self.whole(s, got["song_perf"])
         # All three reports sample the same cumulative AAudio stream counter.
         if "opened" in got:
             self.audio_rate = num(got["opened"][0])
@@ -301,6 +307,21 @@ class Log:
         row["fov"] = got["fov"][0] if "fov" in got else "?"
         r["perf"].append(row)
 
+    def whole(self, s, g):
+        """A run's `perf song` summary. It comes on the first frame after the
+        run ended, which can be after the next run's start (RESTART): give
+        it to the newest run of this launch with its song and difficulty
+        that has none yet, and not to the open one while an older can take it."""
+        song, diff, _, hz, frames, late, dropped = g
+        free = [r for r in self.runs if r["launch"] == len(self.launches) and "whole" not in r
+                and r["song"] == song and r["diff"].lower() == diff.lower()]
+        if len(free) > 1 and free[-1] is self.run:
+            free.pop()
+        if not free:
+            return
+        parts = {m[1]: tuple(num(x) for x in m.groups()[1:]) for m in SONG_PART.finditer(s)}
+        free[-1]["whole"] = {"hz": num(hz), "frames": num(frames), "late": num(late), "dropped": num(dropped), **parts}
+
     def close(self, how):
         if self.run:
             self.run["end"] = how
@@ -343,6 +364,56 @@ def run_table(log):
                      f"{r['xruns']:.0f}", hit, end])
     w = [max(len(r[c]) for r in rows) for c in range(len(head))]
     return "\n".join("  ".join(x.ljust(n) for x, n in zip(r, w)).rstrip() for r in rows)
+
+
+def whole_table(log):
+    """Every live frame of each run (`perf song`): p99 and the mean of the slowest 1 %."""
+    head = ["#", "song", "diff", "Hz", "frames", "late", "dropped", "frame p99", "frame w1%", "frame max",
+            "cpu p99", "cpu w1%", "gpu p50", "gpu p99", "gpu w1%", "gpu max"]
+    rows = [head]
+    for i, r in enumerate(log.runs, 1):
+        w = r.get("whole")
+        if not w:
+            continue
+        part = lambda k, j: show(w[k][j], 2) if k in w else "-"
+        rows.append([str(i), r["song"], r["diff"], show(w["hz"], 0), f"{w['frames']:.0f}", f"{w['late']:.0f}", f"{w['dropped']:.0f}",
+                     part("frame", 1), part("frame", 2), part("frame", 3), part("cpu", 1), part("cpu", 2),
+                     part("gpu", 0), part("gpu", 1), part("gpu", 2), part("gpu", 3)])
+    if len(rows) == 1:
+        return None
+    w = [max(len(r[c]) for r in rows) for c in range(len(head))]
+    return "\n".join("  ".join(x.ljust(n) for x, n in zip(r, w)).rstrip() for r in rows)
+
+
+def whole_checks(log, add):
+    """A4 and A5 over each run's whole live play, so a slow moment between
+    two once-a-second reports still counts."""
+    songs = [(i, r) for i, r in enumerate(log.runs, 1) if r["kind"] in ("song", "section", "endless")]
+    for i, r in songs:
+        w = r.get("whole")
+        if not w:
+            continue
+        hz = next((b for b in GPU_BUDGET_MS if abs(w["hz"] - b) < 3), None)
+        label = f"whole run {i} ({r['song']} {r['diff']}, {w['hz']:.0f} Hz)"
+        periods = w["frames"] + w["dropped"]
+        if periods < MIN_INTERVALS:
+            add("A4", "LOOK", f"{label} too short to judge: {w['frames']:.0f} frames, needs {MIN_INTERVALS}")
+            continue
+        share = 100 * w["dropped"] / periods
+        add("A4", "PASS" if share <= 0.1 else "FAIL",
+            f"{label} dropped {w['dropped']:.0f} of {periods:.0f} display periods in {w['late']:.0f} late frames ({share:.3f}%, goal 0.1%)")
+        if hz is None:
+            add("A5", "LOOK", f"{label}: no GPU budget for this rate")
+        elif "gpu" in w and w["gpu"][0] > 0:
+            # The slowest 1 % is not a p99: over budget there is a look, not a fault.
+            p99, worst = w["gpu"][1], w["gpu"][2]
+            budget = GPU_BUDGET_MS[hz]
+            verdict = "FAIL" if p99 > budget else "LOOK" if worst > budget else "PASS"
+            add("A5", verdict, f"{label} GPU p99 {p99:.2f} ms, slowest 1% {worst:.2f} ms (budget {budget} ms)")
+        else:
+            add("A5", "NOT SEEN", f"{label} GPU times")
+    if any(r["perf"] for _, r in songs) and not any("whole" in r for _, r in songs):
+        add("A4", "NOT SEEN", "whole-run summaries (`perf song`, builds from 20 Dec)")
 
 
 def checks(log):
@@ -430,6 +501,7 @@ def checks(log):
             add("A5", "NOT SEEN", f"{label} GPU times after warm-up")
         else:
             add("A5", "PASS" if gpu <= budget else "FAIL", f"{label} worst GPU p99 {gpu:.2f} ms (budget {budget} ms)")
+    whole_checks(log, add)
     for hz in (90, 120):
         if hz not in seen_rates:
             add("A4", "NOT SEEN", f"a song at {hz} Hz")
@@ -512,6 +584,9 @@ def report(text):
                 "Timing columns skip the first 8 reports and require 602 measured intervals after start or resume.",
                 "Taps show the final retained p50/p99 over up to 600 presses, possibly including menus and earlier songs.",
                 run_table(log), ""]
+        whole = whole_table(log)
+        if whole:
+            out += ["Whole runs (`perf song`: every live frame, w1% = mean of the slowest 1%, ms)", whole, ""]
     else:
         out += ["No runs in the log (builds before the `run start` line do not write them).", ""]
     order = ["FAIL", "LOOK", "PASS", "NOT SEEN"]
@@ -842,6 +917,58 @@ def self_test():
 KNOBS = pathlib.Path(__file__).resolve().parent.parent / "crates/core/src/knobs.rs"
 
 
+def self_test_whole():
+    def summary(song, diff, gen, frames, late, dropped, gpu99, gpu_w1):
+        return (f"perf song {song} {diff} run {gen} 90Hz frames {frames} late {late} dropped {dropped}"
+                " | frame p50 11.20 p99 11.30 worst1% 22.21 max 33.33ms | cpu p50 4.10 p99 4.10 worst1% 14.04 max 24.03ms"
+                f" | gpu p50 6.00 p99 {gpu99:.2f} worst1% {gpu_w1:.2f} max 9.90ms")
+
+    # The line `song_perf.rs` writes must not be read as a once-a-second report.
+    one = Log([])
+    one.line(summary("glasswork", "Normal", 1, 200, 1, 2, 6.0, 6.0))
+    assert not one.hits["frame"] and not one.runs
+    log = Log([])
+    log.line("pulsefire 0.1.0 (3af3447aa) starting")
+    log.line("run start kind=song song=glasswork diff=normal")
+    # RESTART: the next run starts before the first one's summary arrives.
+    log.line("run start kind=song song=glasswork diff=normal")
+    log.line(summary("glasswork", "Normal", 1, 5400, 3, 4, 7.9, 9.1))
+    log.line("run end cleared=1 grade=A")
+    log.line(summary("glasswork", "Normal", 2, 5400, 9, 12, 8.6, 9.5))
+    # A run left before its first live frame writes no summary.
+    log.line("run start kind=song song=moth-parade diff=hard")
+    log.line("run quit")
+    log.line("run start kind=song song=moth-parade diff=hard")
+    log.line("run end cleared=0 grade=F")
+    log.line(summary("moth-parade", "Hard", 4, 300, 0, 0, 5.0, 5.0))
+    # A summary in a new launch is never given to a run of an earlier one.
+    log.line("pulsefire 0.1.0 (3af3447aa) starting")
+    log.line(summary("moth-parade", "Hard", 3, 300, 0, 0, 5.0, 5.0))
+    log.line("run start kind=song song=glasswork diff=normal")
+    log.line("run quit")
+    a, b, c, d, e = log.runs
+    assert (a["whole"]["late"], a["whole"]["dropped"], a["whole"]["gpu"]) == (3, 4, (6.0, 7.9, 9.1, 9.9)), a
+    assert b["whole"]["dropped"] == 12 and "whole" not in c and d["whole"]["frames"] == 300 and "whole" not in e
+    got = checks(log)
+    for want in [
+        ("A4", "PASS", "whole run 1 (glasswork normal, 90 Hz) dropped 4 of 5404 display periods in 3 late frames (0.074%, goal 0.1%)"),
+        ("A5", "LOOK", "whole run 1 (glasswork normal, 90 Hz) GPU p99 7.90 ms, slowest 1% 9.10 ms (budget 8.5 ms)"),
+        ("A4", "FAIL", "whole run 2 (glasswork normal, 90 Hz) dropped 12 of 5412 display periods in 9 late frames (0.222%, goal 0.1%)"),
+        ("A5", "FAIL", "whole run 2 (glasswork normal, 90 Hz) GPU p99 8.60 ms, slowest 1% 9.50 ms (budget 8.5 ms)"),
+        ("A4", "LOOK", "whole run 4 (moth-parade hard, 90 Hz) too short to judge: 300 frames, needs 1000"),
+    ]:
+        assert want in got, (want, got)
+    table = whole_table(log)
+    assert table.splitlines()[1].split() == ["1", "glasswork", "normal", "90", "5400", "3", "4", "11.30", "22.21", "33.33",
+                                             "4.10", "14.04", "6.00", "7.90", "9.10", "9.90"], table
+    assert len(table.splitlines()) == 4 and "Whole runs" in report("\n".join(f"I pulsefire: {x}" for x in [
+        "run start kind=song song=glasswork diff=normal", "run quit", summary("glasswork", "Normal", 1, 2000, 0, 0, 6.0, 6.0)]))
+    # Logs from builds before the summary say so once.
+    old = checks(Log(sample().splitlines()))
+    assert ("A4", "NOT SEEN", "whole-run summaries (`perf song`, builds from 20 Dec)") in old
+    assert whole_table(Log(sample().splitlines())) is None
+
+
 def lab(text, source):
     """Where each LAB knob ended, and sed commands for the ones that moved.
     A restart of the game puts every knob back, so each launch starts over,
@@ -896,6 +1023,7 @@ I/pulsefire( 1): lab ROOM_WET 0.4 -> 0.35 song=glasswork beat=77
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         self_test()
+        self_test_whole()
         self_test_lab()
     elif len(sys.argv) == 3 and sys.argv[1] == "--lab":
         print(lab(pathlib.Path(sys.argv[2]).read_text(errors="replace"), KNOBS.read_text()))
