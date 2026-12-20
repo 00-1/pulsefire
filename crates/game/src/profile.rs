@@ -654,6 +654,11 @@ pub struct Profile {
     /// same (a best's plays may grow), so going back to the newer build
     /// finds its level instead of a plain 1 or, worse, a 0.
     pub flags: std::collections::BTreeMap<String, (String, Vec<(usize, String)>)>,
+    /// Medal and mission bits a newer build stored above our byte (a 9th
+    /// modifier or mission): `medal <song> <difficulty>` -> those bits.
+    /// The low byte plays as ours on the same row, so a newer row never
+    /// hides the medals we know; these are written back on that row.
+    pub newer_bits: std::collections::BTreeMap<String, u32>,
 }
 
 /// An on/off field: 0 is off and 1 is on. A newer build's higher level
@@ -1028,11 +1033,12 @@ impl Profile {
             // The length goes last: an older build reading a trailing field ignores it.
             let _ = writeln!(s, "practice {} {} {} {} {} {}", b.song, b.difficulty.name(), b.start_bar, b.acc_bp, u8::from(b.full_combo), b.bars);
         }
-        for (id, d, bits) in &self.medals {
-            let _ = writeln!(s, "medal {id} {} {bits}", d.name());
-        }
-        for (id, d, bits) in &self.missions {
-            let _ = writeln!(s, "mission {id} {} {bits}", d.name());
+        for (kind, rows) in [("medal", &self.medals), ("mission", &self.missions)] {
+            for (id, d, bits) in rows {
+                let key = format!("{kind} {id} {}", d.name());
+                let newer = self.newer_bits.get(&key).copied().unwrap_or(0);
+                let _ = writeln!(s, "{key} {}", u32::from(*bits) | newer);
+            }
         }
         for t in &self.tours {
             let _ = writeln!(s, "tour {} {} {} {} {}", t.songs, t.difficulty.name(), t.cleared, t.score, u8::from(t.assist));
@@ -1242,18 +1248,19 @@ impl Profile {
                 [kind @ ("medal" | "mission"), id, diff, bits, ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
                     let bits: u32 = bits.parse().map_err(|_| err())?;
-                    // Newer builds' medals stay on their own row beside ours.
                     // A duplicate's bits join the first row, which keeps its fields.
                     let rows = if *kind == "mission" { &p.missions } else { &p.medals };
-                    stands = !rows.iter().any(|m| m.0 == *id && m.1 == d);
-                    match u8::try_from(bits) {
-                        Ok(bits) if *kind == "mission" => {
-                            p.add_missions(id, d, bits);
-                        }
-                        Ok(bits) => {
-                            p.add_medals(id, d, bits);
-                        }
-                        Err(_) => p.extra.push(l.to_string()),
+                    // A zero row is never written, so its fields go with it.
+                    stands = bits != 0 && !rows.iter().any(|m| m.0 == *id && m.1 == d);
+                    // A newer build's bits above our byte are kept beside
+                    // the row; the bits we know still count as ours.
+                    let (low, high) = ((bits & 0xff) as u8, bits & !0xff);
+                    let rows = if *kind == "mission" { &mut p.missions } else { &mut p.medals };
+                    if bits != 0 {
+                        add_bits(rows, id, d, low);
+                    }
+                    if high != 0 {
+                        *p.newer_bits.entry(format!("{kind} {id} {}", d.name())).or_default() |= high;
                     }
                 }
                 ["tour", songs, diff, cleared, score, _, ..] => {
@@ -1718,10 +1725,11 @@ mod tests {
         let text = "pulsefire-profile 1\ncalibrated 1\nmedal glasswork hard 2\nmedal glasswork hard 258\nmission glasswork hard 258\nmission glasswork hard 3\nmission glasswork master 1\ndaily 20806 glasswork 512 1 7 9\n";
         let p = Profile::parse(text).unwrap();
         assert!(p.calibrated);
-        assert_eq!(p.medals("glasswork", Difficulty::Hard), 2);
+        assert_eq!((p.medals("glasswork", Difficulty::Hard), p.missions("glasswork", Difficulty::Hard)), (2, 3));
         assert_eq!(p.daily.as_ref().map(|d| (d.unknown_modifier, d.streak, d.best)), Some((Some(512), 7, 9)));
         let saved = p.to_text();
-        for row in ["medal glasswork hard 2\n", "medal glasswork hard 258\n", "mission glasswork hard 258\n", "mission glasswork hard 3\n", "mission glasswork master 1\n", "daily 20806 glasswork 512 1 7 9\n"] {
+        // Duplicates join on one row, the newer build's 9th bit included.
+        for row in ["medal glasswork hard 258\n", "mission glasswork hard 259\n", "mission glasswork master 1\n", "daily 20806 glasswork 512 1 7 9\n"] {
             assert_eq!(saved.matches(row).count(), 1, "{row}{saved}");
         }
         assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved);
@@ -1963,6 +1971,8 @@ mod grades;
 mod flags;
 #[cfg(test)]
 mod lessons;
+#[cfg(test)]
+mod wide_bits;
 
 #[cfg(test)]
 mod recovery {
