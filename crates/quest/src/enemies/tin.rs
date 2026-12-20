@@ -1,5 +1,6 @@
 //! Tin Carousel's wind-up toys. Painted tin with a seam of trim, each a
-//! little stiff: the key turns, the horses ride their poles.
+//! little stiff: the key turns, the horses ride their poles, a lone horse
+//! rocks on its own and the drum beats the oom-pah.
 
 // A round tin bird with a seam round its belly and a key in its back.
 pub(super) const WINDUP: &[&str] = &["...tt", "..bbb", ".bbbb", "bdhbb", "bddbb", "bbbbb", ".tttt", "..t.t"];
@@ -26,6 +27,28 @@ pub(super) fn bob(beat: Option<f64>, rate: f64) -> f32 {
     beat.map_or(0.0, |b| 1.5 * super::turn(b * rate).cos())
 }
 
+/// How far a lone horse rocks on its pole, radians about its width: level
+/// as the carousel's horses top out every second beat, its head dipped
+/// towards the player at the bottom of the ride. Never thrown back, which
+/// would lift its forelock into the ring. Reduce Motion leaves it upright.
+pub(super) fn rock(beat: Option<f64>) -> f32 {
+    beat.map_or(0.0, |b| ROCK * 0.5 * (1.0 - super::turn(b * 0.5).cos()))
+}
+pub(super) const ROCK: f32 = 0.2;
+
+/// A drum's crouch, beating the waltz's oom-pah: the oom on the beat and a
+/// lighter pah on its last third, half a beat on in the swung tempo map.
+/// Each falls back fast, so the drum stands still in the middle third,
+/// where the music box rings.
+pub(super) fn thump(beat: f64) -> f32 {
+    let x = beat.rem_euclid(1.0) as f32;
+    let hit = |at: f32, depth: f32| if x >= at { depth * (-DAMP * (x - at)).exp() } else { 0.0 };
+    hit(0.0, OOM) + hit(0.5, PAH)
+}
+const OOM: f32 = 0.1;
+const PAH: f32 = 0.055;
+const DAMP: f32 = 9.0;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,6 +65,47 @@ mod tests {
             assert!((bob(Some(b + 1.0), 0.5) + 1.5).abs() < 1e-4);
         }
         assert_eq!(bob(None, 1.0), 0.0);
+    }
+
+    #[test]
+    fn a_drum_beats_oom_on_the_beat_and_a_lighter_pah_half_a_beat_on() {
+        for b in [0.0, 3.0, 811.0] {
+            let at = |x: f64| thump(b + x);
+            assert!((at(0.0) - OOM).abs() < 1e-3, "{b}");
+            assert!((at(0.5) - PAH).abs() < 2e-3, "{b}");
+            assert!(at(0.0) > at(0.5), "the oom is the heavier");
+            // Still while the music box rings in the middle third.
+            assert!(at(0.3) < 0.01 && at(0.45) < 0.01, "{}", at(0.3));
+            assert!(at(0.05) < at(0.0) && at(0.55) < at(0.5), "each falls back");
+        }
+    }
+
+    /// A lone horse's turn about its width, from its body's instance.
+    fn pitch(beat: Option<f64>) -> f32 {
+        let mut scene = Scene::default();
+        let stance = Stance { pos: [0.0; 3], face: math::QUAT_ID, size: 1.0, body: [1.0; 3], trim: [0.0; 3], glow: 1.0, beat, id: 5 };
+        enemies::draw(&mut scene, Pony, &stance);
+        let body = scene.lists[BASE_MESHES + Pony as usize][0];
+        // Its top: +Y turned, z towards the player.
+        let up = math::quat_rotate(body.rot, [0.0, 1.0, 0.0]);
+        assert!(up[0].abs() < 1e-5, "it rocks, it does not sway: {up:?}");
+        up[2].atan2(up[1])
+    }
+
+    #[test]
+    fn a_lone_horse_dips_its_head_as_the_carousels_horses_ride_down() {
+        for b in [0.0, 2.0, 812.0] {
+            // Level as the riders top out, head down to the player at the bottom.
+            assert!(pitch(Some(b)).abs() < 1e-4, "{b}: {}", pitch(Some(b)));
+            assert!((pitch(Some(b + 1.0)) - ROCK).abs() < 1e-4, "bottom: towards the player");
+            assert!((pitch(Some(b + 0.5)) - ROCK * 0.5).abs() < 1e-3, "on the way down");
+            assert!(bob(Some(b), 0.5) > 0.0 && bob(Some(b + 1.0), 0.5) < 0.0, "in step with the riders");
+            for k in 0..64 {
+                let p = pitch(Some(b + f64::from(k) / 32.0));
+                assert!((-1e-4..=ROCK + 1e-4).contains(&p), "never thrown back: {p}");
+            }
+        }
+        assert_eq!(pitch(None), 0.0, "Reduce Motion stands it upright");
     }
 
     #[test]

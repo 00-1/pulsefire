@@ -545,13 +545,15 @@ fn body_pose(s: Species, st: &Stance) -> (Quat, f32, f32) {
         if matches!(s, Species::Locomotive | Species::Radio) {
             return (0.0, 1.0, 1.0);
         }
-        let lean = 0.14 * turn(b / 4.0 + phase).sin();
+        // A horse rocks on its pole (`tin::rock`) instead of swaying.
+        let lean = if s == Species::Pony { 0.0 } else { 0.14 * turn(b / 4.0 + phase).sin() };
         if s == Species::Pufferfish {
             let size = undertow::inflate(b);
             return (lean, size, size);
         }
         let squash = match s {
             Species::Bullfrog => paddy::breath(b),
+            Species::Drum => tin::thump(b),
             // Rigid housings keep their stops aligned with the moving parts.
             Species::Coil | Species::Dynamo | Species::Relay | Species::Breaker => 0.0,
             Species::Semaphore | Species::Boiler | Species::Flywheel => 0.0,
@@ -562,7 +564,11 @@ fn body_pose(s: Species, st: &Stance) -> (Quat, f32, f32) {
         };
         (lean, 1.0 + squash, 1.0 - squash)
     });
-    (math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean)), width, height)
+    let rot = math::quat_mul(st.face, math::quat_axis_angle([0.0, 0.0, 1.0], lean));
+    if s == Species::Pony {
+        return (math::quat_mul(rot, math::quat_axis_angle([1.0, 0.0, 0.0], tin::rock(st.beat))), width, height);
+    }
+    (rot, width, height)
 }
 
 /// The moving parts of `s` standing as `st`, as [`draw_timed`] draws them:
