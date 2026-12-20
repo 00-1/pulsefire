@@ -26,6 +26,10 @@ enum Target {
     Late,
     /// A hand on it that never fires.
     Rested,
+    /// The hand leaves it once the song's note has started, before its own.
+    Left,
+    /// No hand on it, but one on a second target of the same beat.
+    Second,
     /// Shot before the beat, no Perfect.
     EarlyGreat,
 }
@@ -39,7 +43,10 @@ fn play(target: Target, hit_note: u8) -> Vec<f32> {
     m.load(Arc::from([note]), 0);
     m.set_playing(true);
     let cmd = SfxCmd { sfx: Sfx::HitPerfect, pan: 0.0, gain: 0.0, variant: Sfx::tuned_variant(hit_note, 7) };
-    let slot = (target != Target::None).then(|| c.bodies().publish(AT, cmd, matches!(target, Target::Hit | Target::Rested)).unwrap());
+    let slot = (target != Target::None).then(|| c.bodies().publish(AT, cmd, matches!(target, Target::Hit | Target::Rested | Target::Left)).unwrap());
+    if target == Target::Second {
+        c.bodies().publish(AT, cmd, true).unwrap();
+    }
     let mut out = vec![0.0; 2 * 24_000];
     for (i, b) in out.chunks_mut(2 * BLOCK).enumerate() {
         let now = (i * BLOCK) as i64;
@@ -58,7 +65,9 @@ fn play(target: Target, hit_note: u8) -> Vec<f32> {
                     c.bodies().earn(AT);
                     c.bodies().cancel(s);
                 }
-                Target::Rested | Target::Missed if reached(AT + 2_400) => {
+                // A note on a callback's edge starts in the one before.
+                Target::Left if reached(AT) => c.bodies().arm(s, false),
+                Target::Rested | Target::Missed | Target::Left if reached(AT + 2_400) => {
                     c.bodies().cancel(s);
                 }
                 _ => {}
@@ -78,7 +87,7 @@ fn under(x: &[f32], full: &[f32], from: usize, to: usize) -> f32 {
 #[test]
 fn the_tune_waits_for_its_hits_and_every_target_finds_its_note() {
     let full = play(Target::None, 81);
-    let all = [Target::Hit, Target::Missed, Target::Late, Target::Rested, Target::EarlyGreat];
+    let all = [Target::Hit, Target::Missed, Target::Late, Target::Rested, Target::Left, Target::Second, Target::EarlyGreat];
     for t in all {
         assert!(play(t, 81) == full, "{t:?}: off, the song must not change");
     }
@@ -86,7 +95,7 @@ fn the_tune_waits_for_its_hits_and_every_target_finds_its_note() {
     knobs::set(Knob::LeadDuck, 10.0);
     assert!(play(Target::None, 81) == full, "no target, no wait");
     assert!(play(Target::Missed, 83) == full, "another note than the hit's is not its tune");
-    for t in [Target::Hit, Target::EarlyGreat] {
+    for t in [Target::Hit, Target::Second, Target::EarlyGreat] {
         assert!(play(t, 81) == full, "{t:?}: in full from its first sample");
     }
     let missed = play(Target::Missed, 81);
@@ -98,9 +107,11 @@ fn the_tune_waits_for_its_hits_and_every_target_finds_its_note() {
     let rested = play(Target::Rested, 81);
     assert!(under(&rested, &full, 0, 1_700) > -0.01);
     assert!(under(&rested, &full, 4_000, 14_000) < -8.0, "{}", under(&rested, &full, 4_000, 14_000));
+    let left = play(Target::Left, 81);
+    assert!(under(&left, &full, 1_400, 14_000) < -8.0, "{}", under(&left, &full, 1_400, 14_000));
     // Opening and closing must not click: no step beyond the note's own.
     let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max);
-    assert!(step(&late) <= 1.05 * step(&full) && step(&rested) <= 1.05 * step(&full));
+    assert!(step(&late) <= 1.05 * step(&full) && step(&rested) <= 1.05 * step(&full) && step(&left) <= 1.05 * step(&full));
     knobs::set(Knob::LeadDuck, 0.0);
 
     // In the real songs a target on the lead finds that note on its very frame.

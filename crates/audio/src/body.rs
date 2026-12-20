@@ -80,7 +80,7 @@ const NO_FRAME: i64 = i64::MIN;
 pub struct HitBodies {
     slots: [Slot; SLOTS],
     /// Frames of the last targets hit, at whatever grade ([`HitBodies::earn`]).
-    earned: [AtomicI64; 8],
+    earned: [AtomicI64; SLOTS],
     /// Where the next of them goes. Only the game uses it.
     turn: AtomicU32,
 }
@@ -174,18 +174,30 @@ impl HitBodies {
         self.earned.iter().any(|e| e.load(Ordering::Acquire) == at)
     }
 
+    /// Mixer: whether the target due at `at` has been hit, or a note filed
+    /// there still rings or will.
+    pub(crate) fn answered(&self, at: i64) -> bool {
+        let rings = |s: &Slot| matches!(s.state(), State::Armed | State::Sure | State::Playing) && s.at.load(Ordering::Relaxed) == at;
+        self.earned(at) || self.slots.iter().any(rings)
+    }
+
     /// Mixer: whether a song note of `hz` at frame `at` is the one a filed hit
-    /// rings, in any octave. Then Some(whether it looks like being hit).
+    /// rings, in any octave. Then Some(whether it is hit, or looks like being
+    /// hit), by any of the targets there.
     pub(crate) fn tune(&self, at: i64, hz: f32) -> Option<bool> {
-        self.slots.iter().find_map(|s| {
+        let mut hit = None;
+        for s in &self.slots {
             let state = s.state();
             if !state.waiting() || s.at.load(Ordering::Relaxed) != at {
-                return None;
+                continue;
             }
             let note = Sfx::tuned_hz(s.variant.load(Ordering::Relaxed));
             let octaves = (hz / note).log2();
-            (note > 0.0 && (octaves - octaves.round()).abs() < 0.04).then_some(state != State::Off)
-        })
+            if note > 0.0 && (octaves - octaves.round()).abs() < 0.04 {
+                hit = Some(hit == Some(true) || state != State::Off || self.earned(at));
+            }
+        }
+        hit
     }
 
     /// Game: done with a note that played out or went by.
@@ -249,10 +261,9 @@ impl HitBodies {
         let mut cut = 0;
         for (i, s) in self.slots.iter().enumerate() {
             // Read first: once free, the slot may be filed again.
-            if s.state() == State::Cancelled {
-                gone(s.at.load(Ordering::Relaxed));
-            }
+            let at = s.at.load(Ordering::Relaxed);
             if s.step(State::Cancelled, State::Free).is_ok() {
+                gone(at);
                 cut |= 1 << i;
             }
             let _ = s.step(State::Dropped, State::Free);
