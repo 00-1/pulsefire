@@ -1221,7 +1221,7 @@ impl LoadNote {
 
 /// Reserve the destination before renaming so even a full set of backups
 /// cannot cause us to replace an earlier player's data.
-fn recover(path: &Path, reason: String, repair: Option<(&str, &str)>) -> LoadNote {
+fn recover(path: &Path, reason: String, repair: Option<(&[u8], &str)>) -> LoadNote {
     use std::fs;
     let names = std::iter::once(path.with_extension("bad")).chain((1..1000).map(|n| path.with_extension(format!("bad{n}"))));
     for bad in names {
@@ -1230,7 +1230,7 @@ fn recover(path: &Path, reason: String, repair: Option<(&str, &str)>) -> LoadNot
                 if let Some((original, clean)) = repair {
                     // A slot may never be selected for saving. Keep the original
                     // in place until both the backup and replacement are synced.
-                    let result = backup.write_all(original.as_bytes()).and_then(|()| backup.sync_all());
+                    let result = backup.write_all(original).and_then(|()| backup.sync_all());
                     drop(backup);
                     if let Err(e) = result.and_then(|()| write_atomic(path, clean.as_bytes())) {
                         let _ = fs::remove_file(&bad);
@@ -1264,7 +1264,7 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
                 Err(e @ ProfileError::Syntax { .. }) => {
                     let clean = repaired(text);
                     match Profile::parse(&clean) {
-                        Ok(p) => return (p, recover(path, format!("{e:?}"), Some((text, &clean)))),
+                        Ok(p) => return (p, recover(path, format!("{e:?}"), Some((text.as_bytes(), &clean)))),
                         Err(_) => LoadNote::Kept(format!("{e:?}")),
                     }
                 }
@@ -1276,7 +1276,12 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
                 let prefix = std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap();
                 let header = prefix.split_inclusive('\n').find(|line| !line.trim().is_empty());
                 if header.is_some_and(|h| h.ends_with('\n') && Profile::parse(h).is_ok()) {
-                    recover(path, e.to_string(), None)
+                    // A damaged byte costs its own row, not the whole profile.
+                    let clean = repaired(&text_lines(&bytes));
+                    match Profile::parse(&clean) {
+                        Ok(p) => return (p, recover(path, e.to_string(), Some((&bytes, &clean)))),
+                        Err(_) => recover(path, e.to_string(), None),
+                    }
                 } else {
                     LoadNote::Kept(e.to_string())
                 }
@@ -1300,6 +1305,12 @@ fn repaired(text: &str) -> String {
         }
     }
     clean
+}
+
+/// The lines of `bytes` that are text, in file order: the rows a damaged
+/// byte leaves whole.
+fn text_lines(bytes: &[u8]) -> String {
+    bytes.split_inclusive(|&b| b == b'\n').filter_map(|line| std::str::from_utf8(line).ok()).collect()
 }
 
 /// Atomic save: write `<path>.tmp`, fsync, rename over `path`.
@@ -1792,6 +1803,8 @@ mod beyond;
 mod duplicates;
 #[cfg(test)]
 mod fuzz;
+#[cfg(test)]
+mod disk_fuzz;
 
 #[cfg(test)]
 mod recovery {
@@ -1897,13 +1910,22 @@ mod recovery {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let mut bytes = old.as_bytes().to_vec();
             let start = old.find("career").unwrap();
-            bytes[start + seed as usize % (old.len() - start)] = 0xff;
+            let at = start + seed as usize % (old.len() - start);
+            bytes[at] = 0xff;
             fs::write(&path, &bytes).unwrap();
             let (fresh, note) = load(&path);
             assert!(note.saves_allowed());
             let LoadNote::Recovered(b, _) = note else { panic!("{note:?}") };
             assert_eq!(fs::read(b).unwrap(), bytes);
-            assert_eq!(fresh, Profile::default());
+            // Only the row holding the bad byte is lost; a bad line break
+            // joins two rows into one that no longer parses.
+            let rows = match at.cmp(&old.find("\npractice").unwrap()) {
+                std::cmp::Ordering::Less => "practice x easy 4 9700 1",
+                std::cmp::Ordering::Equal => "",
+                std::cmp::Ordering::Greater => "career 93 17",
+            };
+            assert_eq!(fresh, Profile::parse(&format!("pulsefire-profile 1\n{rows}")).unwrap(), "byte {at}");
+            assert!(matches!(load(&path).1, LoadNote::Loaded), "the repaired file is written back");
             player.career.add(seed.into(), n);
             save(&path, &player).unwrap();
             let (again, note) = load(&path);
