@@ -128,6 +128,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Redo cloud patch "Pictures of every kind breaking (kill-kind-ms)" (lane enemies1, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/bin/screenshot.rs Patch failed at 0001 enemies1: pictures of every kind breaking, kill-<kind>-<). `git fetch origin refs/cloud-failed/enemies1-WSuQ2Bz8 && git cherry-pick 818ced29b8..FETCH_HEAD`
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `(44, "lookout-rest"), (172, "lookout-drop")` to the `"second-wind"` bank row in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261220-0122.md))
 - [ ] docs lane: add to GAME_DESIGN "Words fade in steps": "The boss's hit flash, its ringing steel and its fallen plates go out in the flat shares of `torn_tone`: the whitening a dither ahead of the glow, odd plates a dither ahead of even ones." ([report](docs/cloud/dither-20261220-0126.md))
 - [ ] lane docs: GAME_DESIGN §10 or OWNER_HEADSET_PASS A4/A5 can say that `headset_log.py` judges whole runs from `perf song` as well as the per-second lines. ([report](docs/cloud/emulator-20261220-0140.md))
