@@ -130,6 +130,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] docs lane: add the §7 item 10 sentence above. ([report](docs/cloud/tutorial-20261220-0145.md))
+- [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "A stick pushed against the end of a list gives a dull low tick, once per push." ([report](docs/cloud/menus-20261220-0115.md))
 - [ ] Owner on headset: meet gunships in Ember Relay and then in Undertow. Can you hear the difference, and does the gritty engine still sit under the hits in a drop? The table is `engine_tone` in `quest/src/obstacle_audio.rs`. ([report](docs/cloud/gunship-audio-20261220-0130.md))
 - [ ] docs lane: GAME_DESIGN Volleys / §8: "A gunship's engine and break take on its biome: soft and dark over sea, snow and open downs, gritty and hard over furnaces, coils and steel." ([report](docs/cloud/gunship-audio-20261220-0130.md))
 - [ ] Owner by ear (pass F1): does Night Courier's call sign cut through the break, or clutter it? Change `SIGNAL` in `audio/src/song/courier.rs`, or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0130.md))
