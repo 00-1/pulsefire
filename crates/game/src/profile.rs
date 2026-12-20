@@ -590,6 +590,11 @@ pub struct Profile {
     /// (`tutorial::later_bits`): each is played before the first chart
     /// that needs it.
     pub untaught: u8,
+    /// Lessons a newer build left for later that this build does not have
+    /// (bits past `tutorial::LATER`, wider than `untaught` too). This build
+    /// cannot teach them, so they neither start a lesson nor are cleared;
+    /// they are written back with ours so the newer build still teaches them.
+    pub untaught_newer: u64,
     /// Both calibration steps accepted at least once.
     pub calibrated: bool,
     /// Song ids whose unlock was already announced.
@@ -977,8 +982,9 @@ impl Profile {
         }
         let _ = writeln!(s, "tutorial {}", u8::from(self.tutorial_done));
         // Written at 0 too when a newer build appended a field to it.
-        if self.untaught != 0 || self.tails.contains_key("untaught") {
-            let _ = writeln!(s, "untaught {}", self.untaught);
+        let untaught = u64::from(self.untaught) | self.untaught_newer;
+        if untaught != 0 || self.tails.contains_key("untaught") {
+            let _ = writeln!(s, "untaught {untaught}");
         }
         let _ = writeln!(s, "calibrated {}", u8::from(self.calibrated));
         for id in &self.seen_unlocks {
@@ -1106,7 +1112,12 @@ impl Profile {
                 }
                 ["tutorial", _, ..] => p.tutorial_done = flag(&f, 1, &mut held),
                 // Damaged: as if taught. TUTORIAL has every lesson.
-                ["untaught", v, ..] => p.untaught = v.parse().unwrap_or(0),
+                ["untaught", v, ..] => {
+                    let bits: u64 = v.parse().unwrap_or(0);
+                    let ours = crate::tutorial::later_bits(crate::tutorial::LATER);
+                    p.untaught = (bits & u64::from(ours)) as u8;
+                    p.untaught_newer = bits & !u64::from(ours);
+                }
                 ["calibrated", _, ..] => p.calibrated = flag(&f, 1, &mut held),
                 ["seen", id, ..] => {
                     stands = !p.seen_unlocks.iter().any(|s| s == id);
@@ -1941,6 +1952,8 @@ mod disk_fuzz;
 mod grades;
 #[cfg(test)]
 mod flags;
+#[cfg(test)]
+mod lessons;
 
 #[cfg(test)]
 mod recovery {

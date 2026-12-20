@@ -21,6 +21,8 @@ fn pool(r: &mut Rng) -> Vec<String> {
     rows.extend(["best glasswork hard 00000000000000aa 990000 9910 SS 1 0 4 3 0", "best glasswork normal 0000000000000001 500000 9000 A+ 0 0 2 2 0 tag"].map(String::from));
     // A newer build's levels in on/off fields.
     rows.extend(["tutorial 2", "calibrated 3", "best glasswork hard 00000000000000aa 900000 9500 S 2 2 4 3 0", "tour endless hard 12 2400000 2", "practice glasswork hard 16 9500 2 8", "daily 20806 glasswork 2 2 4 6"].map(String::from));
+    // A newer build's lessons beyond ours, some wider than a byte.
+    rows.extend(["untaught 200", "untaught 1536 note", "untaught 18446744073709551615"].map(String::from));
     rows
 }
 
