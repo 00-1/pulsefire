@@ -720,6 +720,12 @@ unsafe fn run_vulkan(
     if game.haptic_sync.on {
         log::info!("haptics: a pulse on every calibration click");
     }
+    // `adb shell setprop debug.pulsefire.perfhud on` (then restart): the
+    // performance HUD and its frame-time graph, whatever SETTINGS say.
+    game.perf_hud_forced = debug_property(c"debug.pulsefire.perfhud") == b"on";
+    if game.perf_hud_forced {
+        log::info!("perf hud on (debug.pulsefire.perfhud)");
+    }
     game.fe.set_players(on_disk.player, on_disk.profiles);
     game.fe.set_player_saves(std::array::from_fn(|n| slots.writable(n)));
     // Song select offers REPLAY for these.

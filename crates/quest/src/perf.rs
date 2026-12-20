@@ -54,6 +54,11 @@ impl Window {
         self.len == 0
     }
 
+    /// The window's samples, newest first.
+    pub fn recent(&self) -> impl Iterator<Item = f32> + '_ {
+        (1..=self.len).map(|k| self.buf[(self.next + WINDOW - k) % WINDOW])
+    }
+
     /// (p50, p99, max) over the window; zeros when empty. Nearest-rank.
     pub fn percentiles(&self, scratch: &mut [f32; WINDOW]) -> Pct {
         if self.len == 0 {
@@ -304,6 +309,11 @@ impl Perf {
         self.cpu.push(cpu_ns as f32 / 1e6);
     }
 
+    /// Bars of the HUD's frame-time graph, newest first (`frame_graph.rs`).
+    pub fn graph(&self) -> impl Iterator<Item = crate::frame_graph::Bar> + '_ {
+        crate::frame_graph::bars(self.frame.recent(), self.gpu.recent(), self.period_ns)
+    }
+
     /// GPU time of one frame's command buffer (read back a frame or two later).
     pub fn gpu(&mut self, ns: i64) {
         self.gpu.push(ns as f32 / 1e6);
@@ -546,6 +556,29 @@ mod tests {
         assert_eq!(scaled_side(1683, 1683, 100), 1683, "untouched");
         assert_eq!(scaled_side(1680, 1800, 150), 1800, "the runtime's limit");
         assert_eq!(scaled_side(1680, 0, 150), 1680, "a limit below the recommendation is ignored");
+    }
+
+    #[test]
+    fn graph_reads_the_newest_frames_through_the_ring() {
+        let mut w = Window::default();
+        assert_eq!(w.recent().count(), 0);
+        for i in 0..WINDOW + 3 {
+            w.push(i as f32);
+        }
+        let newest: Vec<f32> = w.recent().take(4).collect();
+        assert_eq!(newest, [602.0, 601.0, 600.0, 599.0]);
+        assert_eq!(w.recent().count(), WINDOW);
+        let mut perf = Perf::default();
+        assert_eq!(perf.graph().count(), 0, "nothing before two frames");
+        for (i, ms) in [0, 11, 22, 55].into_iter().enumerate() {
+            perf.frame(ms * 1_000_000 + i as i64 * 1_000, 11_111_111, 4_000_000);
+        }
+        perf.gpu(5_000_000);
+        let bars: Vec<_> = perf.graph().collect();
+        assert_eq!(bars.len(), 3);
+        use crate::frame_graph::Tone;
+        assert_eq!(bars.iter().map(|b| b.tone).collect::<Vec<_>>(), [Tone::Lost, Tone::Kept, Tone::Kept]);
+        assert!(bars[0].gpu.is_some() && bars[1].gpu.is_none());
     }
 
     #[test]

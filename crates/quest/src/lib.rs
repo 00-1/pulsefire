@@ -23,6 +23,7 @@ pub mod finale;
 pub mod finale_tone;
 pub mod fireworks;
 pub mod foveation;
+pub mod frame_graph;
 pub mod game;
 pub mod handloss;
 pub mod haptics;

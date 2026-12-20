@@ -356,6 +356,9 @@ const HUD_W: f32 = 0.32;
 const HUD_H: f32 = 0.105;
 /// Error ticks span +-this many ms (about the Good window).
 const HUD_ERR_SPAN_MS: f32 = 100.0;
+/// Frame-time graph strip on top of the panel (`frame_graph.rs`).
+const GRAPH_H: f32 = 0.036;
+const GRAPH_GAP: f32 = 0.004;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Shot {
@@ -716,6 +719,9 @@ pub struct App {
     /// Frame pacing, latency and judgement-error meter; the host feeds frame
     /// and edge samples and calls `perf.tick` once per second.
     pub perf: Perf,
+    /// `debug.pulsefire.perfhud on`: the HUD and its frame-time graph are
+    /// shown whatever SETTINGS say (set by the host at start).
+    pub perf_hud_forced: bool,
     hud: Vec<Label>,
     hud_seq: u32,
     /// A start (StartSong / WatchBest) waiting for its song to be prepared.
@@ -794,6 +800,7 @@ impl App {
             quads: Vec::new(),
             play_lab: Label { text: String::with_capacity(32), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::TEXT, scale: 1.0 },
             perf: Perf::default(),
+            perf_hud_forced: false,
             hud: Vec::new(),
             hud_seq: u32::MAX,
             pending: None,
@@ -1945,7 +1952,7 @@ impl App {
                 }
             }
         }
-        if settings.flag(Key::PerfHud) {
+        if settings.flag(Key::PerfHud) || self.perf_hud_forced {
             self.draw_hud(input, scene);
         }
         if self.input_capture().is_some() {
@@ -2004,6 +2011,26 @@ impl App {
             let fresh = (i + 1) as f32 / snap.n_err as f32;
             let c = if *e > 0.0 { [1.0, 0.55, 0.25] } else { [0.3, 0.8, 1.0] };
             tick(x, 0.004 + 0.004 * fresh, [c[0] * fresh, c[1] * fresh, c[2] * fresh], &mut self.quads);
+        }
+        // Frame-time graph on a strip above: one bar per frame, newest right.
+        let floor = HUD_H * 0.5 + GRAPH_GAP + 0.003;
+        let strip = pose.to_world(Vec3 { x: 0.0, y: floor + GRAPH_H * 0.5, z: 0.0 });
+        scene.push(MeshId::Cube, [strip.x, strip.y, strip.z], [HUD_W, GRAPH_H + 0.006, 0.002], rot, [0.015, 0.02, 0.045, 0.0]);
+        let pitch = half * 2.0 / crate::frame_graph::BARS as f32;
+        let rect = |x: f32, y: f32, w: f32, h: f32, c: [f32; 4], out: &mut Vec<Quad>| {
+            let p = pose.to_world(Vec3 { x, y, z: 0.003 });
+            out.push(Quad { pos: [p.x, p.y, p.z], size: [w, h, 0.002], rot, colour: c });
+        };
+        let budget = floor + crate::frame_graph::budget_height() * GRAPH_H;
+        rect(0.0, budget, half * 2.0, 0.0008, [0.3, 0.35, 0.45, 0.6], &mut self.quads);
+        for b in self.perf.graph() {
+            let x = -half + (b.col as f32 + 0.5) * pitch;
+            let h = b.height * GRAPH_H;
+            let c = b.tone.rgb().map(|v| v * b.shade);
+            rect(x, floor + h * 0.5, pitch * 0.75, h, [c[0], c[1], c[2], 1.0], &mut self.quads);
+            if let Some(g) = b.gpu {
+                rect(x, floor + g * GRAPH_H, pitch * 0.75, 0.0012, [0.9 * b.shade, 0.9 * b.shade, 0.95 * b.shade, 1.0], &mut self.quads);
+            }
         }
         for q in &self.quads {
             game::flat(scene, q);
@@ -4008,8 +4035,22 @@ mod tests {
         rig.step(&[], None, false);
         let with_hud = rig.scene.len();
         assert!(with_hud > without + 100, "HUD text drawn: {without} -> {with_hud}");
-        // New run, fresh error ticks.
+        // The property shows the HUD with SETTINGS off, and the frame-time
+        // graph adds a bar (and a GPU mark) per frame the host timed.
         rig.app.fe.profile.settings.set(Key::PerfHud, 0);
+        rig.app.perf_hud_forced = true;
+        rig.step(&[], None, false);
+        let forced = rig.scene.len();
+        assert_eq!(forced, with_hud, "same HUD whichever turned it on");
+        for i in 0..60 {
+            rig.app.perf.frame(i * 11_111_111, 11_111_111, 3_000_000);
+            rig.app.perf.gpu(6_000_000);
+        }
+        rig.step(&[], None, false);
+        let bars = crate::frame_graph::BARS;
+        assert_eq!(rig.scene.len(), forced + 2 * bars, "a bar and a GPU mark for each of {bars} frames");
+        rig.app.perf_hud_forced = false;
+        // New run, fresh error ticks.
         rig.app.pause(&mut rig.host);
         rig.press(pulsefire_game::Act::Restart);
         assert_eq!(rig.app.perf.tick(None).n_err, 0);
