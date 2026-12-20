@@ -11,7 +11,7 @@ use pulsefire_core::modifier::Modifier;
 use crate::calib::{self, CalCommand, Calibration, Step};
 use crate::icon::{self, Icon};
 pub use grade::Tally;
-use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAKS, TRACER_TOUR};
+use crate::profile::{Key, Profile, ARENAS, ARENA_MISSIONS, BLASTERS, BLASTER_TOUR, HAND_COLOURS, SHELLS, SHELL_MISSIONS, TRACER_COLOURS, TRACER_STREAKS, TRACER_TOUR};
 use crate::progress::{self, ChartStats, Progress, RunResult, SongInfo};
 use crate::ui::{self, Align, ButtonLook, ButtonState, Label, Layout, PanelPose, Quad, Rect};
 use crate::{missions, practice};
@@ -880,10 +880,13 @@ impl FrontEnd {
             let combo = if self.estimated_run || r.flagged() || r.speed_pct != 100 { 0 } else { r.max_combo };
             self.profile.career.add(hits, combo);
         }
-        let had_tour = self.profile.tour_cleared();
+        let had_tour = (self.profile.tour_cleared(), progress::blaster_unlocked(&self.profile, BLASTER_TOUR));
         self.tour_song_finished(&r);
-        if !had_tour && self.profile.tour_cleared() {
+        if !had_tour.0 && self.profile.tour_cleared() {
             prog.tracers_unlocked.push(TRACER_TOUR);
+        }
+        if !had_tour.1 && progress::blaster_unlocked(&self.profile, BLASTER_TOUR) {
+            prog.blasters_unlocked.push(BLASTER_TOUR);
         }
         let had_streak = TRACER_STREAKS.map(|(i, _)| progress::tracer_unlocked(&self.profile, i));
         if !self.estimated_run {
@@ -4833,7 +4836,7 @@ mod tests {
         for i in d.fe.profile.total_missions()..SHELL_MISSIONS[2].1 {
             d.fe.profile.add_missions(&format!("m{i}"), Difficulty::Easy, 1);
         }
-        d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Easy, cleared: 1, score: 1, assist: false });
+        d.fe.profile.record_tour(crate::profile::TourBest { songs: "a".into(), difficulty: Difficulty::Hard, cleared: 1, score: 1, assist: false });
         d.fe.profile.record_tour(crate::profile::TourBest { songs: crate::profile::ENDLESS_KEY.into(), difficulty: Difficulty::Easy, cleared: 20, score: 1, assist: false });
         d.fe.set_day(20_000);
         d.fe.profile.daily.as_mut().unwrap().best = 999;

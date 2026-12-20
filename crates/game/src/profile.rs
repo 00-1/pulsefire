@@ -353,7 +353,11 @@ pub const SHELL_ENDLESS_RUNS: [(usize, u32); 2] = [(SHELL_ENDLESS, SHELL_ENDLESS
 /// Gun models (GAME_DESIGN §7 cosmetic unlocks): name and total stars
 /// needed. Most open past the last arena: the setlist holds 144 stars. The
 /// models are in `quest/src/blaster.rs`. Drawing only: they all aim alike.
-pub const BLASTERS: [(&str, u32); 6] = [("PULSE", 0), ("DRUM", 12), ("RAIL", 35), ("CAGE", 75), ("FANG", 100), ("DRAGON", 130)];
+pub const BLASTERS: [(&str, u32); 7] = [("PULSE", 0), ("DRUM", 12), ("RAIL", 35), ("CAGE", 75), ("FANG", 100), ("DRAGON", 130), ("HELIX", u32::MAX)];
+/// Index of the blaster a whole tour on [`BLASTER_TOUR_LEAST`] or harder
+/// opens, without aim assist: a goal for strong players after MINT.
+pub const BLASTER_TOUR: usize = 6;
+pub const BLASTER_TOUR_LEAST: Difficulty = Difficulty::Hard;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -823,7 +827,11 @@ impl Profile {
     }
     /// A tour was cleared to its last song, on any difficulty, without assist.
     pub fn tour_cleared(&self) -> bool {
-        self.tours.iter().any(|t| !t.endless() && !t.assist && t.cleared as usize == t.songs.split(',').count())
+        self.tour_cleared_on(Difficulty::Easy)
+    }
+    /// A tour was cleared to its last song on `least` or harder, without assist.
+    pub fn tour_cleared_on(&self, least: Difficulty) -> bool {
+        self.tours.iter().any(|t| !t.endless() && !t.assist && t.difficulty >= least && t.cleared as usize == t.songs.split(',').count())
     }
 
     /// Modifier medals earned over every song and difficulty.

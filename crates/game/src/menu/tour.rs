@@ -4,7 +4,7 @@
 
 use super::*;
 use super::results_news::{goal_line, goal_width};
-use crate::profile::{TourBest, TOUR_ONE_HAND_PREFIX};
+use crate::profile::{TourBest, BLASTER_TOUR, BLASTER_TOUR_LEAST, TOUR_ONE_HAND_PREFIX};
 
 /// Where TOUR and ENDLESS name the reward they still open: right-aligned
 /// beside the duration, where ENDLESS puts a shell it opened.
@@ -203,10 +203,18 @@ impl FrontEnd {
             None => mmss(list.iter().map(|&s| self.songs[s].secs).sum()),
         };
         l.label(sum, 0.0, -0.07, ui::BODY_PX, Align::Centre, if run.is_some() { ui::GOLD } else { ui::DIM });
-        // Until a tour is cleared without aim assist, the tracer it opens.
-        if run.is_none() && !p.tour_cleared() {
-            let what = format!("TRACER {}", TRACER_COLOURS[TRACER_TOUR].0);
-            goal_line(&mut l, "@", Icon::Tour, &what, GOAL_RIGHT - goal_width("@", &what), GOAL_Y);
+        // Until a tour is cleared without aim assist, the tracer it opens;
+        // then the blaster a tour on Hard or harder opens, with its bars
+        // (its name only: with BLASTER the line reaches the duration).
+        let goal = if !p.tour_cleared() {
+            Some((Icon::Tour, format!("TRACER {}", TRACER_COLOURS[TRACER_TOUR].0)))
+        } else if !progress::blaster_unlocked(p, BLASTER_TOUR) {
+            Some((Icon::Bars(BLASTER_TOUR_LEAST as u8 + 1), BLASTERS[BLASTER_TOUR].0.to_string()))
+        } else {
+            None
+        };
+        if let Some((icon, what)) = goal.filter(|_| run.is_none()) {
+            goal_line(&mut l, "@", icon, &what, GOAL_RIGHT - goal_width("@", &what), GOAL_Y);
         }
         let key = tour_key(&self.songs, list, self.one_hand_runs);
         self.tour_header(&mut l, run.is_some(), &key);
