@@ -5,7 +5,7 @@ See the [crate map](../README.md#code) and [stack choices](research/00-foundatio
 ## From a dodge to the score
 
 1. `core/src/obstacle.rs` places walls, beams and [slugs](../crates/core/src/obstacle/slug.rs) from the chart and arena settings. The chart hash stays the same across obstacle levels.
-2. For live play, `quest/src/obstacle_audio.rs` schedules a warning two beats early using the tempo map. A left wall cues **right**, towards the opening.
+2. For live play, `quest/src/obstacle_audio.rs` schedules a warning two beats early using the tempo map. A left wall cues **right**, towards the opening. A slug is heard when it is fired, from where it is fired, and its gunship's engine starts 1.3 s before that (`IN_SECS` in `quest/src/obstacles/gunner.rs`).
 3. In `quest/src/game.rs`, one tracker gives feedback as the obstacle passes. The judge uses the same head samples after the grace period for late input. One clear sample suffices. With no samples the tracker reports no collision.
 4. `core/src/score.rs` handles `Part::Obstacle` separately. A collision uses the mine penalty but leaves the accuracy denominator alone. [Replay records](../crates/core/src/replay.rs) preserve the samples used for judging.
 
