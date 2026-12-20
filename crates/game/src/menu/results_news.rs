@@ -1,7 +1,7 @@
 //! Stars and unlocks on the results panel.
 
 use super::{modifier_look, ui, Act, Align, FrontEnd, Icon, Layout, Progress, ARENAS, BLASTERS, SHELLS, TRACER_COLOURS};
-use crate::profile::{ARENA_MISSIONS, BLASTER_MEDAL, BLASTER_MEDAL_COUNT, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT};
+use crate::profile::{Profile, ARENA_MISSIONS, BLASTER_MEDAL, BLASTER_MEDAL_COUNT, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT};
 
 /// Results unlock rows: 3 rows of up to 36 characters (about 1.4 m at
 /// SMALL_PX) fit between the timing line and the offset button.
@@ -30,6 +30,25 @@ pub(super) fn goal_width(head: &str, what: &str) -> f32 {
 /// the icon's side.
 fn goal_spaces() -> (f32, f32) {
     (crate::font::ADVANCE as f32 * ui::SMALL_PX, crate::icon::SIZE as f32 * ui::SMALL_PX)
+}
+
+/// The next reward that modifier medals open (ROSE, then LAUREL), and how
+/// many medals are still missing for it. None once both are open.
+pub(super) fn medal_goal(p: &Profile) -> Option<(String, u32)> {
+    let total = p.total_medals();
+    let goals = [(format!("TRACER {}", TRACER_COLOURS[TRACER_MEDAL].0), TRACER_MEDAL_COUNT), (format!("BLASTER {}", BLASTERS[BLASTER_MEDAL].0), BLASTER_MEDAL_COUNT)];
+    let (what, n) = goals.into_iter().find(|g| g.1 > total)?;
+    Some((what, n - total))
+}
+
+/// The next arena or shell that missions open, and how many missions are
+/// still missing for it. None once all are open.
+pub(super) fn mission_goal(p: &Profile) -> Option<(String, u32)> {
+    let total = p.total_missions();
+    let arenas = ARENA_MISSIONS.iter().map(|&(i, n)| (format!("ARENA {}", ARENAS[i].0), n));
+    let shells = SHELL_MISSIONS.iter().map(|&(i, n)| (format!("SHELL {}", SHELLS[i].0), n));
+    let (what, n) = arenas.chain(shells).filter(|g| g.1 > total).min_by_key(|g| g.1)?;
+    Some((what, n - total))
 }
 
 /// Pack the results "new stars and unlocks" entries (GAME_DESIGN §7) into at
@@ -134,31 +153,23 @@ impl FrontEnd {
         }
     }
 
-    /// The next reward that modifier medals open (ROSE, then LAUREL), and
-    /// how many medals are still missing for it. Same runs as the star goal.
+    /// [`medal_goal`], after a run that counts towards it.
     fn next_medal_goal(&self) -> Option<(String, u32)> {
-        let (r, _) = self.result.as_ref()?;
-        if self.songs[r.song].tutorial || self.estimated_run || self.tour_run.is_some() {
-            return None;
-        }
-        let total = self.profile.total_medals();
-        let goals = [(format!("TRACER {}", TRACER_COLOURS[TRACER_MEDAL].0), TRACER_MEDAL_COUNT), (format!("BLASTER {}", BLASTERS[BLASTER_MEDAL].0), BLASTER_MEDAL_COUNT)];
-        let (what, n) = goals.into_iter().find(|g| g.1 > total)?;
-        Some((what, n - total))
+        self.goal_run()?;
+        medal_goal(&self.profile)
     }
 
-    /// The next arena or shell that missions open, and how many missions
-    /// are still missing for it. Same runs as the star goal.
+    /// [`mission_goal`], after a run that counts towards it.
     fn next_mission_goal(&self) -> Option<(String, u32)> {
+        self.goal_run()?;
+        mission_goal(&self.profile)
+    }
+
+    /// Some for a run whose results may name a medal or mission goal: the
+    /// same runs as the star goal, at any tempo.
+    fn goal_run(&self) -> Option<()> {
         let (r, _) = self.result.as_ref()?;
-        if self.songs[r.song].tutorial || self.estimated_run || self.tour_run.is_some() {
-            return None;
-        }
-        let total = self.profile.total_missions();
-        let arenas = ARENA_MISSIONS.iter().map(|&(i, n)| (format!("ARENA {}", ARENAS[i].0), n));
-        let shells = SHELL_MISSIONS.iter().map(|&(i, n)| (format!("SHELL {}", SHELLS[i].0), n));
-        let (what, n) = arenas.chain(shells).filter(|g| g.1 > total).min_by_key(|g| g.1)?;
-        Some((what, n - total))
+        (!self.songs[r.song].tutorial && !self.estimated_run && self.tour_run.is_none()).then_some(())
     }
 
     /// The song that opens next, or the next reward once all are open, and

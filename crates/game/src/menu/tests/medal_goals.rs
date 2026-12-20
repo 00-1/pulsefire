@@ -86,3 +86,57 @@ fn a_run_that_only_wins_a_medal_names_what_medals_open_next() {
     assert!(d.fe.layout().labels.iter().any(|x| x.text.contains("+ BLASTER LAUREL")), "named in the news");
     assert_eq!(goal(&mut d, with(Modifier::Fade, Difficulty::Normal)).as_deref(), Some("@2 *  LANTERN DRIFT"), "nothing left to open");
 }
+
+/// REWARDS' foot, right of BACK: "@n", the icon and the reward, per goal
+/// line, right to left: missions, then medals.
+fn reward_goals(d: &Driver) -> Vec<String> {
+    let l = d.fe.rewards_layout();
+    assert_no_collisions(&l, "rewards with goal lines");
+    let back = &l.buttons[l.find(Act::Back).expect("BACK")];
+    let foot = |y: f32| (y - 3.5 * ui::SMALL_PX - back.rect.y).abs() < 0.01;
+    let mut heads: Vec<_> = l.labels.iter().filter(|x| x.text.starts_with('@') && foot(x.y)).collect();
+    heads.sort_by(|a, b| b.x.total_cmp(&a.x));
+    heads
+        .into_iter()
+        .map(|at| {
+            assert!(at.colour == ui::DIM && at.x > back.rect.x + back.rect.hw, "dim, right of BACK");
+            let what = l.labels.iter().filter(|x| x.x > at.x && x.y == at.y && !x.text.starts_with('@')).min_by(|a, b| a.x.total_cmp(&b.x)).expect("the reward");
+            assert!(label_box(what).2 <= l.w / 2.0, "inside the panel");
+            let icon = l.icons.iter().find(|m| m.x > at.x && m.x < what.x && (m.y - at.y).abs() < 0.03).map(|m| m.icon);
+            let mark = match icon {
+                Some(Icon::Spark) => "spark",
+                Some(Icon::Medal) => "medal",
+                other => panic!("no goal icon: {other:?}"),
+            };
+            format!("{} {mark} {}", at.text, what.text)
+        })
+        .collect()
+}
+
+#[test]
+fn rewards_name_what_missions_and_medals_open_next() {
+    use crate::profile::{ARENA_MISSIONS, SHELL_MISSIONS};
+    let mut d = Driver::new();
+    // A new player: both currencies at nothing.
+    assert_eq!(reward_goals(&d), ["@24 spark ARENA REEF", "@10 medal TRACER ROSE"]);
+    // The counts go down as they are earned, and the next reward follows.
+    for i in 0..ARENA_MISSIONS[0].1 + 5 {
+        d.fe.profile.add_missions(&format!("x{i}"), Difficulty::Easy, 1);
+    }
+    medals(&mut d.fe.profile, TRACER_MEDAL_COUNT + 1);
+    let left = BLASTER_MEDAL_COUNT - TRACER_MEDAL_COUNT - 1;
+    assert_eq!(reward_goals(&d), [format!("@{} spark SHELL ORBIT", SHELL_MISSIONS[0].1 - ARENA_MISSIONS[0].1 - 5), format!("@{left} medal BLASTER LAUREL")]);
+    // The two longest names fit side by side.
+    for i in d.fe.profile.total_missions()..SHELL_MISSIONS[0].1 {
+        d.fe.profile.add_missions(&format!("w{i}"), Difficulty::Easy, 1);
+    }
+    let orchid = ARENA_MISSIONS[1].1 - SHELL_MISSIONS[0].1;
+    assert_eq!(reward_goals(&d), [format!("@{orchid} spark ARENA ORCHID"), format!("@{left} medal BLASTER LAUREL")]);
+    // Every medal reward open: only the missions' line is left, then none.
+    medals(&mut d.fe.profile, BLASTER_MEDAL_COUNT);
+    assert!(reward_goals(&d).iter().all(|g| g.contains("spark")) && reward_goals(&d).len() == 1);
+    for i in d.fe.profile.total_missions()..SHELL_MISSIONS[2].1 {
+        d.fe.profile.add_missions(&format!("y{i}"), Difficulty::Easy, 1);
+    }
+    assert!(reward_goals(&d).is_empty(), "nothing left to name");
+}

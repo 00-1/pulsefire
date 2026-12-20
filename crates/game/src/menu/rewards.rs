@@ -3,6 +3,7 @@
 //! what they ask for.
 
 use super::*;
+use super::results_news::{goal_line, goal_width, medal_goal, mission_goal};
 use crate::profile::{ARENA_MISSIONS, ARENA_PURE, BLASTER_MEDAL, BLASTER_MEDAL_COUNT, BLASTER_TOUR, BLASTER_TOUR_LEAST, SHELL_ENDLESS_RUNS, SHELL_MISSIONS, TRACER_MEDAL, TRACER_MEDAL_COUNT, TRACER_STREAKS};
 
 const W: f32 = 2.16;
@@ -12,6 +13,11 @@ const COLS: [(Key, &str, f32, f32); 4] =
     [(Key::TracerColour, "TRACER", -1.04, 0.28), (Key::Shell, "SHELL", -0.575, 0.30), (Key::Arena, "ARENA", 0.01, 0.33), (Key::Blaster, "BLASTER", 0.575, 0.27)];
 const ROW_Y: f32 = 0.27;
 const ROW_PITCH: f32 = 0.088;
+/// The goal lines at the foot: their text line, where BACK ends, and the
+/// space between two of them.
+const GOALS_Y: f32 = -0.445 + 3.5 * ui::SMALL_PX;
+const GOALS_LEFT: f32 = -0.74;
+const GOALS_GAP: f32 = 0.10;
 
 /// How long an arena row is pointed at before the world changes to it, so
 /// sweeping the pointer over the column does not flash the whole view.
@@ -193,6 +199,24 @@ impl FrontEnd {
             }
         }
         l.icon_button(Act::Back, Rect::new(-0.90, -0.445, 0.26, 0.08), Icon::Back, "BACK", true, ButtonLook::Normal);
+        self.next_goals(&mut l);
         l
+    }
+
+    /// Right of BACK, what missions and medals open next and how many are
+    /// still missing ("@12 [spark] ARENA ORCHID"), as results name them
+    /// after a run. A goal goes once all its rewards are open.
+    fn next_goals(&self, l: &mut Layout<Act>) {
+        let goals = [(mission_goal(&self.profile), Icon::Spark), (medal_goal(&self.profile), Icon::Medal)];
+        let mut right = W / 2.0 - 0.06;
+        for ((what, n), icon) in goals.into_iter().filter_map(|(g, i)| Some((g?, i))) {
+            let head = format!("@{n}");
+            let x = right - goal_width(&head, &what);
+            if x < GOALS_LEFT {
+                break;
+            }
+            goal_line(l, &head, icon, &what, x, GOALS_Y);
+            right = x - GOALS_GAP;
+        }
     }
 }
