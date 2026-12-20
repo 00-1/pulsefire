@@ -123,6 +123,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Owner, on headset: play Static Bloom on Normal up to its last drop. Do the petals read as opening and closing? ([report](docs/cloud/charts-20261220-0023.md))
+- [ ] Owner on headset: let a slug pass without shooting it. Does the gunship's fall tell you it is leaving without covering the slug as it lands? The level is `LEAVE_GAIN` (0.35) in `quest/src/game/turn_away.rs`. ([report](docs/cloud/gunship-audio-20261220-0045.md))
+- [ ] Holders of `sim/src/mix.rs`: add a `("gunship leave", Sfx::Gunship(Gunship::Leave), 0.35)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0045.md))
+- [ ] docs lane: GAME_DESIGN Volleys and the §8 table: "If its slug is still in the air, it is heard turning away: its engine falls and gets darker, and is gone before the slug lands." ([report](docs/cloud/gunship-audio-20261220-0045.md))
 - [ ] docs lane: GAME_DESIGN §2 Obstacles or §7 practice: "Section practice counts in long enough (up to four bars) for the section's walls, beams and gunships to come into view whole." ([report](docs/cloud/obstacles-20261220-0005.md))
 - [ ] TASKS: the "Authored obstacles (S, low priority)" Todo line is done (`obstacle` lines in `.pfc`, since the 15:32 cloud patch). Remove it. ([report](docs/cloud/obstacles-20261220-0005.md))
 - [ ] Owner: two structures runs built the same thing within the hour for the second time (the carousel at 23:19, now the coaster). A run that starts before the last one's patch is harvested cannot see it. Give each run its own target, for example by run hour, or harvest before the next run starts. ([report](docs/cloud/structures-20261220-0022.md))
