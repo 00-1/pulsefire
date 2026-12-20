@@ -34,8 +34,11 @@ pub struct Mine {
     pub face: Quat,
     /// Drawn size of the shell.
     pub size: f32,
-    /// Half length of a thorn arm.
+    /// Half length of a thorn arm, as last drawn (bristling included).
     pub reach: f32,
+    /// How far each bar was turned past its 45 degrees when it went off
+    /// (rad): the scissor of a mine bristling in a gun's sights.
+    pub rattle: f32,
     /// Unit direction from the player through the mine.
     pub along: [f32; 3],
     pub thorn: [f32; 3],
@@ -44,10 +47,10 @@ pub struct Mine {
     pub seed: u32,
 }
 
-/// Direction of arm `k` (0..4) of the X of a mine facing `face`: the same
-/// axes the thorns are drawn along.
-pub fn arm(face: Quat, k: usize) -> [f32; 3] {
-    let turn = std::f32::consts::FRAC_PI_4 * if k % 2 == 0 { 1.0 } else { -1.0 };
+/// Direction of arm `k` (0..4) of the X of a mine facing `face`, its bars
+/// turned `rattle` past 45 degrees: the same axes the thorns are drawn along.
+pub fn arm(face: Quat, k: usize, rattle: f32) -> [f32; 3] {
+    let turn = (std::f32::consts::FRAC_PI_4 + rattle) * if k % 2 == 0 { 1.0 } else { -1.0 };
     let sign = if k < 2 { 1.0 } else { -1.0 };
     math::quat_rotate(face, [sign * turn.cos(), sign * turn.sin(), 0.0])
 }
@@ -69,7 +72,7 @@ pub fn blast(out: &mut Vec<Voxel>, cap: usize, m: &Mine, t: f64) {
     };
     // Thorns: each arm in three, the tip outermost and fastest.
     for a in 0..ARMS {
-        let dir = arm(m.face, a);
+        let dir = arm(m.face, a, m.rattle);
         for j in 0..PER_ARM {
             let k = a * PER_ARM + j;
             let u = (j as f32 + 0.5) / PER_ARM as f32;
@@ -119,6 +122,7 @@ mod tests {
             face,
             size: 0.2,
             reach: 0.38,
+            rattle: 0.0,
             along: math::normalize([0.4, 0.0, -6.0]),
             thorn: [0.6, 0.18, 1.0],
             shell: [0.32, 0.24, 0.4],
@@ -154,7 +158,7 @@ mod tests {
         let later = drawn(&v, 1.06);
         for a in 0..ARMS {
             // Arms lie across the line of sight, at 45 degrees.
-            let d = arm(m.face, a);
+            let d = arm(m.face, a, m.rattle);
             assert!(d[2].abs() < 0.1 && (d[0].abs() - d[1].abs()).abs() < 0.01, "{d:?}");
             let mut last = 0.0;
             for j in 0..PER_ARM {
@@ -170,6 +174,37 @@ mod tests {
                 last = moved;
             }
         }
+    }
+
+    #[test]
+    fn a_bristling_x_blows_apart_from_its_longer_scissored_thorns() {
+        let rest = mine();
+        let bristling = Mine { reach: rest.reach * 1.3, rattle: 0.1, ..rest };
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        blast(&mut a, 512, &rest, 1.0);
+        blast(&mut b, 512, &bristling, 1.0);
+        let (a, b) = (drawn(&a, 1.0), drawn(&b, 1.0));
+        for arm_k in 0..ARMS {
+            // Each bar turned the rattle further from the other.
+            let (d0, d1) = (arm(rest.face, arm_k, 0.0), arm(rest.face, arm_k, 0.1));
+            let cos: f32 = (0..3).map(|i| d0[i] * d1[i]).sum();
+            assert!((cos - 0.1f32.cos()).abs() < 1e-4, "arm {arm_k}: {cos}");
+            for j in 0..PER_ARM {
+                let k = arm_k * PER_ARM + j;
+                let off = |v: &[Option<crate::game::Instance>]| {
+                    let p = at(&v[k]);
+                    [0, 1, 2].map(|i| p[i] - rest.pos[i])
+                };
+                let (o0, o1) = (off(&a), off(&b));
+                let len = |o: [f32; 3]| (0..3).map(|i| o[i] * o[i]).sum::<f32>().sqrt();
+                // Further out by the longer reach, along the turned arm.
+                assert!((len(o1) / len(o0) - 1.3).abs() < 1e-3, "arm {arm_k} voxel {j}");
+                let along: f32 = (0..3).map(|i| o1[i] * d1[i]).sum();
+                assert!((along - len(o1)).abs() < 1e-4, "arm {arm_k} voxel {j} off its arm");
+            }
+        }
+        // The shell and sparks do not change.
+        assert_eq!(a[ARMS * PER_ARM..], b[ARMS * PER_ARM..]);
     }
 
     #[test]

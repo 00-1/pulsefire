@@ -35,6 +35,14 @@ pub(super) fn bristle(pos: [f32; 3], size: f32, hands: &[HandPose; 2], calm: boo
     Bristle { reach: 1.0 + GROW * w, rattle }
 }
 
+/// The X of the mine of radius `size` at `pos` as it was last drawn when
+/// the shot along `aim` set it off at display time `t`: the blast starts its
+/// thorns from there, not from their resting length. At rest without a ray.
+pub(super) fn at_shot(pos: [f32; 3], size: f32, aim: Option<Ray>, calm: bool, t: f64) -> Bristle {
+    let gun = aim.filter(|r| r.dir.dot(r.dir) > 0.0).map_or(HandPose::default(), |r| HandPose { pos: a(r.origin), rot: math::quat_look(a(r.dir)), valid: true });
+    bristle(pos, size, &[gun, HandPose::default()], calm, t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +139,43 @@ mod tests {
                 assert!((r / r0 - (1.0 + GROW)).abs() < 0.02, "longer: {r} against {r0}");
                 assert_eq!(c, c0, "same colour and glow");
             }
+        }
+    }
+
+    #[test]
+    fn a_shot_mine_blows_apart_from_its_x_as_it_was_last_drawn() {
+        let src = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nmine 1920 1 - d3\n";
+        let rim_of = |p: &Play| scale3(MINE_RIM, p.view.brightness);
+        // At the snap's widest and at a quarter of it, the other way.
+        for t in [1.0 + 0.25 / SNAP_HZ, 1.0 + 0.6 / SNAP_HZ] {
+            let mut p = Play::new(&Chart::parse(src).unwrap(), 48_000, [0.0, 1.6, 0.0]);
+            let frame = p.judge.targets()[0].frame;
+            let at = a(p.judge.position(&p.judge.targets()[0], frame));
+            let gun = gun([-0.25, 1.3, -0.3], at);
+            let hands = [gun, HandPose::default()];
+            let mut sc = Scene::default();
+            p.build_scene(frame, t, 0.0, &hands, &mut sc);
+            let rim = rim_of(&p);
+            let bars: Vec<Instance> = sc.lists[MeshId::Cube as usize].iter().filter(|x| x.color[..3] == rim[..]).copied().collect();
+            assert_eq!(bars.len(), 2);
+            let drawn = bars[0].scale[0] * 0.5;
+            let centre = [bars[0].pos[0], bars[0].pos[1], bars[0].pos[2]];
+            let axes: Vec<[f32; 3]> = bars.iter().map(|x| math::quat_rotate(x.rot, [1.0, 0.0, 0.0])).collect();
+            p.shoot(frame, Hand::Left, gun, t, &mut Vec::new());
+            p.update(frame + 1, t, &mut Vec::new());
+            let mut after = Scene::default();
+            p.particles.iter().for_each(|x| x.draw(t, &mut after));
+            let thorns: Vec<[f32; 3]> = after.lists[MeshId::Cube as usize].iter().filter(|x| x.color[..3] == rim[..]).map(|x| [0, 1, 2].map(|k| x.pos[k] - centre[k])).collect();
+            assert_eq!(thorns.len(), 12, "every thorn piece");
+            let far = thorns.iter().map(|o| dot3(*o, *o).sqrt()).fold(0.0, f32::max);
+            for o in &thorns {
+                let len = dot3(*o, *o).sqrt();
+                // On one of the bars as drawn, scissor and all, and inside it.
+                assert!(axes.iter().any(|x| dot3(*o, *x).abs() > len * 0.9995), "off the drawn bars: {o:?} {axes:?}");
+                assert!(len < drawn, "{len} past the drawn thorn {drawn}");
+            }
+            // The tips start out where the drawn thorns end, not a third short.
+            assert!(far > drawn * 0.65, "tip {far} of drawn {drawn} at {t}");
         }
     }
 }

@@ -1309,7 +1309,7 @@ impl Play {
                 self.stray_feedback(press, i, t, cues);
                 continue;
             }
-            self.feedback_at(&o, now, lost, t, cues);
+            self.feedback_at(&o, press.map(|e| e.ray), now, lost, t, cues);
             self.popup(&o, combo, mult, self.score.score - points, t);
             self.boss_feels(&o, t, cues);
         }
@@ -1490,7 +1490,7 @@ impl Play {
 
     #[cfg(test)]
     fn feedback(&mut self, o: &Outcome, t: f64, cues: &mut Vec<Cue>) {
-        self.feedback_at(o, o.frame, false, t, cues);
+        self.feedback_at(o, None, o.frame, false, t, cues);
     }
 
     /// Multiplier tier of a hit just scored, 0 to 3 (x8).
@@ -1499,7 +1499,8 @@ impl Play {
     }
 
     /// `lost`: this outcome ended a long streak, which is felt already.
-    fn feedback_at(&mut self, o: &Outcome, now: i64, lost: bool, t: f64, cues: &mut Vec<Cue>) {
+    /// `aim`: the ray of the shot that made it, if one did.
+    fn feedback_at(&mut self, o: &Outcome, aim: Option<Ray>, now: i64, lost: bool, t: f64, cues: &mut Vec<Cue>) {
         let pan = self.listener.pan(o.pos);
         let variant = o.note_id.unwrap_or(0);
         let pitch = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame));
@@ -1758,7 +1759,7 @@ impl Play {
             self.startle(p, if o.judgement == Judgement::MineHit { startle::MINE_REACH } else { startle::REACH }, t);
             // A mine goes off its own way: the X blows apart along its thorns.
             if o.judgement == Judgement::MineHit {
-                self.blow_mine(o, variant, t);
+                self.blow_mine(o, aim, variant, t);
                 return;
             }
             // Wings, rotors, tails and sails come off whole.
@@ -1871,17 +1872,20 @@ impl Play {
         true
     }
 
-    /// The mine shot in `o` goes off: its thorns, shell and a red flash.
-    fn blow_mine(&mut self, o: &Outcome, variant: u32, t: f64) {
+    /// The mine shot in `o` by `aim` goes off: its thorns, shell and a red
+    /// flash. The X starts as it was last drawn, bristling at that gun.
+    fn blow_mine(&mut self, o: &Outcome, aim: Option<Ray>, variant: u32, t: f64) {
         let p = a(o.pos);
         let scale = self.judge.targets().iter().find(|g| Some(g.id) == o.note_id).map_or(1.0, |g| g.radius_scale);
         let size = self.judge.radius * scale * 0.9;
         let b = self.view.brightness;
+        let thorns = bristle::at_shot(p, self.judge.radius * scale, aim, self.view.reduce_motion, t);
         let mine = debris::Mine {
             pos: p,
             face: self.face_head(p),
             size,
-            reach: size * MINE_THORN,
+            reach: size * MINE_THORN * thorns.reach,
+            rattle: thorns.rattle,
             along: self.away(p),
             thorn: scale3(MINE_RIM, b),
             shell: scale3(MINE_SHELL, b),
@@ -4538,8 +4542,10 @@ mod tests {
             p.view.reduce_motion = calm;
             let frame = p.judge.targets()[0].frame;
             let t = frame as f64 / RATE as f64;
+            // Drawn with the gun that shoots it on it: the X bristles.
+            let gun = aim_at(&p, 0, frame);
             let mut scene = Scene::default();
-            p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut scene);
+            p.build_scene(frame, t, 0.0, &[gun, HandPose::default()], &mut scene);
             // The mine's thorns as drawn: the widest cubes in their colour.
             let rim = scale3(MINE_RIM, p.view.brightness);
             let thorns: Vec<Instance> = scene.lists[MeshId::Cube as usize].iter().filter(|i| i.color[..3] == rim[..]).copied().collect();
@@ -4547,7 +4553,7 @@ mod tests {
             let centre = [thorns[0].pos[0], thorns[0].pos[1], thorns[0].pos[2]];
             let reach = thorns[0].scale[0] * 0.5;
             let mut cues = Vec::new();
-            p.shoot(frame, Hand::Left, aim_at(&p, 0, frame), t, &mut cues);
+            p.shoot(frame, Hand::Left, gun, t, &mut cues);
             p.update(frame + 1, t, &mut cues);
             assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)));
             if calm {
@@ -4806,7 +4812,7 @@ mod tests {
             let frame = ticks[k as usize - 1];
             let o = Outcome { note_id: Some(id), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame, target_frame: frame, pos: p.judge.position(&p.judge.targets()[0], frame), part: Part::Tick(k), bullseye: false };
             let mut cues = Vec::new();
-            p.feedback_at(&o, frame + late * i64::from(RATE) / 1000, false, 1.0, &mut cues);
+            p.feedback_at(&o, None, frame + late * i64::from(RATE) / 1000, false, 1.0, &mut cues);
             assert_eq!(cues[1], Cue::Hold { hand: 1, amplitude: 0.35, ms, progress });
         }
     }
