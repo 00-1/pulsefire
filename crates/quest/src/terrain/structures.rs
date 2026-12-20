@@ -3,8 +3,9 @@
 //! First Light's abbey, Glasswork's crystal towers, Ember Relay's forge,
 //! Static Bloom's garden, Lantern Drift's pagoda and covered bridge (`paddies`),
 //! Copper Circuit's coil towers, power station and cable bridge (`substation`),
-//! Second Wind's lighthouse and jetty (`harbour`) and tower mill whose sails
-//! open in drops (`mill`), Salt Radio's relay mast
+//! Second Wind's lighthouse and jetty (`harbour`), tower mill whose sails
+//! open in drops (`mill`) and lookout whose windsock and flags fly out in
+//! drops (`lookout`), Salt Radio's relay mast
 //! (`relay`), Moth Parade's great lamp with its moths (`lamp`) and bandstand
 //! whose lamps and valance light in drops (`bandstand`), Parallax
 //! Engine's signal box and bracket signal (`signal`) and pithead whose cages
@@ -38,6 +39,7 @@ mod glass;
 mod harbour;
 mod helter;
 mod lamp;
+mod lookout;
 mod mill;
 mod paddies;
 mod pithead;
@@ -84,6 +86,7 @@ enum Side {
     Substation,
     Lighthouse,
     Lamp,
+    Lookout,
     Mill,
     Relay,
     Signal,
@@ -128,7 +131,7 @@ fn sides(theme: usize) -> [Side; 3] {
         7 => [Signal, Tower, Pithead],
         8 => [Lamp, Bandstand, Temple],
         9 => [Relay, Viaduct, Stack],
-        10 => [Mill, Lighthouse, Viaduct],
+        10 => [Mill, Lighthouse, Lookout],
         11 => [Clock, Gasholder, Flats],
         12 => [Carousel, Coaster, Helter],
         _ => [Tower, Viaduct, Tower],
@@ -165,6 +168,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Lamp => lamp::taken(x, z, side),
         Side::Bandstand => bandstand::taken(x, z, side),
         Side::Mill => mill::taken(x, z, side),
+        Side::Lookout => lookout::taken(x, z, side),
         Side::Signal => signal::taken(x, z, side),
         Side::Pithead => pithead::taken(x, z, side),
         Side::Wreck => wreck::taken(x, z, side),
@@ -331,6 +335,7 @@ impl Faces {
             Side::Lamp => self.lamp(piece, side),
             Side::Bandstand => self.bandstand(piece, side),
             Side::Mill => self.mill(piece, side),
+            Side::Lookout => self.lookout(piece, side),
             Side::Signal => self.signal(piece, side),
             Side::Pithead => self.pithead(piece, side),
             Side::Wreck => self.wreck(piece, side),
