@@ -92,6 +92,8 @@ FORMATS = {
     # The whole-run summary (`song_perf.rs`) and each of its three parts.
     "song_perf": "perf song {} {:?} run {} {:.0}Hz frames {} late {} dropped {}",
     "song_part": "{name} p50 {:.2} p99 {:.2} worst1% {:.2} max {:.2}ms",
+    # The compositor's own dropped frames over the run, when the runtime has them.
+    "song_comp": " | comp dropped samples {} rise {} sum {}",
 }
 
 
@@ -321,6 +323,8 @@ class Log:
             return
         parts = {m[1]: tuple(num(x) for x in m.groups()[1:]) for m in SONG_PART.finditer(s)}
         free[-1]["whole"] = {"hz": num(hz), "frames": num(frames), "late": num(late), "dropped": num(dropped), **parts}
+        if m := RE["song_comp"].search(s):
+            free[-1]["whole"]["comp"] = tuple(num(x) for x in m.groups())
 
     def close(self, how):
         if self.run:
@@ -367,8 +371,10 @@ def run_table(log):
 
 
 def whole_table(log):
-    """Every live frame of each run (`perf song`): p99 and the mean of the slowest 1 %."""
-    head = ["#", "song", "diff", "Hz", "frames", "late", "dropped", "frame p99", "frame w1%", "frame max",
+    """Every live frame of each run (`perf song`): p99 and the mean of the slowest 1 %.
+    `comp rise/sum` is the compositor's dropped-frame counter over the run:
+    rise if it is a running total, sum if it counts per second."""
+    head = ["#", "song", "diff", "Hz", "frames", "late", "dropped", "comp rise/sum", "frame p99", "frame w1%", "frame max",
             "cpu p99", "cpu w1%", "gpu p50", "gpu p99", "gpu w1%", "gpu max"]
     rows = [head]
     for i, r in enumerate(log.runs, 1):
@@ -376,7 +382,8 @@ def whole_table(log):
         if not w:
             continue
         part = lambda k, j: show(w[k][j], 2) if k in w else "-"
-        rows.append([str(i), r["song"], r["diff"], show(w["hz"], 0), f"{w['frames']:.0f}", f"{w['late']:.0f}", f"{w['dropped']:.0f}",
+        comp = f"{w['comp'][1]:.0f}/{w['comp'][2]:.0f}" if "comp" in w else "-"
+        rows.append([str(i), r["song"], r["diff"], show(w["hz"], 0), f"{w['frames']:.0f}", f"{w['late']:.0f}", f"{w['dropped']:.0f}", comp,
                      part("frame", 1), part("frame", 2), part("frame", 3), part("cpu", 1), part("cpu", 2),
                      part("gpu", 0), part("gpu", 1), part("gpu", 2), part("gpu", 3)])
     if len(rows) == 1:
@@ -918,10 +925,10 @@ KNOBS = pathlib.Path(__file__).resolve().parent.parent / "crates/core/src/knobs.
 
 
 def self_test_whole():
-    def summary(song, diff, gen, frames, late, dropped, gpu99, gpu_w1):
+    def summary(song, diff, gen, frames, late, dropped, gpu99, gpu_w1, comp=""):
         return (f"perf song {song} {diff} run {gen} 90Hz frames {frames} late {late} dropped {dropped}"
                 " | frame p50 11.20 p99 11.30 worst1% 22.21 max 33.33ms | cpu p50 4.10 p99 4.10 worst1% 14.04 max 24.03ms"
-                f" | gpu p50 6.00 p99 {gpu99:.2f} worst1% {gpu_w1:.2f} max 9.90ms")
+                f" | gpu p50 6.00 p99 {gpu99:.2f} worst1% {gpu_w1:.2f} max 9.90ms{comp}")
 
     # The line `song_perf.rs` writes must not be read as a once-a-second report.
     one = Log([])
@@ -934,7 +941,7 @@ def self_test_whole():
     log.line("run start kind=song song=glasswork diff=normal")
     log.line(summary("glasswork", "Normal", 1, 5400, 3, 4, 7.9, 9.1))
     log.line("run end cleared=1 grade=A")
-    log.line(summary("glasswork", "Normal", 2, 5400, 9, 12, 8.6, 9.5))
+    log.line(summary("glasswork", "Normal", 2, 5400, 9, 12, 8.6, 9.5, " | comp dropped samples 60 rise 11 sum 340"))
     # A run left before its first live frame writes no summary.
     log.line("run start kind=song song=moth-parade diff=hard")
     log.line("run quit")
@@ -948,6 +955,7 @@ def self_test_whole():
     log.line("run quit")
     a, b, c, d, e = log.runs
     assert (a["whole"]["late"], a["whole"]["dropped"], a["whole"]["gpu"]) == (3, 4, (6.0, 7.9, 9.1, 9.9)), a
+    assert b["whole"]["comp"] == (60, 11, 340) and "comp" not in a["whole"]
     assert b["whole"]["dropped"] == 12 and "whole" not in c and d["whole"]["frames"] == 300 and "whole" not in e
     got = checks(log)
     for want in [
@@ -959,7 +967,8 @@ def self_test_whole():
     ]:
         assert want in got, (want, got)
     table = whole_table(log)
-    assert table.splitlines()[1].split() == ["1", "glasswork", "normal", "90", "5400", "3", "4", "11.30", "22.21", "33.33",
+    assert table.splitlines()[2].split()[6:8] == ["12", "11/340"], table
+    assert table.splitlines()[1].split() == ["1", "glasswork", "normal", "90", "5400", "3", "4", "-", "11.30", "22.21", "33.33",
                                              "4.10", "14.04", "6.00", "7.90", "9.10", "9.90"], table
     assert len(table.splitlines()) == 4 and "Whole runs" in report("\n".join(f"I pulsefire: {x}" for x in [
         "run start kind=song song=glasswork diff=normal", "run quit", summary("glasswork", "Normal", 1, 2000, 0, 0, 6.0, 6.0)]))

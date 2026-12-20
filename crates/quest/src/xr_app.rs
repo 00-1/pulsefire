@@ -1545,6 +1545,9 @@ unsafe fn run_vulkan(
             }
             if let Some(m) = &meta {
                 log::info!("{}", m.line(&session));
+                if let Some(n) = m.comp_dropped(&session) {
+                    song_perf.comp_dropped(n, if game.playing() { game.run_key() } else { None });
+                }
             }
         }
         if stats_at.elapsed() >= STATS_EVERY {
@@ -1941,23 +1944,44 @@ impl MetaMetrics {
         Some(MetaMetrics { query: ext.query_performance_metrics_counter, counters })
     }
 
+    /// One counter's value, `None` if the runtime has none.
+    fn read(&self, session: &xr::Session<xr::Vulkan>, path: xr::Path) -> Option<xr::sys::PerformanceMetricsCounterMETA> {
+        use xr::sys::{PerformanceMetricsCounterFlagsMETA as F, PerformanceMetricsCounterUnitMETA as U};
+        let mut c = xr::sys::PerformanceMetricsCounterMETA {
+            ty: xr::sys::PerformanceMetricsCounterMETA::TYPE,
+            next: std::ptr::null(),
+            counter_flags: F::EMPTY,
+            counter_unit: U::GENERIC,
+            uint_value: 0,
+            float_value: 0.0,
+        };
+        // SAFETY: valid session; `c` is a properly typed output struct.
+        (unsafe { (self.query)(session.as_raw(), path, &mut c) } == xr::sys::Result::SUCCESS).then_some(c)
+    }
+
+    /// The compositor's dropped-frame counter, for the run's `perf song`
+    /// line (`song_perf.rs`).
+    fn comp_dropped(&self, session: &xr::Session<xr::Vulkan>) -> Option<u64> {
+        use xr::sys::PerformanceMetricsCounterFlagsMETA as F;
+        let &(_, path) = self.counters.iter().find(|(label, _)| *label == "comp dropped")?;
+        let c = self.read(session, path)?;
+        if c.counter_flags.contains(F::UINT_VALUE_VALID) {
+            Some(u64::from(c.uint_value))
+        } else if c.counter_flags.contains(F::FLOAT_VALUE_VALID) && c.float_value >= 0.0 {
+            Some(c.float_value.round() as u64)
+        } else {
+            None
+        }
+    }
+
     /// One `perfmeta` logcat line with every counter that has a value.
     fn line(&self, session: &xr::Session<xr::Vulkan>) -> String {
         use xr::sys::{PerformanceMetricsCounterFlagsMETA as F, PerformanceMetricsCounterUnitMETA as U};
         let mut s = String::from("perfmeta");
         for &(label, path) in &self.counters {
-            let mut c = xr::sys::PerformanceMetricsCounterMETA {
-                ty: xr::sys::PerformanceMetricsCounterMETA::TYPE,
-                next: std::ptr::null(),
-                counter_flags: F::EMPTY,
-                counter_unit: U::GENERIC,
-                uint_value: 0,
-                float_value: 0.0,
-            };
-            // SAFETY: valid session; `c` is a properly typed output struct.
-            if unsafe { (self.query)(session.as_raw(), path, &mut c) } != xr::sys::Result::SUCCESS {
+            let Some(c) = self.read(session, path) else {
                 continue;
-            }
+            };
             let unit = match c.counter_unit {
                 U::MILLISECONDS => "ms",
                 U::PERCENTAGE => "%",

@@ -13,6 +13,14 @@
 //! time read in a song's first frames, or a song's last ones read after it
 //! has ended, count for no run.
 //!
+//! The runtime's own count of dropped frames (`perfmeta` `comp dropped`)
+//! is sampled once a second during live play and goes on the end of the
+//! line, so the game's `late` count can be set beside the compositor's.
+//! Whether that counter is a running total or a count per second is not
+//! known before a headset session, so both readings are kept: `rise` (last
+//! sample minus first, right for a running total) and `sum` (right for a
+//! count per second).
+//!
 //! Allocation-free per frame: the histograms are boxed once; only the
 //! summary line at the end of a run allocates.
 
@@ -130,12 +138,22 @@ pub struct SongPerf {
     period_ns: i64,
     late: u32,
     dropped: u32,
+    comp: Comp,
+}
+
+/// Once-a-second samples of the compositor's dropped-frame counter.
+#[derive(Clone, Copy, Default)]
+struct Comp {
+    samples: u32,
+    first: u64,
+    last: u64,
+    sum: u64,
 }
 
 impl Default for SongPerf {
     fn default() -> Self {
         let hist = || Box::new(Hist { bins: [0; BINS], n: 0, max_ns: 0, over_ns: 0 });
-        SongPerf { run: None, frame: hist(), cpu: hist(), gpu: hist(), last_display: None, period_ns: 0, late: 0, dropped: 0 }
+        SongPerf { run: None, frame: hist(), cpu: hist(), gpu: hist(), last_display: None, period_ns: 0, late: 0, dropped: 0, comp: Comp::default() }
     }
 }
 
@@ -151,6 +169,7 @@ impl SongPerf {
             h.clear();
         }
         (self.last_display, self.late, self.dropped, self.run) = (None, 0, 0, run);
+        self.comp = Comp::default();
         line
     }
 
@@ -188,6 +207,22 @@ impl SongPerf {
         }
     }
 
+    /// The compositor's dropped-frame counter, read once a second; `live`
+    /// is the run in live play now (`None` in a menu or pause). Counts only
+    /// for the run that is on.
+    pub fn comp_dropped(&mut self, count: u64, live: Option<RunKey>) {
+        if live.is_none() || live != self.run {
+            return;
+        }
+        let c = &mut self.comp;
+        if c.samples == 0 {
+            c.first = count;
+        }
+        c.samples += 1;
+        c.last = count;
+        c.sum = c.sum.saturating_add(count);
+    }
+
     fn line(&self, k: RunKey) -> String {
         let hz = if self.period_ns > 0 { 1e9 / self.period_ns as f64 } else { 0.0 };
         let part = |name: &str, h: &Hist| {
@@ -199,8 +234,14 @@ impl SongPerf {
                 ms(h.max_ns)
             )
         };
+        let c = &self.comp;
+        let comp = if c.samples > 0 {
+            format!(" | comp dropped samples {} rise {} sum {}", c.samples, c.last.saturating_sub(c.first), c.sum)
+        } else {
+            String::new()
+        };
         format!(
-            "perf song {} {:?} run {} {:.0}Hz frames {} late {} dropped {} | {} | {} | {}",
+            "perf song {} {:?} run {} {:.0}Hz frames {} late {} dropped {} | {} | {} | {}{comp}",
             k.song,
             k.diff,
             k.gen,
@@ -308,6 +349,34 @@ mod tests {
         assert!((h.worst_1pct() - want).abs() < 1e-3, "{}", h.worst_1pct());
         h.clear();
         assert_eq!(h.over_ns, 0);
+    }
+
+    #[test]
+    fn the_compositors_dropped_frames_go_on_the_end_of_the_run_they_were_read_in() {
+        let mut p = SongPerf::default();
+        // Read in the menu: no run takes it.
+        p.comp_dropped(40, None);
+        p.follow(key(1));
+        p.frame(0, P90, 1_000_000);
+        // Paused (not live) and another run's reading do not count.
+        p.comp_dropped(41, None);
+        p.comp_dropped(41, key(7));
+        for n in [42, 42, 45, 46] {
+            p.comp_dropped(n, key(1));
+        }
+        let line = p.follow(key(2)).unwrap();
+        assert!(line.ends_with(" | comp dropped samples 4 rise 4 sum 175"), "{line}");
+        // The next run starts again; without samples the part is left out.
+        p.frame(0, P90, 1_000_000);
+        let line = p.follow(None).unwrap();
+        assert!(line.ends_with("max 0.00ms"), "{line}");
+        assert!(!line.contains("comp"), "{line}");
+        // A counter that went back (a new session) rises by nothing.
+        p.follow(key(3));
+        p.frame(0, P90, 1_000_000);
+        p.comp_dropped(9, key(3));
+        p.comp_dropped(2, key(3));
+        assert!(p.follow(None).unwrap().ends_with("samples 2 rise 0 sum 11"));
     }
 
     #[test]
