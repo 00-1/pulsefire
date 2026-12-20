@@ -20,13 +20,16 @@ pub struct Bot {
     pub skip: f32,
     /// Probability of shooting a decoy.
     pub decoy_hit: f32,
+    /// Probability of standing still as an obstacle passes instead of
+    /// leaning or ducking out of its way (OBSTACLES LOW and FULL).
+    pub dodge_miss: f32,
     pub seed: u64,
 }
 
 impl Bot {
-    pub const PERFECT: Bot = Bot { sigma_ms: 0.0, bias_ms: 0.0, aim_sigma: 0.0, skip: 0.0, decoy_hit: 0.0, seed: 1 };
-    pub const GOOD: Bot = Bot { sigma_ms: 25.0, bias_ms: 8.0, aim_sigma: 0.12, skip: 0.02, decoy_hit: 0.05, seed: 2 };
-    pub const NOVICE: Bot = Bot { sigma_ms: 55.0, bias_ms: -20.0, aim_sigma: 0.3, skip: 0.12, decoy_hit: 0.3, seed: 3 };
+    pub const PERFECT: Bot = Bot { sigma_ms: 0.0, bias_ms: 0.0, aim_sigma: 0.0, skip: 0.0, decoy_hit: 0.0, dodge_miss: 0.0, seed: 1 };
+    pub const GOOD: Bot = Bot { sigma_ms: 25.0, bias_ms: 8.0, aim_sigma: 0.12, skip: 0.02, decoy_hit: 0.05, dodge_miss: 0.03, seed: 2 };
+    pub const NOVICE: Bot = Bot { sigma_ms: 55.0, bias_ms: -20.0, aim_sigma: 0.3, skip: 0.12, decoy_hit: 0.3, dodge_miss: 0.2, seed: 3 };
 }
 
 fn gauss(r: &mut Rng) -> f32 {
@@ -37,9 +40,53 @@ fn gauss(r: &mut Rng) -> f32 {
 /// Aim-sample interval while holding (a 90 Hz input sync).
 const AIM_HZ: i64 = 90;
 
+/// How far along its way out of an obstacle's path the head is, 0 to 1, at
+/// `secs` before the obstacle's beat (negative: after it): it eases out
+/// from 1 s before, is there 0.25 s before, stays to 0.1 s after, then
+/// eases back over 0.3 s. The person-shaped lean of the game's obstacle
+/// tests.
+pub fn lean(secs: f32) -> f32 {
+    let ease = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    ease((1.0 - secs) / 0.75).min(ease((secs + 0.4) / 0.3))
+}
+
+/// Head samples at 90 Hz round each obstacle of the run (from 1.2 s before
+/// its beat to 0.5 s after, never back over the last one's), relative to
+/// where the head rests. The bot leans or ducks along [`lean`], shifted by
+/// its own timing error, or with `dodge_miss` stays where it is. Draws its
+/// own noise, so turning obstacles on leaves every aim as it was. None
+/// when obstacles are off.
+fn head_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
+    let rate = i64::from(judge.rate());
+    let step = rate / AIM_HZ;
+    let mut out = Vec::new();
+    let mut after_last = i64::MIN;
+    for o in judge.obstacles().list() {
+        // Seeded by its beat, so each song draws afresh and an obstacle
+        // met at both LOW and FULL is met the same way.
+        let mut r = Rng::new(bot.seed ^ 0x6a09_e667_f3bc_c908 ^ (o.frame as u64).wrapping_mul(0xff51_afd7_ed55_8ccd));
+        let moves = !r.chance(bot.dodge_miss);
+        let late = (gauss(&mut r) * bot.sigma_ms + bot.bias_ms) / 1000.0;
+        let first = (o.frame - rate * 6 / 5).max(after_last + 1);
+        let mut f = first + (step - first.rem_euclid(step)) % step;
+        after_last = o.frame + rate / 2;
+        while f <= after_last {
+            let secs = (o.frame - f) as f32 / rate as f32 + late;
+            let at = if moves { o.way_out() * lean(secs) } else { Vec3::ZERO };
+            out.push(Input::head(f, judge.arena.head + at));
+            f += step;
+        }
+    }
+    out
+}
+
 /// Produce the bot's inputs for a chart (song frames, with aim rays):
 /// presses for every note it plays, and for holds a stream of aim samples
-/// following the cursor plus a release at the end. Sorted by frame.
+/// following the cursor plus a release at the end; with obstacles on, the
+/// head's dodges ([`head_inputs`]). Sorted by frame.
 pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
     let rate = judge.rate();
     let rate_f = rate as f32;
@@ -92,6 +139,7 @@ pub fn bot_inputs(judge: &Judge, bot: Bot) -> Vec<Input> {
             busy[hand as usize] = release;
         }
     }
+    inputs.extend(head_inputs(judge, bot));
     inputs.sort_by_key(|s| (s.frame, s.hand, s.kind));
     inputs
 }

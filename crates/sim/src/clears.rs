@@ -11,13 +11,13 @@ use std::fmt::Write as _;
 
 /// Weakest first. `hits` in the report says what each really lands.
 pub const LADDER: [(&str, Bot); 7] = [
-    ("flailing", Bot { sigma_ms: 80.0, bias_ms: -30.0, aim_sigma: 0.40, skip: 0.30, decoy_hit: 0.5, seed: 0 }),
+    ("flailing", Bot { sigma_ms: 80.0, bias_ms: -30.0, aim_sigma: 0.40, skip: 0.30, decoy_hit: 0.5, dodge_miss: 0.4, seed: 0 }),
     ("novice", Bot::NOVICE),
-    ("first-timer", Bot { sigma_ms: 55.0, bias_ms: -20.0, aim_sigma: 0.24, skip: 0.12, decoy_hit: 0.3, seed: 0 }),
-    ("casual", Bot { sigma_ms: 45.0, bias_ms: 10.0, aim_sigma: 0.18, skip: 0.06, decoy_hit: 0.15, seed: 0 }),
-    ("regular", Bot { sigma_ms: 35.0, bias_ms: 8.0, aim_sigma: 0.15, skip: 0.04, decoy_hit: 0.08, seed: 0 }),
+    ("first-timer", Bot { sigma_ms: 55.0, bias_ms: -20.0, aim_sigma: 0.24, skip: 0.12, decoy_hit: 0.3, dodge_miss: 0.2, seed: 0 }),
+    ("casual", Bot { sigma_ms: 45.0, bias_ms: 10.0, aim_sigma: 0.18, skip: 0.06, decoy_hit: 0.15, dodge_miss: 0.1, seed: 0 }),
+    ("regular", Bot { sigma_ms: 35.0, bias_ms: 8.0, aim_sigma: 0.15, skip: 0.04, decoy_hit: 0.08, dodge_miss: 0.05, seed: 0 }),
     ("good", Bot::GOOD),
-    ("strong", Bot { sigma_ms: 18.0, bias_ms: 4.0, aim_sigma: 0.09, skip: 0.01, decoy_hit: 0.02, seed: 0 }),
+    ("strong", Bot { sigma_ms: 18.0, bias_ms: 4.0, aim_sigma: 0.09, skip: 0.01, decoy_hit: 0.02, dodge_miss: 0.01, seed: 0 }),
 ];
 const RUNS: u64 = 5;
 
