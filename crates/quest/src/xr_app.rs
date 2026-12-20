@@ -636,6 +636,8 @@ unsafe fn run_vulkan(
     };
     let (fences, query_pool) = (sync.fences.clone(), sync.query_pool);
     let mut queries_written = [false; PIPELINE_DEPTH];
+    // The run each slot's timed frame was live play of, for `song_perf`.
+    let mut query_run: [Option<crate::song_perf::RunKey>; PIPELINE_DEPTH] = [None; PIPELINE_DEPTH];
 
     let mut swapchain: Option<Swapchain> = None;
     let _drain = DrainQueue(&device);
@@ -1411,9 +1413,7 @@ unsafe fn run_vulkan(
                 let ticks = (ts[1] & mask).wrapping_sub(ts[0] & mask) & mask;
                 let ns = (ticks as f64 * ts_period_ns) as i64;
                 game.perf.gpu(ns);
-                if game.playing() {
-                    song_perf.gpu(ns);
-                }
+                song_perf.gpu(ns, query_run[frame]);
                 if game.playing() && quality.gpu(ns) {
                     log::warn!("quality: gpu time 0, steps off");
                 }
@@ -1433,6 +1433,7 @@ unsafe fn run_vulkan(
         if let Some(qp) = query_pool {
             device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, qp, q0 + 1);
             queries_written[frame] = true;
+            query_run[frame] = if game.playing() { game.run_key() } else { None };
         }
         device.end_command_buffer(cmd).map_err(xe("end cmd"))?;
         let record = lap();

@@ -8,6 +8,11 @@
 //! them. A frame is late when its display came over 1.5 periods after the
 //! one before; the periods it skipped count as dropped.
 //!
+//! A GPU time is read back one or two frames after its frame was drawn, so
+//! each sample carries the run its frame was drawn in: a menu frame's GPU
+//! time read in a song's first frames, or a song's last ones read after it
+//! has ended, count for no run.
+//!
 //! Allocation-free per frame: the histograms are boxed once; only the
 //! summary line at the end of a run allocates.
 
@@ -26,17 +31,23 @@ pub struct RunKey {
     pub gen: u32,
 }
 
-/// Fixed histogram with an exact maximum.
+/// Fixed histogram with an exact maximum, and the exact sum of the samples
+/// in its last bin (stalls past 51.2 ms are rare and matter most).
 struct Hist {
     bins: [u32; BINS],
     n: u32,
     max_ns: i64,
+    over_ns: i64,
 }
 
 impl Hist {
     fn push(&mut self, ns: i64) {
         let ns = ns.max(0);
-        self.bins[((ns / BIN_NS) as usize).min(BINS - 1)] += 1;
+        let bin = ((ns / BIN_NS) as usize).min(BINS - 1);
+        self.bins[bin] += 1;
+        if bin == BINS - 1 {
+            self.over_ns = self.over_ns.saturating_add(ns);
+        }
         self.n += 1;
         self.max_ns = self.max_ns.max(ns);
     }
@@ -45,6 +56,7 @@ impl Hist {
         self.bins = [0; BINS];
         self.n = 0;
         self.max_ns = 0;
+        self.over_ns = 0;
     }
 
     /// Upper edge of the bin holding the nearest-rank `p` sample, ms (at
@@ -70,7 +82,8 @@ impl Hist {
     }
 
     /// Mean of the slowest 1 % (at least one sample), ms: bin middles,
-    /// except the slowest sample, which is exact.
+    /// except the slowest sample, which is exact, and the last bin's, which
+    /// count at the mean of its other samples.
     fn worst_1pct(&self) -> f32 {
         if self.n == 0 {
             return 0.0;
@@ -88,7 +101,12 @@ impl Hist {
                 c
             };
             let take = c.min(left);
-            let mid = ((i as i64 * BIN_NS + BIN_NS / 2) as f64).min(self.max_ns as f64);
+            let mid = if i == BINS - 1 && c > 0 {
+                // `c` here leaves out the maximum, which is in this bin.
+                (self.over_ns - self.max_ns) as f64 / f64::from(c)
+            } else {
+                ((i as i64 * BIN_NS + BIN_NS / 2) as f64).min(self.max_ns as f64)
+            };
             sum += f64::from(take) * mid;
             left -= take;
             if left == 0 {
@@ -116,7 +134,7 @@ pub struct SongPerf {
 
 impl Default for SongPerf {
     fn default() -> Self {
-        let hist = || Box::new(Hist { bins: [0; BINS], n: 0, max_ns: 0 });
+        let hist = || Box::new(Hist { bins: [0; BINS], n: 0, max_ns: 0, over_ns: 0 });
         SongPerf { run: None, frame: hist(), cpu: hist(), gpu: hist(), last_display: None, period_ns: 0, late: 0, dropped: 0 }
     }
 }
@@ -160,9 +178,12 @@ impl SongPerf {
         self.last_display = None;
     }
 
-    /// GPU time of a live-play frame's command buffer.
-    pub fn gpu(&mut self, ns: i64) {
-        if self.run.is_some() {
+    /// GPU time of a frame's command buffer, read back later: `drawn_in` is
+    /// the run that frame was live play of (`None` if it was not), taken
+    /// when it was drawn. It counts only for that run, and only while that
+    /// run is still on.
+    pub fn gpu(&mut self, ns: i64, drawn_in: Option<RunKey>) {
+        if drawn_in.is_some() && drawn_in == self.run {
             self.gpu.push(ns);
         }
     }
@@ -215,7 +236,7 @@ mod tests {
             // Frame 100 is shown two periods late: one late, two dropped.
             t += if i == 100 { 3 * P90 } else { P90 };
             p.frame(t, P90, 4_030_000 + if i == 150 { 20_000_000 } else { 0 });
-            p.gpu(6_000_000);
+            p.gpu(6_000_000, key(1));
         }
         let line = p.follow(None).expect("summary at the end of the run");
         assert!(line.starts_with("perf song glasswork Normal run 1 90Hz frames 200 late 1 dropped 2 | frame p50 11.20"), "{line}");
@@ -244,7 +265,7 @@ mod tests {
         assert_eq!(p.follow(None), None);
         // Outside a run nothing is kept.
         p.frame(0, P90, 1_000_000);
-        p.gpu(1);
+        p.gpu(1, None);
         assert_eq!(p.follow(key(3)), None);
         assert_eq!(p.cpu.n, 0);
         assert_eq!(p.gpu.n, 0);
@@ -252,7 +273,7 @@ mod tests {
 
     #[test]
     fn slow_tail_beyond_the_histogram_is_kept_exactly() {
-        let mut h = Hist { bins: [0; BINS], n: 0, max_ns: 0 };
+        let mut h = Hist { bins: [0; BINS], n: 0, max_ns: 0, over_ns: 0 };
         for _ in 0..99 {
             h.push(2_050_000);
         }
@@ -262,5 +283,50 @@ mod tests {
         assert_eq!(h.worst_1pct(), 250.0);
         h.clear();
         assert_eq!((h.pct(0.99), h.worst_1pct()), (0.0, 0.0));
+    }
+
+    #[test]
+    fn stalls_past_the_last_bin_count_at_their_own_length() {
+        let mut h = Hist { bins: [0; BINS], n: 0, max_ns: 0, over_ns: 0 };
+        for _ in 0..198 {
+            h.push(11_000_000);
+        }
+        // Two stalls, both past the last bin: the worst 1 % of 200 frames
+        // is their mean, not one stall and a bin edge at 51.15 ms.
+        h.push(150_000_000);
+        h.push(250_000_000);
+        assert_eq!(h.worst_1pct(), 200.0);
+        // A third, shorter stall falls out of the worst two; the rest still
+        // count at their mean past the maximum.
+        for _ in 0..98 {
+            h.push(11_000_000);
+        }
+        h.push(90_000_000);
+        h.push(130_000_000);
+        // 300 frames: the worst 3 are 250 (exact) and two at (150+90+130)/3.
+        let want = (250.0 + 2.0 * (370.0 / 3.0)) / 3.0;
+        assert!((h.worst_1pct() - want).abs() < 1e-3, "{}", h.worst_1pct());
+        h.clear();
+        assert_eq!(h.over_ns, 0);
+    }
+
+    #[test]
+    fn gpu_times_count_for_the_run_their_frame_was_drawn_in() {
+        let mut p = SongPerf::default();
+        // A menu frame's GPU time read back in the song's first frame.
+        p.follow(key(1));
+        p.gpu(40_000_000, None);
+        p.frame(0, P90, 1_000_000);
+        p.gpu(5_000_000, key(1));
+        p.frame(P90, P90, 1_000_000);
+        // The last live frame's time, read after RESTART: no run takes it.
+        let line = p.follow(key(2)).unwrap();
+        p.gpu(60_000_000, key(1));
+        assert!(line.contains("| gpu p50 5.00 p99 5.00 worst1% 5.00 max 5.00ms"), "{line}");
+        assert_eq!(p.gpu.n, 0);
+        // A paused frame of this run (drawn_in None) is not live play.
+        p.gpu(7_000_000, None);
+        p.gpu(6_000_000, key(2));
+        assert_eq!((p.gpu.n, p.gpu.max_ns), (1, 6_000_000));
     }
 }
