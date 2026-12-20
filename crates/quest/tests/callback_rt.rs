@@ -213,6 +213,7 @@ fn callback_never_allocates_or_frees() {
     assert_eq!(ALLOCS.load(Ordering::Relaxed), 0, "allocations on the callback thread");
     assert_eq!(FREES.load(Ordering::Relaxed), 0, "frees on the callback thread");
     // Everything the mixer let go of was freed on this thread.
+    drop(own);
     transport.post(Request::default());
     assert!(transport.kept() <= 2, "kept schedules: {}", transport.kept());
 }
