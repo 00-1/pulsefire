@@ -860,10 +860,11 @@ impl Mixer {
         }
     }
 
-    /// Opens the tune notes whose targets were hit since the last callback.
+    /// Opens the tune notes whose targets were hit since the last callback,
+    /// and all that still wait once TUNE WAITS is turned off.
     fn open_tune(&mut self) {
         for v in self.music.iter_mut().filter(|v| v.active) {
-            if v.asked.is_some_and(|at| self.controls.bodies.earned(at)) {
+            if v.asked.is_some_and(|at| self.tune_wait >= 1.0 || self.controls.bodies.earned(at)) {
                 v.asked = None;
                 v.set_level(None, 1.0);
             }

@@ -32,6 +32,8 @@ enum Target {
     Second,
     /// Shot before the beat, no Perfect.
     EarlyGreat,
+    /// No hand on it, and TUNE WAITS is turned off 40 ms after the beat.
+    SwitchedOff,
 }
 
 /// The song bus alone (effects at volume 0) around one lead note.
@@ -65,6 +67,7 @@ fn play(target: Target, hit_note: u8) -> Vec<f32> {
                     c.bodies().earn(AT);
                     c.bodies().cancel(s);
                 }
+                Target::SwitchedOff if reached(AT + 1_920) => knobs::set(Knob::LeadDuck, 0.0),
                 // A note on a callback's edge starts in the one before.
                 Target::Left if reached(AT) => c.bodies().arm(s, false),
                 Target::Rested | Target::Missed | Target::Left if reached(AT + 2_400) => {
@@ -104,6 +107,9 @@ fn the_tune_waits_for_its_hits_and_every_target_finds_its_note() {
     assert!((under(&late, &full, 0, 1_700) + 10.0).abs() < 0.1);
     // Open within 25 ms of the hit, but for the echo of its faint start.
     assert!(under(&late, &full, 3_200, 14_000) > -0.5, "{}", under(&late, &full, 3_200, 14_000));
+    let off = play(Target::SwitchedOff, 81);
+    knobs::set(Knob::LeadDuck, 10.0);
+    assert!(under(&off, &full, 0, 1_700) < -9.0 && under(&off, &full, 3_200, 14_000) > -0.5, "turned off, nothing waits");
     let rested = play(Target::Rested, 81);
     assert!(under(&rested, &full, 0, 1_700) > -0.01);
     assert!(under(&rested, &full, 4_000, 14_000) < -8.0, "{}", under(&rested, &full, 4_000, 14_000));
