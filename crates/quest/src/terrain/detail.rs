@@ -1,6 +1,6 @@
 //! Small things on the ground, so a biome's floor is not one flat colour:
-//! tufts, stones, low mounds, and the clutter of the place (bales and crates
-//! at the fair, bollards, kerb stones, manholes, drains, cones,
+//! tufts, stones, low mounds, and the clutter of the place (bales, crates,
+//! barrels, duckboards, dropped hoopla rings and tent pegs at the fair, bollards, kerb stones, manholes, drains, cones,
 //! bins and hydrants in the streets, gorse, flints, fence lengths, creels and
 //! driftwood on the downs by the sea, aerials in the snow, toadstools and logs in the wood, vents, pipes,
 //! rail lengths, fallen cogs, valve wheels and coal heaps on the engine's plates, dry scrub, cable drums, lightning rods,
@@ -152,6 +152,16 @@ enum Bit {
     Ropes,
     /// A fumarole: a ring of rock round a dark throat, its far lip higher.
     Fumarole,
+    /// A barrel stood on end, two hoops round it, sometimes its lid off
+    /// and leant against it.
+    Barrel,
+    /// A duckboard over the trodden grass: three slats across the way on two
+    /// runners along it.
+    Boards,
+    /// A hoopla ring dropped on the grass, now and then round its block.
+    Hoop,
+    /// A tent peg, its guy line climbing away from the way in three steps.
+    Peg,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -160,7 +170,8 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
     use Bit::*;
     match theme {
         // Tin Carousel: a trodden fairground field.
-        12 => (&[(Tuft, 5.0), (Bale, 1.5), (Crate, 1.5), (Mound, 1.5), (Stone, 0.5)], 0.02),
+        // Nothing new is lit: no more light in a drop before C17.
+        12 => (&[(Tuft, 4.0), (Bale, 1.5), (Crate, 1.2), (Mound, 1.5), (Barrel, 1.2), (Boards, 1.2), (Hoop, 1.0), (Peg, 1.0), (Stone, 0.5)], FAIR_SHARE),
         // Night Courier: pavements between the lanes.
         // Unlit but for the old bollards: no more light in a drop before C17.
         11 => (&[(Kerb, 3.0), (Manhole, 1.5), (Cone, 1.5), (Drain, 1.2), (Bollard, 1.2), (Bin, 1.2), (Hydrant, 0.8), (Crate, 1.0), (Stone, 0.6)], STREET_SHARE),
@@ -197,6 +208,13 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         _ => (&[(Stone, 1.0)], 0.0),
     }
 }
+
+/// Share of Tin Carousel's level columns that get something. The field had
+/// the plainest set left (tufts, bales, crates, mounds and stones on 2% of
+/// its columns) and room in the budget: 40.8k vertices in view before the
+/// new kinds, 42.9k after (44.2k in a drop), under Undertow's 43.1k, so the
+/// most any biome draws does not rise. At 0.03 it drew 45.2k.
+const FAIR_SHARE: f32 = 0.025;
 
 /// Share of Undertow's level columns that get something: the sea bed is near
 /// its vertex budget, so its set is light.
@@ -373,6 +391,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Ash => [0.3, 0.26],
         Bit::Ropes => [0.42, 0.32],
         Bit::Fumarole => [0.32, 0.32],
+        Bit::Barrel => [0.28, 0.28],
+        Bit::Boards => [0.36, 0.42],
+        Bit::Hoop => [0.24, 0.24],
+        Bit::Peg => [0.1, 0.44],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -822,6 +844,46 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 0.08, z], [0.6, 0.16, 0.6], Mat::Rock);
             f.block([x, y + 0.161, z], [0.32, 0.02, 0.32], Mat::Dark);
             f.block([x + 0.1 * (r(3) - 0.5), y + 0.2, z - 0.22], [0.34, 0.08, 0.14], Mat::Rock);
+        }
+        Bit::Barrel => {
+            let h = 0.5 + 0.12 * r(3);
+            f.block([x, y + h / 2.0, z], [0.4, h, 0.4], Mat::Dark);
+            // The hoops stand proud of the staves, a third from each end.
+            for k in [1.0f32, 2.0] {
+                f.block([x, y + h * k / 3.0, z], [0.44, 0.05, 0.44], Mat::Rock);
+            }
+            if r(4) < 0.35 {
+                // Its lid, leant on the side away from the way.
+                let s = if x < 0.0 { -1.0 } else { 1.0 };
+                f.block([x + 0.25 * s, y + 0.17, z], [0.04, 0.34, 0.34], Mat::Dark);
+            }
+        }
+        Bit::Boards => {
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.2 * s, y + 0.03, z], [0.08, 0.06, 0.84], Mat::Dark);
+            }
+            for k in [-1.0f32, 0.0, 1.0] {
+                f.block([x, y + 0.08, z + 0.28 * k], [0.72, 0.04, 0.2], Mat::Dark);
+            }
+        }
+        Bit::Hoop => {
+            // Four flat sides of a square ring, pale as the stall's rings.
+            for s in [-1.0f32, 1.0] {
+                f.block([x + 0.2 * s, y + 0.02, z], [0.08, 0.04, 0.48], Mat::Pale);
+                f.block([x, y + 0.02, z + 0.2 * s], [0.32, 0.04, 0.08], Mat::Pale);
+            }
+            if r(3) < 0.4 {
+                // The block it was thrown at, and missed.
+                f.block([x, y + 0.1, z], [0.16, 0.2, 0.16], Mat::Dark);
+            }
+        }
+        Bit::Peg => {
+            f.block([x, y + 0.08, z + 0.34], [0.12, 0.16, 0.1], Mat::Dark);
+            // The guy line rises away from the player towards a tent unseen.
+            for k in 0..3 {
+                let k = k as f32;
+                f.block([x, y + 0.16 + 0.1 * k, z + 0.18 - 0.24 * k], [0.04, 0.04, 0.24], Mat::Rock);
+            }
         }
         Bit::Mound => unreachable!(),
     }
