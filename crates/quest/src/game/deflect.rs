@@ -25,16 +25,33 @@ const SWING_CAP_RAD: f32 = 0.5;
 /// Strikes kept at once: two hands at the busiest shielded run.
 pub(super) const MAX_CLANGS: usize = 8;
 
-/// A shot that struck target `target`'s shield at display time `t0`.
+/// A shot that struck target `target`'s shield. It rocks from song frame
+/// `f0` on [`Play::fight_clock`], so a pause holds the shield mid-swing
+/// and a resume's count-in neither rocks it again nor lets it settle.
+/// `t0`, the display time, only tells strikes already seen from those of
+/// the frame being judged.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Clang {
     pub target: usize,
     pub t0: f64,
+    pub f0: i64,
 }
 
-/// How far target `i`'s shield leans back at display time `t`.
-pub(super) fn swing(clangs: &[Clang], i: usize, t: f64) -> f32 {
-    let lean: f32 = clangs.iter().filter(|c| c.target == i).map(|c| SWING_RAD * spring_release((t - c.t0) as f32)).sum();
+impl Clang {
+    /// Seconds since the strike at song clock `clock`.
+    fn age(&self, clock: i64, rate: u32) -> f32 {
+        (clock - self.f0) as f32 / rate as f32
+    }
+
+    /// Still swinging at song clock `clock`.
+    pub(super) fn live(&self, clock: i64, rate: u32) -> bool {
+        f64::from(self.age(clock, rate)) < KICK_SECS
+    }
+}
+
+/// How far target `i`'s shield leans back at song clock `clock`.
+pub(super) fn swing(clangs: &[Clang], i: usize, clock: i64, rate: u32) -> f32 {
+    let lean: f32 = clangs.iter().filter(|c| c.target == i).map(|c| SWING_RAD * spring_release(c.age(clock, rate))).sum();
     lean.clamp(-SWING_CAP_RAD, SWING_CAP_RAD)
 }
 
@@ -118,7 +135,7 @@ impl Play {
                     return None;
                 }
                 let TargetView { pos, size, .. } = self.target_view(&tg, press.frame, live, || Self::kick_offset(prior, i, t))?;
-                let (c, face) = self.shield_pose(pos, size, side, rocked, i, t);
+                let (c, face) = self.shield_pose(pos, size, side, rocked, i, self.fight_clock(press.frame));
                 struck(ray, c, face, size).map(|depth| (depth, size, i))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0))?;
@@ -127,10 +144,10 @@ impl Play {
     }
 
     /// Where target `i`'s shield stands, drawn at `pos`, with `clangs`
-    /// rocking it at display time `t`. Reduce motion keeps it still.
-    pub(super) fn shield_pose(&self, pos: [f32; 3], size: f32, side: Hand, clangs: &[Clang], i: usize, t: f64) -> ([f32; 3], Quat) {
+    /// rocking it at song clock `clock`. Reduce motion keeps it still.
+    pub(super) fn shield_pose(&self, pos: [f32; 3], size: f32, side: Hand, clangs: &[Clang], i: usize, clock: i64) -> ([f32; 3], Quat) {
         let face = self.face_head(pos);
-        let lean = if self.view.reduce_motion { 0.0 } else { swing(clangs, i, t) };
+        let lean = if self.view.reduce_motion { 0.0 } else { swing(clangs, i, clock, self.rate) };
         tipped(centre(pos, face, size, side), face, size, lean)
     }
 
@@ -144,7 +161,7 @@ impl Play {
             if self.clangs.len() >= MAX_CLANGS {
                 self.clangs.remove(0);
             }
-            self.clangs.push(Clang { target, t0: t });
+            self.clangs.push(Clang { target, t0: t, f0: self.fight_clock(press.frame) });
             let (amplitude, ms) = CLANG_HAPTIC;
             (Sfx::Clang, amplitude, ms)
         } else if let Some((amplitude, ms)) = self.ring_plates(press, outcome, t) {
@@ -434,41 +451,91 @@ mod tests {
         assert!(back > 0.5 * SWING_RAD * size, "the top leans away: {back}");
     }
 
+    /// The slab's lean from upright, drawn at song frame `frame`, against
+    /// the upright slab `home`.
+    fn lean(p: &Play, frame: i64, home: &Instance) -> f32 {
+        let steel = plate(p, frame);
+        let up = v(math::quat_rotate(steel.rot, [0.0, 1.0, 0.0]));
+        up.dot(v(math::quat_rotate(home.rot, [0.0, 1.0, 0.0]))).clamp(-1.0, 1.0).acos()
+    }
+
+    /// Strike target 0's shield at song frame `frame`, display time 10 s.
+    fn strike(p: &mut Play, frame: i64) -> Instance {
+        let home = plate(p, frame);
+        p.queue_shot(frame, Hand::Right, aim(HEAD, position(&home)), 10.0);
+        p.update(frame, 10.0, &mut Vec::new());
+        assert_eq!(p.clangs.len(), 1);
+        assert_eq!((p.clangs[0].target, p.clangs[0].f0), (0, frame), "it rocks from the strike's frame");
+        home
+    }
+
     #[test]
     fn a_struck_shield_rocks_back_and_settles() {
+        let secs = |s: f64| (s * f64::from(RATE)) as i64;
         for calm in [false, true] {
             let mut p = guard("R");
             p.view.reduce_motion = calm;
             let tg = p.judge.targets()[0];
             let frame = tg.frame - p.judge.approach_frames() / 4;
-            let home = plate(&p, frame);
-            p.queue_shot(frame, Hand::Right, aim(HEAD, position(&home)), 10.0);
-            p.update(frame, 10.0, &mut Vec::new());
-            assert_eq!(p.clangs.len(), 1);
-            assert_eq!(p.clangs[0].target, 0);
-            let lean = |p: &Play, t: f64| {
-                let mut scene = Scene::default();
-                p.build_scene(frame, t, 0.0, &[HandPose::default(); 2], &mut scene);
-                let steel = scene.lists[MeshId::Cube as usize]
-                    .iter()
-                    .find(|g| g.color[3] == 0.55 && (g.scale[0] - 0.45 * g.scale[1]).abs() < 1e-5 && (g.scale[2] - 0.11 * g.scale[1]).abs() < 1e-5)
-                    .copied()
-                    .expect("drawn guard");
-                // The slab's up axis, against the upright one.
-                let up = v(math::quat_rotate(steel.rot, [0.0, 1.0, 0.0]));
-                up.dot(v(math::quat_rotate(home.rot, [0.0, 1.0, 0.0]))).clamp(-1.0, 1.0).acos()
-            };
-            let first = lean(&p, 10.0);
+            let home = strike(&mut p, frame);
+            let first = lean(&p, frame, &home);
             if calm {
                 assert!(first < 1e-4, "reduce motion keeps the shield still");
             } else {
                 assert!((first - SWING_RAD).abs() < 0.02, "tips at once: {first}");
             }
             // The spring brings it home well before the strike is forgotten.
-            assert!(lean(&p, 10.0 + KICK_SECS - 0.01) < 0.03);
-            p.update(frame, 10.0 + KICK_SECS + 0.01, &mut Vec::new());
+            assert!(lean(&p, frame + secs(KICK_SECS - 0.01), &home) < 0.03);
+            p.update(frame + secs(KICK_SECS) - 1, 10.0 + KICK_SECS, &mut Vec::new());
+            assert_eq!(p.clangs.len(), 1, "kept while it swings");
+            p.update(frame + secs(KICK_SECS + 0.01), 10.0 + KICK_SECS + 0.01, &mut Vec::new());
             assert!(p.clangs.is_empty());
         }
+    }
+
+    #[test]
+    fn a_pause_holds_the_swing_and_the_count_in_does_not_rock_it_again() {
+        let secs = |s: f64| (s * f64::from(RATE)) as i64;
+        let mut p = guard("R");
+        let tg = p.judge.targets()[0];
+        let lead = p.judge.approach_frames();
+        let struck = tg.frame - lead / 4;
+        let home = strike(&mut p, struck);
+        // Paused mid-swing.
+        let paused = struck + secs(0.01);
+        p.update(paused, 10.01, &mut Vec::new());
+        let held = lean(&p, paused, &home);
+        assert!(held > 0.05 && held < SWING_RAD + 0.1, "mid-swing: {held}");
+        p.update(paused, 40.0, &mut Vec::new());
+        assert_eq!(p.clangs.len(), 1, "thirty seconds paused keep it");
+        assert_eq!(lean(&p, paused, &home), held, "and hold it");
+        // The count-in plays back up to the pause, from before the strike
+        // (as far back as the guard is in view). The shield stays as the
+        // pause left it, drawn and for the shots aimed at it.
+        for back in [lead / 2, lead / 8, secs(0.001)] {
+            let f = paused - back;
+            let back = back as f64 / f64::from(RATE);
+            p.update(f, 41.0, &mut Vec::new());
+            assert_eq!(p.clangs.len(), 1, "{back} s back it is kept");
+            let rocked = lean(&p, f, &home);
+            assert!((rocked - held).abs() < 1e-5, "{back} s back it neither rocks again nor settles: {rocked}");
+            // Just below the top of an upright shield: the steel the pause
+            // holds tipped back has dropped below it, so the shot flies over.
+            let mut upright = guard("R");
+            let still = plate(&upright, f);
+            let top = position(&still) + v(math::quat_rotate(still.rot, [0.0, still.scale[1] * 0.48, 0.0]));
+            for (play, sparks) in [(&mut upright, 1), (&mut p, 0)] {
+                let (before, strays) = (play.fx.len(), play.score.stray);
+                play.queue_shot(f, Hand::Right, aim(HEAD, top), 41.0 + back);
+                play.update(f, 41.0 + back, &mut Vec::new());
+                assert_eq!((play.score.stray, play.fx.len()), (strays + 1, before + sparks), "{back} s back");
+            }
+        }
+        // Past the pause it settles on, and is cleared in time.
+        let on = lean(&p, paused + secs(0.1), &home);
+        assert!((on - held).abs() > 0.01, "swinging on: {on}");
+        p.update(struck + secs(KICK_SECS + 0.01), 42.2, &mut Vec::new());
+        assert!(p.clangs.is_empty());
     }
 
     #[test]
@@ -479,7 +546,8 @@ mod tests {
         let mut p = guard("R");
         shoot_at(&mut p, SHIELD_X);
         assert_eq!(p.clangs.len(), 1);
-        assert!(swing(&p.clangs, 0, 10.0) > 0.0 && swing(&p.clangs, 1, 10.0) == 0.0);
+        let clock = p.reached;
+        assert!(swing(&p.clangs, 0, clock, RATE) > 0.0 && swing(&p.clangs, 1, clock, RATE) == 0.0);
     }
 
     #[test]

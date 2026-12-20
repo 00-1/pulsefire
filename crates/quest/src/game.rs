@@ -1360,8 +1360,8 @@ impl Play {
         self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
-        self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
         let (clock, rate) = (self.fight_clock(now), self.rate);
+        self.clangs.retain(|c| c.live(clock, rate));
         self.plate_rings.retain(|r| r.age(clock, rate).is_some());
         self.sheds.retain(|s| s.at(clock, rate).is_some());
         self.topples.retain(|s| s.at(clock, rate).is_some());
@@ -2124,7 +2124,7 @@ impl Play {
                                 [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
                             };
                             enemies::draw_timed(scene, s, &Stance { pos: at(sign * GUARD_BODY, -0.5), ..st }, Some(to_hit));
-                            let (steel, face) = self.shield_pose(p, size, side, &self.clangs, i, t);
+                            let (steel, face) = self.shield_pose(p, size, side, &self.clangs, i, self.fight_clock(frame));
                             enemies::shield(scene, &Stance { face, ..st }, steel);
                             let spot = math::quat_mul(seat, math::quat_axis_angle([0.0, 0.0, 1.0], std::f32::consts::FRAC_PI_4));
                             scene.push(MeshId::Cube, at(0.0, 0.3), [size * 0.62, size * 0.62, size * 0.3], spot, [c[0], c[1], c[2], (glow_k + 0.25).min(1.0)]);
