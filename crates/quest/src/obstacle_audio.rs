@@ -3,7 +3,7 @@
 use crate::game::Play;
 use crate::songbank::Prepared;
 use pulsefire_audio::mixer::FrameEvent;
-use pulsefire_audio::synth::ObstacleCue;
+use pulsefire_audio::synth::{Gunship, ObstacleCue, Patch, Sfx};
 use pulsefire_core::obstacle::Kind;
 
 /// Obstacles arrive on whole beats. Look up both beats in the tempo map
@@ -34,19 +34,27 @@ pub(crate) fn warnings<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<
 }
 
 /// Everything the obstacles still to come are heard by: their warnings, and
-/// each gunship's engine as it comes in to fire.
+/// each gunship's engine as it comes in to fire, then the whine of its eye
+/// gathering the shot, which ends as the slug is fired.
 pub(crate) fn cues<'a>(song: &'a Prepared, play: &'a Play) -> impl Iterator<Item = FrameEvent> + 'a {
     let rate = play.judge.rate();
     let before = (crate::obstacles::gunner::IN_SECS.0 * rate as f32) as i64;
-    let engines = play.pending_obstacles().iter().filter(|o| o.is_slug()).map(move |o| FrameEvent::gunship(o.fired(rate) - before, crate::obstacles::pan(o)));
-    warnings(song, play).chain(engines)
+    let gather = (Sfx::Gunship(Gunship::Gather).length_secs() * rate as f32) as i64;
+    let gunships = play.pending_obstacles().iter().filter(|o| o.is_slug()).flat_map(move |o| {
+        let (fired, pan) = (o.fired(rate), crate::obstacles::pan(o));
+        let aim = FrameEvent { patch: Patch::Sfx(Sfx::Gunship(Gunship::Gather)), vel: GATHER_GAIN, ..FrameEvent::gunship(fired - gather, pan) };
+        [FrameEvent::gunship(fired - before, pan), aim]
+    });
+    warnings(song, play).chain(gunships)
 }
+
+/// Under the engine's 0.6: it is a warning of the shot, not a feature.
+const GATHER_GAIN: f32 = 0.45;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use pulsefire_audio::song::find;
-    use pulsefire_audio::synth::{Patch, Sfx};
     use pulsefire_core::chart::Difficulty;
     use pulsefire_core::geom::v3;
     use pulsefire_core::judge::Arena;
@@ -108,9 +116,9 @@ mod tests {
 
     #[test]
     fn each_gunship_is_heard_coming_in_on_its_side_and_is_done_before_it_fires() {
-        use pulsefire_audio::synth::Gunship;
         let rate = 48_000;
         let engine = Patch::Sfx(Sfx::Gunship(Gunship::Swoop));
+        let aim = Patch::Sfx(Sfx::Gunship(Gunship::Gather));
         let song = Prepared::build(find("moth-parade").unwrap(), rate);
         for obstacles in [Level::Off, Level::Full] {
             let play = Play::with_arena(song.chart(Difficulty::Hard), rate, Arena { obstacles, ..Arena::default() });
@@ -118,12 +126,20 @@ mod tests {
             assert_eq!(slugs.is_empty(), obstacles == Level::Off);
             let all: Vec<_> = cues(&song, &play).collect();
             let engines: Vec<_> = all.iter().filter(|e| e.patch == engine).collect();
+            let aims: Vec<_> = all.iter().filter(|e| e.patch == aim).collect();
             assert_eq!(engines.len(), slugs.len());
-            assert_eq!(all.len() - engines.len(), warnings(&song, &play).count());
-            for (o, e) in slugs.iter().zip(engines) {
-                let len = (Sfx::Gunship(Gunship::Swoop).length_secs() * rate as f32) as i64;
-                assert!(e.frame + len < o.fired(rate) && o.fired(rate) - e.frame < 2 * i64::from(rate));
+            assert_eq!(aims.len(), slugs.len());
+            assert_eq!(all.len() - engines.len() - aims.len(), warnings(&song, &play).count());
+            let len = |g: Gunship| (Sfx::Gunship(g).length_secs() * rate as f32) as i64;
+            for ((o, e), a) in slugs.iter().zip(engines).zip(aims) {
+                assert!(e.frame + len(Gunship::Swoop) < o.fired(rate) && o.fired(rate) - e.frame < 2 * i64::from(rate));
                 assert!((e.pan < 0.0) == (o.way_out().x > 0.0));
+                // The whine starts as the engine is almost gone and ends on
+                // the shot, where the bark takes over, on the same side and quieter.
+                assert!(a.frame > e.frame + len(Gunship::Swoop) - i64::from(rate) / 20);
+                assert!((a.frame + len(Gunship::Gather) - o.fired(rate)).abs() <= 1);
+                assert_eq!(a.pan, e.pan);
+                assert!(a.vel < e.vel);
             }
         }
     }
