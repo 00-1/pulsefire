@@ -1553,8 +1553,11 @@ impl Play {
                 return None;
             }
             let other = &self.judge.targets()[partner];
-            Some(a((self.judge.position(&g, o.frame) + self.judge.position(other, o.frame)) * 0.5))
+            Some((self.judge.position(&g, o.frame) + self.judge.position(other, o.frame)) * 0.5)
         });
+        // One chord for the pair: it sounds from between its halves.
+        let pan = twin.map_or(pan, |mid| self.listener.pan(mid));
+        let twin = twin.map(a);
         let kind = target.map(|g| g.kind);
         let form = target.map_or(Form::Plain, |g| g.form);
         let p = a(o.pos);
@@ -4610,6 +4613,12 @@ mod tests {
             assert_eq!(p.last_hit[0], p.last_hit[1]);
             let ring = p.fx.iter().find(|fx| matches!(fx.kind, FxKind::Shock { .. })).unwrap();
             assert!(ring.pos[0].abs() < 0.001);
+            // The pair's chord comes from between the halves, whichever was shot last.
+            let pan = cues.iter().find_map(|c| match c {
+                Cue::Sfx(s) if s.sfx == Sfx::HitPerfect => Some(s.pan),
+                _ => None,
+            });
+            assert!(pan.is_some_and(|p| p.abs() < 0.001), "{first:?} first: {pan:?}");
         }
     }
 
