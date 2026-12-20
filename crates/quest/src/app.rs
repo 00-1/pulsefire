@@ -22,6 +22,7 @@ mod play_space;
 mod replay_load;
 mod resting;
 mod rewards;
+mod section_lead;
 pub use play_space::{PlaySpace, yaw_of};
 use replay_load::Refused;
 
@@ -500,16 +501,18 @@ impl SectionLoop {
     }
 
     /// Loop bounds for section `s` of `prep`: enough whole bars of count-in
-    /// (at least one) for the section's first targets to fly in from their
-    /// spawn point, and one beat of tail so the last note is judged before
-    /// the wrap.
-    fn new(prep: &Prepared, chart: &pulsefire_core::chart::Chart, s: &pulsefire_game::practice::PracticeSection, approach: i64, rate: u32) -> SectionLoop {
+    /// (at least one, at most four) for the section's first targets to fly
+    /// in from their spawn point and its `obstacles` to come into view, and
+    /// one beat of tail so the last note is judged before the wrap.
+    fn new(prep: &Prepared, chart: &pulsefire_core::chart::Chart, s: &pulsefire_game::practice::PracticeSection, approach: i64, obstacles: &[pulsefire_core::obstacle::Obstacle], rate: u32) -> SectionLoop {
         let beat = prep.beat_frames(rate);
         let bar_frame = |bar: i64| prep.beat_frame(bar * 4, rate);
         let first = i64::from(s.start_bar);
         let start = bar_frame(first);
+        let end = prep.tempo.tick_to_frame(s.end_tick(), rate);
+        let seen = section_lead::first_seen(obstacles, start..end, rate).unwrap_or(i64::MAX);
         let mut k = 1;
-        while k < 4 && start - bar_frame(first - k) < approach + beat {
+        while k < 4 && (start - bar_frame(first - k) < approach + beat || seen < bar_frame(first - k)) {
             k += 1;
         }
         let end = prep.tempo.tick_to_frame(s.end_tick() + u64::from(pulsefire_core::tempo::PPQ), rate);
@@ -2390,7 +2393,7 @@ impl App {
                     }
                     (prep, play, None)
                 };
-                let section = practice.map(|s| SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), self.rate));
+                let section = practice.map(|s| SectionLoop::new(&prep, &chart, &s, play.judge.approach_frames(), play.judge.obstacles().list(), self.rate));
                 // ENDLESS plays its section once, with a life bar.
                 let (section, endless) = match section {
                     Some(l) if self.fe.endless_active() => (None, Some((EndlessDrop { end: l.loop_end, cut: l.loop_end - l.fade }, l))),
