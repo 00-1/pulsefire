@@ -130,8 +130,10 @@ impl Obstacle {
         }
     }
     /// Metres in front of the head at song frame `frame` (negative: behind).
+    /// Saturates: the clock turns a garbage stamp into `i64::MIN`, and a wall
+    /// must then stay far ahead, not wrap round to behind (or into view).
     pub fn distance(&self, frame: i64, rate: u32) -> f32 {
-        (self.frame - frame) as f32 / rate as f32 * self.speed
+        self.frame.saturating_sub(frame) as f32 / rate as f32 * self.speed
     }
     /// Where a player goes to pass it, with 6 cm to spare.
     pub fn way_out(&self) -> Vec3 {
@@ -331,7 +333,7 @@ impl Tracker {
     /// start: moving out of the way in the second before one passes.
     pub fn dodge(&self, frame: i64, rate: u32) -> Vec3 {
         let Some(o) = self.current() else { return Vec3::ZERO };
-        let secs = (o.frame - frame) as f32 / rate as f32;
+        let secs = o.frame.saturating_sub(frame) as f32 / rate as f32;
         o.way_out() * if secs < -0.03 { 0.0 } else { ((1.0 - secs) * 2.0).clamp(0.0, 1.0) }
     }
     /// Whether a head sample at `frame` counts for the current obstacle.
