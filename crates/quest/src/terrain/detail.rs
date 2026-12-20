@@ -11,8 +11,8 @@
 //! lanterns in the paddies, daisies in the
 //! meadow, cinders, basalt stubs, iron ingots, lengths of chain, tipped
 //! crucibles, ash heaps, lava ropes and fumaroles by the lava, glass clusters, chips, split
-//! geodes, broken panes, scree, cracks and glass veins on the canyon floor, shells, urchins, anemones and sand
-//! ripples on the sea bed, heather and fallen dressed stones on the moor).
+//! geodes, broken panes, scree, cracks and glass veins on the canyon floor, shells, urchins, anemones, sand
+//! ripples, starfish, worm casts, brain coral and a wreck's jars on the sea bed, heather and fallen dressed stones on the moor).
 //! Each is under a metre, stays inside its column of ground and keeps clear of
 //! what already stands there.
 
@@ -183,6 +183,15 @@ enum Bit {
     Tracks,
     /// A young fir in two tiers, snow on its tip.
     Fir,
+    /// A starfish lying flat on the sand: two crossed arms, only their tops.
+    Star,
+    /// Worm casts: three dark burrow mouths flat on the sand, only their tops.
+    Casts,
+    /// A jar from the wreck on its side along the way, its dark mouth to the
+    /// player.
+    Amphora,
+    /// A low head of brain coral in two steps, a dark groove over its crown.
+    Brain,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -226,7 +235,9 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Nothing new is lit: no more light in a drop before C17.
         1 => (&[(Cluster, 3.0), (Chips, 2.0), (Stone, 1.5), (Scree, 1.5), (Mound, 1.5), (Shard, 1.2), (Fissure, 1.2), (Pane, 1.0), (Vein, 1.0), (Geode, 0.7)], CANYON_SHARE),
         // Undertow: the sea bed, rippled, with shells, urchins and anemones.
-        6 => (&[(Ripple, 3.0), (Shell, 2.0), (Urchin, 1.5), (Anemone, 1.5), (Mound, 1.0), (Stone, 1.0)], SEA_SHARE),
+        // Dark things on the pale sand. Starfish and casts are single faces,
+        // so they cost a quarter of a block; nothing new is lit (C17).
+        6 => (&[(Ripple, 2.5), (Shell, 1.5), (Star, 1.5), (Casts, 1.5), (Urchin, 1.0), (Anemone, 1.0), (Brain, 1.0), (Amphora, 0.8), (Mound, 1.0), (Stone, 0.8)], SEA_SHARE),
         // First Light: heather and stonework on the moor. Unlit, as the abbey
         // is, and light: it is where the tutorial is played.
         0 => (&[(Heather, 3.0), (Tuft, 2.0), (Ashlar, 1.5), (Stone, 1.5), (Mound, 1.0)], 0.05),
@@ -255,9 +266,13 @@ const SNOW_SHARE: f32 = 0.042;
 /// biome draws does not rise. At 0.035 it drew 46k.
 const WOOD_SHARE: f32 = 0.03;
 
-/// Share of Undertow's level columns that get something: the sea bed is near
-/// its vertex budget, so its set is light.
-const SEA_SHARE: f32 = 0.035;
+/// Share of Undertow's level columns that get something. The sea bed had
+/// ripples, shells, urchins, anemones, mounds and stones on 3.5% of its
+/// columns and drew 43.1k vertices in view, 44.8k in a drop. Starfish and
+/// casts are single faces and take weight from the urchins and anemones, so
+/// the busier set draws less: 42.8k in view and 44.55k in a drop. At 0.05 it
+/// drew 45.6k in a drop, over the busiest biome's 44.9k.
+const SEA_SHARE: f32 = 0.045;
 
 /// Share of Night Courier's level columns that get something. Its streets
 /// were the sparsest ground of all (23k vertices in view), so they take more.
@@ -442,6 +457,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Drum => [0.33, 0.43],
         Bit::Tracks => [0.26, 0.47],
         Bit::Fir => [0.25, 0.25],
+        Bit::Star => [0.3, 0.3],
+        Bit::Casts => [0.32, 0.32],
+        Bit::Amphora => [0.16, 0.37],
+        Bit::Brain => [0.28, 0.26],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -1007,6 +1026,34 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 1.4 * h, z], [0.28, 0.8 * h, 0.28], Mat::Leaf);
             f.block([x, y + 1.8 * h + 0.05, z], [0.12, 0.1, 0.12], Mat::Pale);
         }
+        Bit::Star => {
+            // Two arms crossed a hair above the sand, one longer, so it does
+            // not read as a plus sign; its middle shares their colour.
+            let (a, b) = (0.26 + 0.04 * r(3), 0.2 + 0.04 * r(4));
+            f.level([x - a, x + a], y + 0.02, [z - 0.05, z + 0.05], 1.0, Mat::Rock);
+            f.level([x - 0.05, x + 0.05], y + 0.02, [z - b, z + b], 1.0, Mat::Rock);
+        }
+        Bit::Casts => {
+            // Burrow mouths, never a shape: a third of a stone's cost.
+            for (k, (dx, dz)) in [(-0.2f32, -0.12f32), (0.12, 0.2), (0.22, -0.18)].into_iter().enumerate() {
+                let w = 0.05 + 0.04 * r(3 + k as i32);
+                f.level([x + dx - w, x + dx + w], y + 0.01, [z + dz - w, z + dz + w], 1.0, Mat::Dark);
+            }
+        }
+        Bit::Amphora => {
+            // Half sunk along the way, its neck to the player and its mouth a
+            // dark face on the neck's end.
+            f.block([x, y + 0.11, z - 0.06], [0.28, 0.22, 0.5], Mat::Rock);
+            f.block([x, y + 0.1, z + 0.28], [0.14, 0.12, 0.16], Mat::Rock);
+            f.across([x - 0.04, x + 0.04], [y + 0.06, y + 0.14], z + 0.361, 1.0, Mat::Dark);
+        }
+        Bit::Brain => {
+            let w = 0.42 + 0.12 * r(3);
+            f.block([x, y + 0.1, z], [w, 0.2, w * 0.9], Mat::Rock);
+            f.block([x, y + 0.26, z], [w * 0.7, 0.12, w * 0.6], Mat::Rock);
+            // The groove that makes it a brain and not a stone.
+            f.level([x - w * 0.3, x + w * 0.3], y + 0.321, [z - 0.025, z + 0.025], 1.0, Mat::Dark);
+        }
         Bit::Mound => unreachable!(),
     }
 }
@@ -1073,6 +1120,21 @@ mod tests {
         assert!(f.back.is_empty());
         assert_eq!(f.front.len(), 2 * 6);
         assert!(f.front.iter().all(|v| v.pos[1] == at[1] + 0.01 && v.nrm[1] > 0.0));
+    }
+
+    #[test]
+    fn undertows_starfish_and_casts_are_only_their_tops() {
+        let (theme, piece) = (6, 0);
+        let all = bits(theme, piece, &grid(theme, piece));
+        for (kind, quads) in [(Bit::Star, 2), (Bit::Casts, 3)] {
+            let (n, &(bit, at, cover)) = all.iter().enumerate().find(|b| b.1 .0 == kind).expect("in piece 0");
+            let mut f = Faces::default();
+            put(&mut f, theme, piece, n, bit, at, cover);
+            // Flat on the sand, facing up: nothing to see from the side.
+            assert!(f.back.is_empty());
+            assert_eq!(f.front.len(), quads * 6, "{kind:?}");
+            assert!(f.front.iter().all(|v| v.pos[1] > at[1] && v.pos[1] <= at[1] + 0.02 && v.nrm[1] > 0.0), "{kind:?}");
+        }
     }
 
     #[test]
