@@ -341,3 +341,33 @@ fn a_head_lost_outright_gives_views_no_valid_pose() {
         s.sighted = false;
     }
 }
+
+#[test]
+fn a_refresh_rate_changes_with_the_next_frame_and_a_stop_can_go_unseen() {
+    let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        {
+            let mut s = state();
+            (s.session, s.running, s.state, s.lost, s.frame) = (Some(1), true, SessionState::FOCUSED, None, FrameStep::Idle);
+            (s.hz, s.hz_next) = (72.0, None);
+            s.events.clear();
+        }
+        let next = || state().events.pop_front().map(|e| e.ty);
+        assert_eq!(request_refresh(sys::Session::NULL, 90.0), R::SUCCESS);
+        let mut hz = 0.0;
+        refresh_rate(sys::Session::NULL, &mut hz);
+        assert_eq!((hz, next()), (72.0, None), "the old rate until a frame is waited for");
+        let mut out: sys::FrameState = std::mem::zeroed();
+        out.ty = sys::FrameState::TYPE;
+        assert_eq!(wait_frame(sys::Session::NULL, ptr::null(), &mut out), R::SUCCESS);
+        refresh_rate(sys::Session::NULL, &mut hz);
+        assert_eq!((hz, next(), next()), (90.0, Some(sys::EventDataDisplayRefreshRateChangedFB::TYPE), None));
+
+        assert_eq!(control::command(&["stop", "unseen"]).unwrap(), "ok");
+        assert_eq!((next(), next()), (Some(sys::EventDataEventsLost::TYPE), None));
+        assert_eq!(end_session(sys::Session::NULL), R::SUCCESS, "it was STOPPING all the same");
+        let mut s = state();
+        (s.session, s.running, s.hz, s.frame) = (None, false, 72.0, FrameStep::Idle);
+        s.events.clear();
+    }
+}

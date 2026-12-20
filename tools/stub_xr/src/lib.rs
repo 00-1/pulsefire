@@ -399,6 +399,16 @@ unsafe extern "system" fn wait_frame(_: sys::Session, _: *const sys::FrameWaitIn
         None => {}
     }
     s.frame = FrameStep::Waited;
+    let from = s.hz;
+    if let Some(to) = s.hz_next.take().filter(|&to| to != from) {
+        s.hz = to;
+        s.event(sys::EventDataDisplayRefreshRateChangedFB {
+            ty: sys::EventDataDisplayRefreshRateChangedFB::TYPE,
+            next: ptr::null(),
+            from_display_refresh_rate: from,
+            to_display_refresh_rate: to,
+        });
+    }
     let period = (1e9 / f64::from(s.hz)) as i64;
     let t = now();
     let mut wake = s.wake + period;
@@ -942,16 +952,8 @@ unsafe extern "system" fn request_refresh(_: sys::Session, hz: f32) -> R {
     }
     let mut s = state();
     alive!(s);
-    let (from, to) = (s.hz, if hz == 0.0 { RATES[0] } else { hz });
-    if from != to {
-        s.hz = to;
-        s.event(sys::EventDataDisplayRefreshRateChangedFB {
-            ty: sys::EventDataDisplayRefreshRateChangedFB::TYPE,
-            next: ptr::null(),
-            from_display_refresh_rate: from,
-            to_display_refresh_rate: to,
-        });
-    }
+    // Not at once: the display changes with the next frame, as on a Quest.
+    s.hz_next = Some(if hz == 0.0 { RATES[0] } else { hz });
     R::SUCCESS
 }
 

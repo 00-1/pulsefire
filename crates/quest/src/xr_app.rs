@@ -738,6 +738,8 @@ unsafe fn run_vulkan(
     let fault = crate::fault::configured();
     #[cfg(feature = "fault-injection")]
     let mut route_change = crate::fault::RouteChange::default();
+    // Did the last frame wait ask for a picture?
+    let mut shown = true;
     let result: LoopResult<()> = (|| 'main: loop {
         if poll_activity(app, &mut lc) {
             let start = Instant::now();
@@ -757,6 +759,23 @@ unsafe fn run_vulkan(
             );
         }
 
+        // The session was ended in this pass.
+        let mut ended = false;
+        if lc.probe_end(shown, audio_out::mono_now_ns()) {
+            // Join any in-flight action read before ending the session.
+            drop(poller.take());
+            match session.end() {
+                Ok(_) => {
+                    log::warn!("session ended: its STOPPING event was lost");
+                    lc.session(XrState::Stopping);
+                    ended = true;
+                }
+                Err(xr::sys::Result::ERROR_SESSION_NOT_STOPPING) => {
+                    poller = poll_ms.and_then(|ms| InputPoller::spawn(&session, &hands, ms));
+                }
+                Err(e) => return Err(runtime("session end")(e)),
+            }
+        }
         while let Some(event) = instance.poll_event(&mut events).map_err(runtime("poll event"))? {
             match event {
                 xr::Event::DisplayRefreshRateChangedFB(e) => {
@@ -780,7 +799,13 @@ unsafe fn run_vulkan(
                     };
                     match lc.session(state) {
                         SessionAction::Begin => {
-                            session.begin(VIEW_TYPE).map_err(runtime("session begin"))?;
+                            match session.begin(VIEW_TYPE) {
+                                // Already begun, if the events between were lost.
+                                Ok(_) | Err(xr::sys::Result::ERROR_SESSION_RUNNING) => {}
+                                Err(e) => return Err(runtime("session begin")(e)),
+                            }
+                            shown = true;
+                            drop(poller.take());
                             poller = poll_ms.and_then(|ms| InputPoller::spawn(&session, &hands, ms));
                             if avail.fb_display_refresh_rate {
                                 set_refresh_rate(&session, game.fe.profile.settings.get(Key::RefreshRate) as f32);
@@ -792,15 +817,10 @@ unsafe fn run_vulkan(
                             }
                         }
                         SessionAction::End => {
-                            rest = Rest::Due;
                             // Join any in-flight action read before ending the session.
                             drop(poller.take());
                             session.end().map_err(runtime("session end"))?;
-                            // Returning to a menu may involve a new standing position.
-                            if game.can_recentre() {
-                                recentre.request();
-                            }
-                            game.perf.gap();
+                            ended = true;
                         }
                         SessionAction::Exit => break 'main Ok(()),
                         SessionAction::None => {}
@@ -846,6 +866,14 @@ unsafe fn run_vulkan(
                 }
                 _ => {}
             }
+        }
+        if ended {
+            rest = Rest::Due;
+            // Returning to a menu may involve a new standing position.
+            if game.can_recentre() {
+                recentre.request();
+            }
+            game.perf.gap();
         }
         // RETRY with audio off: open a fresh stream (a new recovery budget).
         let retry = lc.running() && std::mem::take(&mut retry_audio) && audio.is_none();
@@ -994,6 +1022,7 @@ unsafe fn run_vulkan(
         // CPU frame time: from the frame wait returning to the end-frame call.
         let cpu_t0 = Instant::now();
         frame_stream.begin().map_err(runtime("begin frame"))?;
+        shown = fs.should_render;
         let t_display = fs.predicted_display_time.as_nanos();
         if game.take_recentre_cancel() {
             recentre.cancel();
@@ -1334,10 +1363,13 @@ unsafe fn run_vulkan(
         };
         let prep = lap();
         busy_ns = cpu_t0.elapsed().as_nanos() as i64;
-        let image = sc.handle.acquire_image().map_err(runtime("acquire image"))? as usize;
-        let acquire = lap();
+        // The GPU first: no image is held while its work is waited for.
         device.wait_for_fences(&[fences[frame]], true, u64::MAX).map_err(xe("fence wait"))?;
         let fence = lap();
+        let image = sc.handle.acquire_image().map_err(runtime("acquire image"))? as usize;
+        let acquire = lap();
+        // No limit: the crate reports a wait that timed out as a success, and
+        // the picture would be drawn over one still being shown.
         sc.handle.wait_image(xr::Duration::INFINITE).map_err(runtime("wait image"))?;
         let wait = lap();
         // Nothing is left to wait for: if that took long, read the poses again
@@ -1444,8 +1476,8 @@ unsafe fn run_vulkan(
                 let total = cpu.as_micros();
                 let end = total - previous;
                 log::info!(
-                    "launch draw {launch_draw} slot {frame} us total {total} prep {prep} acquire {acquire} \
-                     fence {fence} wait {wait} record {record} submit {submit} release {release} end {end}"
+                    "launch draw {launch_draw} slot {frame} us total {total} prep {prep} fence {fence} \
+                     acquire {acquire} wait {wait} record {record} submit {submit} release {release} end {end}"
                 );
             }
         }
@@ -2108,14 +2140,16 @@ fn set_refresh_rate(session: &xr::Session<xr::Vulkan>, want: f32) {
         Ok(rates) => {
             log::info!("display refresh rates {rates:?}, want {want}");
             if let Some(hz) = crate::perf::pick_refresh(&rates, want, DEFAULT_HZ) {
-                log::info!("requesting display refresh {hz} Hz");
+                // The change comes later, as DisplayRefreshRateChangedFB, or
+                // not at all if this is the rate already.
+                match session.get_display_refresh_rate() {
+                    Ok(now) if now == hz => log::info!("display refresh rate now {hz} Hz"),
+                    Ok(now) => log::info!("requesting display refresh {hz} Hz, {now} Hz until then"),
+                    Err(e) => log::warn!("query display refresh rate: {e}"),
+                }
                 if let Err(e) = session.request_display_refresh_rate(hz) {
                     log::warn!("request {hz} Hz failed: {e}");
                 }
-            }
-            match session.get_display_refresh_rate() {
-                Ok(hz) => log::info!("display refresh rate now {hz} Hz"),
-                Err(e) => log::warn!("query display refresh rate: {e}"),
             }
         }
         Err(e) => log::warn!("enumerate refresh rates: {e}"),

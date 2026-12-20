@@ -127,6 +127,13 @@ pub fn command(w: &[&str]) -> Option<String> {
         ["fault", "end", ms] => s.end_hold = Some(ms.parse().ok().filter(|ms| *ms <= 10_000)?),
         // Away from the display (Home, another app), and back.
         ["stop"] => s.stop(),
+        // The same, but the queue overflowed: the game is told only that.
+        ["stop", "unseen"] => {
+            s.stop();
+            let lost_event_count = s.events.len() as u32;
+            s.events.clear();
+            s.event(sys::EventDataEventsLost { ty: sys::EventDataEventsLost::TYPE, next: std::ptr::null(), lost_event_count });
+        }
         ["ready"] if !s.running && s.state == SessionState::IDLE => s.go(SessionState::READY),
         ["worn", on @ ("0" | "1")] => {
             let session = sys::Handle::from_raw(s.session?);

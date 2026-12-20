@@ -732,7 +732,7 @@ def play_debug(apk, out, log):
     log.wait(r"profile /data/\S+/files/profile.txt: Loaded", "profile read from the app's own files")
     log.wait(r"AAudio: rate 48000 ch 2", "AAudio stream open")
     log.wait(r"audio route: device \d+ type \d+ -> ", "audio route found through JNI")
-    log.wait(r"display refresh rate now 90 Hz", "90 Hz asked for and given")
+    log.wait(r"display refresh changed \d+ -> 90 Hz", "90 Hz asked for and given")
     log.wait(r"thread \d+ renderer main: SUCCESS", "thread roles set")
     log.wait(r"haptic pcm rate L 2000 R 2000 Hz", "haptic rate of the controllers")
     log.wait(r"recentred: yaw", "recentred on the player")
@@ -829,6 +829,21 @@ def play_debug(apk, out, log):
     resumed = mixer(out, "audio_resumed.txt")
     errors = return_errors(log.text(returning).splitlines(), resumed, pid)
     need(not errors, "back from Home: " + ("; ".join(errors) or "48 kHz stereo track active after RESUME"))
+
+    # The runtime's event queue ran over, and STOPPING was in it.
+    log.mark()
+    returning = log.at
+    headset.say("stop unseen")
+    log.wait(r"lost \d+ XR events", "lost events: noticed")
+    log.wait(r"session ended: its STOPPING event was lost", "lost events: session ended without being told", must=True)
+    log.wait(r"-> IDLE", "lost events: the runtime took it")
+    need("run pause" in log.text(returning), "lost events: run paused")
+    log.wait(r"audio closed while the session is stopped", "lost events: audio stream closed")
+    log.mark()
+    headset.say("ready")
+    log.wait(r"-> FOCUSED", "lost events: in focus again")
+    log.wait(headset_log.RE["reopen"], "lost events: reopen worker finished")
+    resume(log, headset, "lost events")
 
     log.mark()
     headset.say("head 0.5 1.6 0.2 40 0")

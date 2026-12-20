@@ -128,6 +128,10 @@ impl MenuGates {
     }
 }
 
+/// A session that shows nothing for this long after lost events may be one
+/// the runtime wants ended ([`Lifecycle::probe_end`]).
+pub const PROBE_NS: i64 = 2_000_000_000;
+
 #[derive(Debug, Default)]
 pub struct Lifecycle {
     /// The XR session is begun (between READY and STOPPING).
@@ -149,6 +153,9 @@ pub struct Lifecycle {
     /// Trigger gates must be reset before the next input sync.
     reset_gates: bool,
     presence: Presence,
+    /// Events were lost: one of them may have been STOPPING. Since when
+    /// nothing has been shown, once that is known.
+    unsure: Option<Option<i64>>,
     tracking: HeadTracking,
     quit_since: Option<i64>,
     quit_only: bool,
@@ -186,6 +193,7 @@ impl Lifecycle {
     }
 
     pub fn session(&mut self, state: XrState) -> SessionAction {
+        self.unsure = None;
         match state {
             // Destroyed while the session was still starting: the loop leaves.
             XrState::Ready if self.quit => SessionAction::None,
@@ -234,6 +242,27 @@ impl Lifecycle {
             self.presence = Presence::AwaitingView;
         }
         self.reset_gates = true;
+        if self.running {
+            self.unsure = Some(None);
+        }
+    }
+
+    /// Is it time to try `xrEndSession`? OpenXR cannot be asked for the
+    /// session's state. If STOPPING was among the lost events, the runtime
+    /// waits for that call with nothing on the display; in any other state
+    /// it refuses it and nothing changes. `shown`: the last frame wait asked
+    /// for a picture. True at most once every [`PROBE_NS`].
+    pub fn probe_end(&mut self, shown: bool, now_ns: i64) -> bool {
+        let Some(dark) = &mut self.unsure else { return false };
+        if shown || !self.running {
+            self.unsure = None;
+            return false;
+        }
+        let due = now_ns - *dark.get_or_insert(now_ns) >= PROBE_NS;
+        if due {
+            *dark = Some(now_ns);
+        }
+        due
     }
 
     /// The audio stream went away (or a reopened one arrived): pause.
@@ -606,6 +635,33 @@ mod tests {
         assert!(lc.take_gate_reset());
         assert!(lc.view_input(true, true, 4, false));
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });
+    }
+
+    #[test]
+    fn a_stop_lost_with_its_event_is_found_by_asking() {
+        let mut lc = Lifecycle::default();
+        let sec = 1_000_000_000;
+        assert!(!lc.probe_end(false, 0));
+        lc.session(XrState::Ready);
+        lc.session(XrState::Focused);
+        assert!(!lc.probe_end(false, 9 * sec), "no event was lost");
+        lc.events_lost();
+        assert!(!lc.probe_end(false, 10 * sec));
+        assert!(!lc.probe_end(false, 11 * sec));
+        assert!(lc.probe_end(false, 12 * sec));
+        assert!(!lc.probe_end(false, 13 * sec), "not on every frame");
+        assert!(lc.probe_end(false, 14 * sec), "the headset may stay off for long");
+        // The runtime took the call: the same as its event.
+        assert_eq!(lc.session(XrState::Stopping), SessionAction::End);
+        assert!(!lc.running() && !lc.probe_end(false, 20 * sec));
+
+        // A picture, or any later state, says the session goes on.
+        lc.session(XrState::Ready);
+        lc.events_lost();
+        assert!(!lc.probe_end(true, 30 * sec) && !lc.probe_end(false, 40 * sec));
+        lc.events_lost();
+        lc.session(XrState::Visible);
+        assert!(!lc.probe_end(false, 41 * sec) && !lc.probe_end(false, 50 * sec));
     }
 
     #[test]

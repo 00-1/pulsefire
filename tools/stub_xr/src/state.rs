@@ -90,6 +90,8 @@ pub struct State {
     pub spaces: HashMap<u64, (Place, Posef)>,
 
     pub hz: f32,
+    /// Asked for, and taken up by the next frame wait.
+    pub hz_next: Option<f32>,
     pub frame: FrameStep,
     pub wake: i64,
     pub display: i64,
@@ -180,6 +182,7 @@ impl State {
             swapchains: HashMap::new(),
             spaces: HashMap::new(),
             hz: 72.0,
+            hz_next: None,
             frame: FrameStep::Idle,
             wake: 0,
             display: 0,
