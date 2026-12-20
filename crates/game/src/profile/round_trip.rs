@@ -4,17 +4,17 @@
 use super::*;
 
 /// A small deterministic generator: the same profiles on every run.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn below(&mut self, m: u64) -> u64 {
+    pub(super) fn below(&mut self, m: u64) -> u64 {
         self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         (self.0 >> 33) % m
     }
-    fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
+    pub(super) fn pick<T: Copy>(&mut self, xs: &[T]) -> T {
         xs[self.below(xs.len() as u64) as usize]
     }
-    fn flip(&mut self) -> bool {
+    pub(super) fn flip(&mut self) -> bool {
         self.below(2) == 1
     }
 }
@@ -23,7 +23,7 @@ const SONGS: [&str; 4] = ["a", "b", "glasswork", "moth-parade"];
 const TOURS: [&str; 4] = ["a,b", ENDLESS_KEY, ENDLESS_ONE_HAND_KEY, "1hand:a,b,glasswork"];
 const GRADES: [Grade; 6] = [Grade::F, Grade::D, Grade::C, Grade::B, Grade::A, Grade::S];
 
-fn build(r: &mut Rng) -> Profile {
+pub(super) fn build(r: &mut Rng) -> Profile {
     let mut p = Profile::default();
     for k in Key::ALL {
         let (lo, hi, _, _) = k.range();

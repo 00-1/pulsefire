@@ -998,9 +998,12 @@ impl Profile {
                             }
                         }
                         // Older builds' on/off toggle: OFF carries over as 0 %.
+                        // It is never written back, so neither are its fields.
                         None if *name == "hit_sounds" => {
+                            stands = false;
                             if value()? == 0 {
                                 p.settings.set(Key::HitVolume, 0);
+                                p.beyond.remove(&Key::HitVolume);
                             }
                         }
                         None => p.extra.push(l.to_string()),
@@ -1017,7 +1020,10 @@ impl Profile {
                     }
                 }
                 // An unknown live route is dropped: the host reports the route on start.
-                ["route", r, ..] => p.route = AudioRoute::from_key(r),
+                ["route", r, ..] => {
+                    p.route = AudioRoute::from_key(r);
+                    stands = p.route.is_some();
+                }
                 ["offsets", r, i, v, ..] => {
                     let clamp = |k: Key, x: &str| x.parse::<i32>().ok().map(|x| k.clamp_value(x));
                     match AudioRoute::from_key(r) {
@@ -1167,6 +1173,15 @@ impl Profile {
                 [kind, ..] if !KNOWN_LINES.contains(kind) => p.extra.push(l.to_string()),
                 _ => return Err(err()),
             }
+            // A later row of a kind held once, or for the same setting,
+            // replaces the earlier one: so it does its trailing fields.
+            if p.extra.len() == extras {
+                match f[0] {
+                    "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "career" => p.tails.retain(|k, _| k.split(' ').next() != Some(f[0])),
+                    "set" => drop(p.tails.remove(&row_key(&f))),
+                    _ => {}
+                }
+            }
             if stands && p.extra.len() == extras && f.len() > width {
                 p.tails.insert(row_key(&f), f[width..].join(" "));
             }
@@ -1239,16 +1254,7 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
                 Ok(p) => return (p, LoadNote::Loaded),
                 Err(ProfileError::UnsupportedVersion(v)) => LoadNote::Kept(format!("unsupported profile version {v}")),
                 Err(e @ ProfileError::Syntax { .. }) => {
-                    // Only the error path pays for validating rows independently.
-                    // Parse survivors together in file order for merges and migrations.
-                    let mut clean = String::with_capacity(text.len());
-                    let mut header = true;
-                    for line in text.split_inclusive('\n') {
-                        if header || Profile::parse(&format!("pulsefire-profile {PROFILE_VERSION}\n{line}")).is_ok() {
-                            header &= line.trim().is_empty();
-                            clean.push_str(line);
-                        }
-                    }
+                    let clean = repaired(text);
                     match Profile::parse(&clean) {
                         Ok(p) => return (p, recover(path, format!("{e:?}"), Some((text, &clean)))),
                         Err(_) => LoadNote::Kept(format!("{e:?}")),
@@ -1270,6 +1276,22 @@ pub fn load(path: &Path) -> (Profile, LoadNote) {
         },
     };
     (Profile::default(), note)
+}
+
+/// A damaged file without its damaged rows: the header and every row that
+/// parses on its own, as written. Only the error path pays for validating
+/// rows one by one; the survivors are then parsed together in file order
+/// for merges and migrations.
+fn repaired(text: &str) -> String {
+    let mut clean = String::with_capacity(text.len());
+    let mut header = true;
+    for line in text.split_inclusive('\n') {
+        if header || Profile::parse(&format!("pulsefire-profile {PROFILE_VERSION}\n{line}")).is_ok() {
+            header &= line.trim().is_empty();
+            clean.push_str(line);
+        }
+    }
+    clean
 }
 
 /// Atomic save: write `<path>.tmp`, fsync, rename over `path`.
@@ -1760,6 +1782,8 @@ mod round_trip;
 mod beyond;
 #[cfg(test)]
 mod duplicates;
+#[cfg(test)]
+mod fuzz;
 
 #[cfg(test)]
 mod recovery {

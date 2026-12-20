@@ -127,3 +127,26 @@ fn medal_and_mission_rows_join_and_the_first_keeps_its_fields() {
     assert!(!saved.contains(" b\n") && !saved.contains(" d\n"), "{saved}");
     assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved, "a second save changes no byte");
 }
+
+#[test]
+fn a_later_row_of_a_kind_held_once_takes_the_earlier_rows_fields_with_it() {
+    // Each later row replaces the earlier one; the earlier one's newer
+    // fields must not linger unsaved (the next load would differ).
+    let text = format!("{HEAD}route wired old\nroute bluetooth\ntutorial 1 old\ntutorial 0\nset seated 1 old\nset seated 0\ncareer 5 2 9 old\ncareer 6 3 9\n");
+    let p = Profile::parse(&text).unwrap();
+    assert!(p.tails.is_empty(), "{:?}", p.tails);
+    // An unknown route reads as none: its fields go with it.
+    let p = Profile::parse(&format!("{HEAD}route theremin old\n")).unwrap();
+    assert_eq!((p.route, p.tails.is_empty()), (None, true));
+    let saved = p.to_text();
+    assert_eq!(Profile::parse(&saved).unwrap(), p);
+}
+
+#[test]
+fn an_old_hit_sounds_off_row_after_a_newer_volume_wins() {
+    // A newer build's volume past our range, then the old OFF toggle:
+    // the toggle decides, and the newer volume is not written back.
+    let p = Profile::parse(&format!("{HEAD}set hit_pct 99999\nset hit_sounds 0 old\n")).unwrap();
+    assert_eq!((p.settings.get(Key::HitVolume), p.beyond.is_empty(), p.tails.is_empty()), (0, true, true));
+    assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
+}
