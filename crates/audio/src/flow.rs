@@ -19,8 +19,9 @@ pub struct Flow {
     /// Of the notes in bars whose music was heard before, the share placed
     /// as in the closest earlier bar of that music (or its mirror image).
     pub repeat: f32,
-    /// Share of melody steps whose targets move the way the pitch does.
-    pub contour: f32,
+    /// Share of melody steps whose targets move the way the pitch does. `None`
+    /// where something else is shot between all the tune's notes.
+    pub contour: Option<f32>,
     /// Consecutive notes for one hand closer than [`JACK_SECS`], per 100 notes
     /// (bursts and the free hand during a hold aside).
     pub jacks: f32,
@@ -124,7 +125,7 @@ pub fn measure(song: &Song, chart: &Chart) -> Flow {
     let share = |n: usize, of: usize| if of == 0 { 0.0 } else { n as f32 / of as f32 };
     Flow {
         repeat: share(same, again),
-        contour: share(with, steps),
+        contour: (steps > 0).then(|| share(with, steps)),
         jacks: 100.0 * share(jacks, notes.len()),
         speed: speeds.get(speeds.len().saturating_sub(1) * 95 / 100).copied().unwrap_or(0.0),
         left: share(left, sided),
@@ -231,13 +232,13 @@ pub fn row(song: &Song, c: &Chart) -> String {
     let (f, m) = (measure(song, c), figures::moves(&c.notes, &c.tempo));
     let [all, gates, past, on] = mines::count(&c.notes);
     format!(
-        "| {} | {} | {} | {:.1} | {:.0}% | {:.0}% | {:.1} | {:.0} | {:.0}% | {} | {:.0} | {:.0}% | {} | {} ({}) | {} of {} |\n",
+        "| {} | {} | {} | {:.1} | {:.0}% | {} | {:.1} | {:.0} | {:.0}% | {} | {:.0} | {:.0}% | {} | {} ({}) | {} of {} |\n",
         c.song,
         c.difficulty.name(),
         c.notes.len(),
         c.notes.len() as f64 / song.duration_secs(),
         f.repeat * 100.0,
-        f.contour * 100.0,
+        f.contour.map_or("-".into(), |c| format!("{:.0}%", c * 100.0)),
         f.jacks,
         f.speed,
         f.left * 100.0,
@@ -310,6 +311,7 @@ mod tests {
     #[test]
     fn charts_repeat_with_their_music_and_share_the_hands() {
         let mut follow = (0.0, 0);
+        let mut silent = Vec::new();
         for spec in CATALOGUE {
             let song = Song::generate(spec);
             for d in Difficulty::ALL {
@@ -320,17 +322,21 @@ mod tests {
                 assert!(f.repeat >= 0.35 && (spec.tutorial || f.repeat <= 0.9), "{tag}");
                 // Easy keeps its rows in the middle, so some steps flatten.
                 if d != Difficulty::Easy {
-                    assert!(f.contour >= 0.9, "{tag}");
+                    assert!(f.contour.map_or(true, |c| c >= 0.9), "{tag}");
                 }
                 assert!((0.4..=0.6).contains(&f.left), "{tag}");
                 assert!(f.jacks <= 3.0, "{tag}");
                 assert!(f.speed <= 120.0, "{tag}");
-                if d != Difficulty::Easy {
-                    follow = (follow.0 + f.contour, follow.1 + 1);
+                if let (true, Some(c)) = (d != Difficulty::Easy, f.contour) {
+                    follow = (follow.0 + c, follow.1 + 1);
+                } else if d != Difficulty::Easy {
+                    silent.push((spec.id, d));
                 }
             }
         }
         assert!(follow.0 / follow.1 as f32 >= 0.95, "the tune is followed on {follow:?}");
+        // Undertow's plucks fill every gap of its slow tune on Expert.
+        assert_eq!(silent, [("undertow", Difficulty::Expert)], "no tune to follow");
     }
 
     /// In every song the hard part is a drop, every difficulty is a clear
