@@ -1609,8 +1609,8 @@ impl Play {
                     _ => [0.6, 0.6, 0.7],
                 };
                 // Ring, shards and sound tell a Perfect from a Great. Without
-                // the moving ones the word stays.
-                if o.judgement == Judgement::Good || self.view.reduce_motion {
+                // the shards a Great says so, and no word means Perfect.
+                if o.judgement == Judgement::Good || (o.judgement == Judgement::Great && self.view.reduce_motion) {
                     self.push_fx(Fx { kind: FxKind::Mark(o.judgement), pos: p, t0: t, colour: c });
                 }
                 // GAME_DESIGN §8: white flash ring, ring, dim ring (all under 40% of a target).
@@ -3701,7 +3701,8 @@ mod tests {
         p.shoot(frame, Hand::Left, pose, 1.0, &mut cues);
         p.update(frame + 10, 1.0, &mut cues);
         assert!(p.particles.is_empty() && !p.tracers.is_empty());
-        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::Perfect))));
+        assert!(!p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(_))), "no word for a Perfect");
+        assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Shock { .. })), "its ring stays");
         assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, ms: 25, .. })));
         let draw = |p: &Play| {
             let mut sc = Scene::default();

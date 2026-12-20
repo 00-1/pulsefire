@@ -74,9 +74,21 @@ impl Slot {
     }
 }
 
-#[derive(Default)]
+/// No frame of any song.
+const NO_FRAME: i64 = i64::MIN;
+
 pub struct HitBodies {
     slots: [Slot; SLOTS],
+    /// Frames of the last targets hit, at whatever grade ([`HitBodies::earn`]).
+    earned: [AtomicI64; 8],
+    /// Where the next of them goes. Only the game uses it.
+    turn: AtomicU32,
+}
+
+impl Default for HitBodies {
+    fn default() -> Self {
+        HitBodies { slots: Default::default(), earned: std::array::from_fn(|_| AtomicI64::new(NO_FRAME)), turn: AtomicU32::new(0) }
+    }
 }
 
 impl HitBodies {
@@ -85,6 +97,10 @@ impl HitBodies {
     pub fn publish(&self, at: i64, cmd: SfxCmd, armed: bool) -> Option<usize> {
         debug_assert_eq!(cmd.sfx, Sfx::HitPerfect);
         let i = self.slots.iter().position(|s| s.state() == State::Free)?;
+        // From an earlier pass over the same bars.
+        for e in self.earned.iter().filter(|e| e.load(Ordering::Relaxed) == at) {
+            e.store(NO_FRAME, Ordering::Relaxed);
+        }
         let s = &self.slots[i];
         // The mixer leaves a free slot alone, and sees these with the state.
         s.at.store(at, Ordering::Relaxed);
@@ -145,6 +161,33 @@ impl HitBodies {
         }
     }
 
+    /// Game: the target due at song frame `at` was hit, so the song's own note
+    /// there sounds in full ([`HitBodies::tune`]). Call it before the
+    /// [`HitBodies::cancel`] of a hit that is no Perfect.
+    pub fn earn(&self, at: i64) {
+        let i = self.turn.fetch_add(1, Ordering::Relaxed) as usize % self.earned.len();
+        self.earned[i].store(at, Ordering::Release);
+    }
+
+    /// Mixer: whether the target due at `at` has been hit.
+    pub fn earned(&self, at: i64) -> bool {
+        self.earned.iter().any(|e| e.load(Ordering::Acquire) == at)
+    }
+
+    /// Mixer: whether a song note of `hz` at frame `at` is the one a filed hit
+    /// rings, in any octave. Then Some(whether it looks like being hit).
+    pub(crate) fn tune(&self, at: i64, hz: f32) -> Option<bool> {
+        self.slots.iter().find_map(|s| {
+            let state = s.state();
+            if !state.waiting() || s.at.load(Ordering::Relaxed) != at {
+                return None;
+            }
+            let note = Sfx::tuned_hz(s.variant.load(Ordering::Relaxed));
+            let octaves = (hz / note).log2();
+            (note > 0.0 && (octaves - octaves.round()).abs() < 0.04).then_some(state != State::Off)
+        })
+    }
+
     /// Game: done with a note that played out or went by.
     pub fn release(&self, i: usize) {
         self.slots[i].state.store(State::Free as u32, Ordering::Release);
@@ -200,10 +243,15 @@ impl HitBodies {
     }
 
     /// Mixer, before the first [`HitBodies::due`] of a callback: frees the
-    /// slots the game gave up. Those to cut come back as a bit set.
-    pub(crate) fn take_cancelled(&self) -> u32 {
+    /// slots the game gave up. Those to cut come back as a bit set, and
+    /// `gone` is told the frame each belonged on.
+    pub(crate) fn take_cancelled(&self, mut gone: impl FnMut(i64)) -> u32 {
         let mut cut = 0;
         for (i, s) in self.slots.iter().enumerate() {
+            // Read first: once free, the slot may be filed again.
+            if s.state() == State::Cancelled {
+                gone(s.at.load(Ordering::Relaxed));
+            }
             if s.step(State::Cancelled, State::Free).is_ok() {
                 cut |= 1 << i;
             }
@@ -344,7 +392,7 @@ mod tests {
         assert_eq!(b.publish(99, note(), true), None);
         b.cancel(3);
         assert_eq!(b.publish(99, note(), true), None, "the mixer has not let go of it");
-        assert_eq!(b.take_cancelled(), 0);
+        assert_eq!(b.take_cancelled(|_| ()), 0);
         assert_eq!(b.publish(99, note(), true), Some(3));
     }
 
