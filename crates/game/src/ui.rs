@@ -249,7 +249,10 @@ impl<A: Copy + PartialEq> Layout<A> {
     pub fn find(&self, act: A) -> Option<usize> {
         self.buttons.iter().position(|b| b.act == act)
     }
-    /// Focus navigation: nearest focusable button in a direction.
+    /// Focus navigation: nearest focusable button in a direction, within
+    /// 75 degrees of it (`STICK_CONE_TAN`). A button further off to the side is not that way:
+    /// a left push from a bottom corner used to climb to a song arrow at the
+    /// top of the panel.
     pub fn neighbour(&self, from: usize, dx: f32, dy: f32) -> Option<usize> {
         let a = self.buttons.get(from)?.rect;
         self.buttons
@@ -260,12 +263,17 @@ impl<A: Copy + PartialEq> Layout<A> {
                 let (ox, oy) = (b.rect.x - a.x, b.rect.y - a.y);
                 let along = ox * dx + oy * dy;
                 let across = (ox * dy - oy * dx).abs();
-                (along > 0.005).then_some((along + 2.5 * across, i))
+                (along > 0.005 && across <= along * STICK_CONE_TAN).then_some((along + 2.5 * across, i))
             })
             .min_by(|p, q| p.0.total_cmp(&q.0))
             .map(|(_, i)| i)
     }
 }
+
+/// The stick moves focus at most 75 degrees off the way it is pushed
+/// (tan 75 = 3.73). Up from a song arrow to RECORDS, above and to one side,
+/// is 73 degrees; the side jumps it stops are 80 and more.
+const STICK_CONE_TAN: f32 = 3.73;
 
 /// Text size for a button: large buttons get heading text, slim rows small.
 pub fn button_px(r: Rect) -> f32 {
