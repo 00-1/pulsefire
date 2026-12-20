@@ -107,6 +107,13 @@ pub struct State {
     pub head: Posef,
     /// The cameras see the room; without it the last pose stays, untracked.
     pub tracked: bool,
+    /// The headset knows where it is at all. Without it views and the VIEW
+    /// space have no valid bits, as before tracking starts or when it is
+    /// lost outright, not just dead-reckoned.
+    pub located: bool,
+    /// The last views located had no valid pose: a layer drawn from them
+    /// would show undefined poses.
+    pub blind: bool,
     pub hands: [Posef; 2],
     pub local: Posef,
 
@@ -184,6 +191,8 @@ impl State {
             active: [true; 2],
             head: math::pose([0.0, 1.6, 0.0], 0.0, 0.0),
             tracked: true,
+            located: true,
+            blind: false,
             hands: [math::pose([-0.2, 1.3, -0.3], 0.0, 0.0), math::pose([0.2, 1.3, -0.3], 0.0, 0.0)],
             local: math::pose([0.0, 1.6, 0.0], 0.0, 0.0),
             shot: None,
@@ -288,7 +297,7 @@ impl State {
         let (at, on) = match place {
             Place::Stage => (Posef::IDENTITY, true),
             Place::Local => (self.local, true),
-            Place::View => (self.head, true),
+            Place::View => (self.head, self.located),
             Place::Hand(h) => (self.hands[h], self.active[h] && self.focused()),
         };
         Some((math::compose(at, offset), on))

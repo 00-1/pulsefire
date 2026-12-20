@@ -32,7 +32,7 @@ import headset_log
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
-LIMIT = 383  # The CI step gives it 390 s.
+LIMIT = 385  # The CI step gives it 390 s.
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
@@ -756,6 +756,15 @@ def play_debug(apk, out, log):
     log.mark()
     headset.say("head off")
     log.wait(r"run pause", "cameras covered: run paused")
+    # Then no pose at all: the loop must go on with empty frames, and draw
+    # nothing from views that have no valid pose (the stub flags that).
+    headset.say("head lost")
+    ended = headset.stats()["counts"].get("frames", 0)
+    time.sleep(1)
+    s = headset.stats()
+    need(s["counts"].get("frames", 0) > ended and shell(f"pidof {PKG}"),
+         f"head lost: frames still end ({s['counts'].get('frames', 0) - ended} in 1 s)")
+    need(not any("without a valid pose" in m for m in s["misuse"]), "head lost: nothing drawn from it")
     headset.say("head on")
     resume(log, headset, "cameras covered")
 
