@@ -177,7 +177,7 @@ mod tests {
                     body,
                     hot: [1.0, 0.95, 0.7],
                     made_of: Some(Made { cells, trim }),
-                    force: 1.0, hold: 0.0,
+                    force: 1.0, struck: [0.0; 2], hold: 0.0,
                     count: 24,
                     seed,
                 };

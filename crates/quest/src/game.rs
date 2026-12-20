@@ -231,6 +231,19 @@ const ARENA_COLOUR: [f32; 3] = [0.20, 0.30, 0.65];
 const SUN_COLOUR: [f32; 3] = [1.0, 0.35, 0.6];
 
 const TRACER_SECS: f64 = 0.09;
+/// At x8 a tracer lasts a third longer and is this much wider.
+const TRACER_STREAK_SECS: f64 = 0.03;
+const TRACER_STREAK_W: f32 = 0.5;
+/// How much larger the muzzle's light is at x8.
+const MUZZLE_STREAK: f32 = 0.4;
+/// Hit-stops over the plain one (LAB: HIT STOP): a burst's last mite, a
+/// whole twin or suit of armour, the boss.
+const STOP_SWARM: f32 = 4.0 / 3.0;
+const STOP_HEAVY: f32 = 5.0 / 3.0;
+const STOP_BOSS: f32 = 8.0 / 3.0;
+/// How grey the arena turns as a long streak is lost, and for how long.
+const LOSS_GREY: f32 = 0.4;
+const LOSS_SECS: f64 = 0.4;
 /// Soft halo along a tracer (GAME_DESIGN §8): half width and level.
 const TRACER_HALO_M: f32 = 0.028;
 const TRACER_MUZZLE_M: f32 = 0.14;
@@ -517,7 +530,7 @@ fn fx_secs(k: FxKind) -> f64 {
 }
 
 /// A combo of at least this is felt when it is lost (the first milestone).
-const COMBO_LOSS: u32 = 25;
+pub(crate) const COMBO_LOSS: u32 = 25;
 
 /// A target that went by: not a mine, a beam let go or a wall.
 fn plain_miss(o: &Outcome) -> bool {
@@ -538,9 +551,16 @@ struct Tracer {
     hand: Hand,
     /// When its shot was judged a hit.
     hit: Option<f64>,
+    /// The multiplier it was fired at (`show::heat_for`).
+    heat: f32,
 }
 
 impl Tracer {
+    /// 0 when fired, 1 when gone.
+    fn age(&self, t: f64) -> f32 {
+        ((t - self.t0) / (TRACER_SECS + TRACER_STREAK_SECS * f64::from(self.heat))) as f32
+    }
+
     /// 1 while the line rewards a hit, else 0.
     fn reward(&self, t: f64) -> f32 {
         if self.hit.is_some_and(|h| t - h < f64::from(knobs::get(Knob::TracerReward))) { 1.0 } else { 0.0 }
@@ -736,6 +756,8 @@ pub struct Play {
     combo_ring: Option<[f32; 3]>,
     combo_break: f64,
     mine_hit: f64,
+    /// When a streak of [`COMBO_LOSS`] or more was last lost.
+    streak_lost: f64,
     /// Display-clock seconds of the last Perfect or Great enemy hit.
     hit_glow: f64,
     /// Beats within the flash exclusion window, fixed on the first draw.
@@ -865,6 +887,7 @@ impl Play {
             combo_ring: None,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
+            streak_lost: f64::MIN,
             hit_glow: f64::MIN,
             hit_window: Default::default(),
             tempo: chart.tempo.clone(),
@@ -974,6 +997,7 @@ impl Play {
             made: Made { cells: enemies::cells(Boss::species(&self.view)), trim },
             speed: if dead { 16.0 } else { 8.0 },
             secs: if dead { 1.8 } else { 0.8 },
+            hold: if dead { STOP_BOSS * knobs::get(Knob::HitStop) } else { 0.0 },
             count: if dead { 96 } else if reels { 24 } else { 4 },
             seed: o.note_id.unwrap_or(0).wrapping_mul(17),
         };
@@ -1113,7 +1137,7 @@ impl Play {
         if self.tracers.len() >= 16 {
             self.tracers.remove(0);
         }
-        self.tracers.push(Tracer { from: a(ray.origin), to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]), hand, hit: None });
+        self.tracers.push(Tracer { from: a(ray.origin), to, t0: t, colour: self.view.tracer.unwrap_or(self.view.hands[hand as usize]), hand, hit: None, heat: show::heat_for(self.score.multiplier()) });
     }
 
     /// File the shot under the target it was aimed at: the nearest one (in
@@ -1297,6 +1321,7 @@ impl Play {
             }
             let lost = combo >= COMBO_LOSS && self.score.combo == 0 && !self.score.failed;
             if lost {
+                self.streak_lost = t;
                 // Worth a jolt. A plain miss is heard once, louder; anything
                 // else that costs the streak keeps its own sound over it.
                 if !plain_miss(&o) {
@@ -1344,7 +1369,7 @@ impl Play {
             self.mult_swell = t;
         }
         // One accent per update, however many thresholds were crossed.
-        self.heat.set(show::heat_for(after_mult), t);
+        self.heat.set(if self.overdriven(now) { show::OVERDRIVE } else { show::heat_for(after_mult) }, t);
         if milestone.is_some() || after_mult > before_mult {
             self.combo_ring = milestone.map(|(_, pos)| pos);
             let high = matches!(milestone, Some((200.., _)));
@@ -1357,7 +1382,7 @@ impl Play {
         }
         self.ghost_shot_demo(now, t, cues);
         let t_now = t;
-        self.tracers.retain(|tr| t_now - tr.t0 < TRACER_SECS);
+        self.tracers.retain(|tr| tr.age(t_now) < 1.0);
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         let (clock, rate) = (self.fight_clock(now), self.rate);
@@ -1409,7 +1434,7 @@ impl Play {
             }
             // A few grey voxels where the shot went through.
             let p = a(self.judge.position(&tg, now));
-            let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, made_of: None, force: 0.0, hold: 0.0, count: 6, seed: tg.id };
+            let spark = Burst { pos: p, along: self.away(p), radius: self.judge.radius * 0.5, body: FIZZLE, hot: FIZZLE, made_of: None, force: 0.0, hold: 0.0, struck: [0.0; 2], count: 6, seed: tg.id };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &spark, t);
         }
     }
@@ -1592,10 +1617,17 @@ impl Play {
         let form = target.map_or(Form::Plain, |g| g.form);
         let p = a(o.pos);
         // A Perfect holds its breath before the pieces fly. Drawing only.
-        let hold = if o.judgement == Judgement::Perfect && !pip { knobs::get(Knob::HitStop) } else { 0.0 };
+        // The more there was to break, the longer.
+        let stop = if o.judgement == Judgement::Perfect { knobs::get(Knob::HitStop) } else { 0.0 };
+        let hold = stop * match form {
+            _ if twin.is_some() => STOP_HEAVY,
+            Form::Armour { left: 0 } => STOP_HEAVY,
+            _ if pip => 0.0,
+            _ => 1.0,
+        };
         let graded = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
         if graded {
-            for tr in self.tracers.iter_mut().filter(|tr| tr.hit.is_none() && (twin.is_some() || o.hand == Some(tr.hand)) && t - tr.t0 < TRACER_SECS) {
+            for tr in self.tracers.iter_mut().filter(|tr| tr.hit.is_none() && (twin.is_some() || o.hand == Some(tr.hand)) && tr.age(t) < 1.0) {
                 tr.hit = Some(t);
             }
         }
@@ -1776,7 +1808,7 @@ impl Play {
             };
             // The last mite of a burst breaking scatters the swarm it closed.
             if let Some(tg) = target.filter(|g| pip && g.form == Form::Plain) {
-                if self.scatter_swarm(&tg, p, [body, colour], burst, variant, t) {
+                if self.scatter_swarm(&tg, p, [body, colour], (burst, STOP_SWARM * stop), variant, t) {
                     return;
                 }
             }
@@ -1785,7 +1817,11 @@ impl Play {
                 let s = self.species(&g);
                 Made { cells: enemies::cells(s), trim: enemies::trim(self.view.theme, s, kind_colour(g.kind, &self.view.hands), &self.view.hands) }
             });
-            let b = Burst { pos: p, along: self.away(p), radius, body, hot: colour, made_of, force: burst * if core { 1.3 } else { 1.0 }, hold, count, seed: variant.wrapping_mul(31) };
+            // Gold flies while an Overdrive pays double.
+            let hot = if self.overdriven(o.frame) && o.judgement != Judgement::Good { show::GOLD } else { colour };
+            let force = burst * if core { 1.3 } else if o.bullseye { 1.2 } else { 1.0 };
+            let struck = aim.map_or([0.0; 2], |ray| self.struck(ray, p, target.map_or(1.0, |g| g.radius_scale)));
+            let b = Burst { pos: p, along: self.away(p), radius, body, hot, made_of, force, hold, struck, count, seed: variant.wrapping_mul(31) };
             debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
         }
     }
@@ -1805,7 +1841,7 @@ impl Play {
             (None, _) => ANY_COLOUR,
         };
         let count = (PARTICLES_PER_HIT as f32 * force).round() as u32;
-        let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, made_of: None, force, hold: 0.0, count, seed: variant.wrapping_mul(31) ^ 7 };
+        let b = Burst { pos, along: self.away(pos), radius: self.judge.radius * 0.85, body, hot: body, made_of: None, force, hold: 0.0, struck: [0.0; 2], count, seed: variant.wrapping_mul(31) ^ 7 };
         debris::shatter(&mut self.particles, MAX_PARTICLES, &b, t);
     }
 
@@ -1848,7 +1884,7 @@ impl Play {
     /// When `tg` is the last mite of a burst, its swarm scatters on the line
     /// the burst ran, fliers in `body` with glints of the grade's colour.
     /// False for any other pip.
-    fn scatter_swarm(&mut self, tg: &Target, pos: [f32; 3], [body, glint]: [[f32; 3]; 2], force: f32, variant: u32, t: f64) -> bool {
+    fn scatter_swarm(&mut self, tg: &Target, pos: [f32; 3], [body, glint]: [[f32; 3]; 2], (force, hold): (f32, f32), variant: u32, t: f64) -> bool {
         let Role::Pip(k) = tg.role else { return false };
         let targets = self.judge.targets();
         let part = |sub: u8| targets.iter().find(|g| g.id == tg.id && g.sub == sub);
@@ -1866,6 +1902,7 @@ impl Play {
             body,
             glint,
             fliers: debris::fliers(force),
+            hold,
             seed: variant.wrapping_mul(31) ^ 17,
         };
         debris::scatter(&mut self.particles, MAX_PARTICLES, &swarm, t);
@@ -1899,6 +1936,20 @@ impl Play {
     fn away(&self, p: [f32; 3]) -> [f32; 3] {
         let head = self.judge.arena.head;
         math::normalize([p[0] - head.x, p[1] - head.y, p[2] - head.z])
+    }
+
+    /// Where `ray` passed the target at `p`, from its middle: right and up as
+    /// the player sees it, 1 at the edge of what counts as a hit.
+    fn struck(&self, ray: Ray, p: [f32; 3], scale: f32) -> [f32; 2] {
+        let (from, dir) = (a(ray.origin), math::normalize(a(ray.dir)));
+        let d = [0, 1, 2].map(|i| p[i] - from[i]);
+        let far = dot3(d, dir);
+        let off = [0, 1, 2].map(|i| (far * dir[i] - d[i]) / (self.judge.radius * scale));
+        let along = self.away(p);
+        let right = math::normalize(math::cross(along, [0.0, 1.0, 0.0]));
+        let at = [dot3(off, right), dot3(off, math::cross(right, along))];
+        // Assist takes shots from further out: those are at the edge.
+        at.map(|x| if x.is_finite() { x.clamp(-1.0, 1.0) } else { 0.0 })
     }
 
     pub fn finished(&self) -> bool {
@@ -2015,8 +2066,10 @@ impl Play {
     fn draw_scene(&self, frame: i64, t: f64, beat: f64, pulses: Option<&PulseTrack>, sights: bool, hands: &[HandPose; 2], viewer: [f32; 3], grades: &mut Grades, scene: &mut Scene) {
         let calm = self.view.reduce_motion;
         let pulse = if calm { ArenaPulse::default() } else { pulses.map_or_else(|| ArenaPulse::every_beat(beat), |p| p.at(beat)) };
-        // Restore saturation over the mine shockwave's lifetime.
-        let fade = if calm { 0.0 } else { (1.0 - (t - self.mine_hit) / 0.3).clamp(0.0, 1.0) as f32 };
+        // Restore saturation over the mine shockwave's lifetime. A long
+        // streak lost takes some of it for a moment as well.
+        let since = |t0: f64, secs: f64| (1.0 - (t - t0) / secs).clamp(0.0, 1.0) as f32;
+        let fade = if calm { 0.0 } else { since(self.mine_hit, 0.3).max(LOSS_GREY * since(self.streak_lost, LOSS_SECS)) };
         let track = pulses.filter(|_| !calm).map(|p| &p.show);
         // Leave the musical pulse alone for mines, obstacles and the HUD.
         let hit = match pulses {
@@ -2192,9 +2245,9 @@ impl Play {
         obstacles::slug::scene(scene, &self.judge.obstacles().list()[from..], frame, self.rate, self.judge.arena.head, self.rest.offset(), live, self.view.reduce_motion);
 
         for tr in &self.tracers {
-            let age = ((t - tr.t0) / TRACER_SECS) as f32;
-            let reward = if self.view.reduce_motion { 0.0 } else { tr.reward(t) };
-            tracer_scene(scene, head, tr.from, tr.to, age, tr.colour, reward);
+            let shine = if self.view.reduce_motion { Shine::default() } else { Shine { reward: tr.reward(t), heat: tr.heat } };
+            let colour = if self.overdriven(frame) { show::GOLD } else { tr.colour };
+            tracer_scene(scene, head, tr.from, tr.to, tr.age(t), colour, shine);
         }
         self.rival_scene(frame, live, scene);
 
@@ -2660,13 +2713,21 @@ fn tether(scene: &mut Scene, p: [f32; 3], q: [f32; 3], size: f32, beat: f64, lev
     }
 }
 
+/// What a tracer shows besides its colour.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shine {
+    /// 0..=1: a graded hit whitens the line and doubles its halo.
+    pub reward: f32,
+    /// 0..=1 (`show::heat_for`): the multiplier widens it.
+    pub heat: f32,
+}
+
 /// A shot's tracer from the hand at `from`, `age` 0 (fired) to 1 (gone).
-/// `reward` 0..=1: a graded hit whitens the line and doubles its halo.
-pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32; 3], age: f32, c: [f32; 3], reward: f32) {
+pub fn tracer_scene(scene: &mut Scene, head: [f32; 3], from: [f32; 3], to: [f32; 3], age: f32, c: [f32; 3], Shine { reward, heat }: Shine) {
     let c = c.map(|v| v + (1.0 - v) * 0.7 * reward);
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let w = knobs::get(Knob::TracerCore) * (1.0 - age).max(0.1);
+    let w = knobs::get(Knob::TracerCore) * (1.0 + TRACER_STREAK_W * heat) * (1.0 - age).max(0.1);
     // In tone steps: dim at the hand, full at the target (`tracer_tone`).
     let rot = math::quat_look(d);
     for k in 0..crate::tracer_tone::BLOCKS {
@@ -3027,7 +3088,7 @@ fn fired_blaster(scene: &mut Scene, head: [f32; 3], hp: &HandPose, hand: usize, 
     if since >= 0.0 {
         let gun = recoiled(hp, kick);
         let muzzle = (1.0 - since / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
-        glow(scene, head, barrel_tip(&gun), MUZZLE_M, c, 0.8 * muzzle * muzzle, false);
+        glow(scene, head, barrel_tip(&gun), MUZZLE_M * (1.0 + MUZZLE_STREAK * look.charge), c, 0.8 * muzzle * muzzle, false);
         if since < STAR_SECS {
             muzzle_star(scene, &gun, c);
         }
@@ -3471,14 +3532,48 @@ mod tests {
     }
 
     #[test]
+    fn the_shot_knows_where_it_struck() {
+        let p = play();
+        let target = [1.0, 1.9, -7.0];
+        let from = [0.3, 1.2, -0.3];
+        let shot = |aside: f32, up: f32| {
+            let to = [target[0] + aside, target[1] + up, target[2]];
+            let dir = [0, 1, 2].map(|i| to[i] - from[i]);
+            p.struck(Ray { origin: v(from), dir: v(dir) }, target, 1.0)
+        };
+        let r = p.judge.radius;
+        let close = |got: [f32; 2], want: [f32; 2]| assert!((0..2).all(|i| (got[i] - want[i]).abs() < 0.06), "{got:?} {want:?}");
+        close(shot(0.0, 0.0), [0.0, 0.0]);
+        close(shot(0.5 * r, 0.0), [0.5, 0.0]);
+        close(shot(-0.5 * r, 0.0), [-0.5, 0.0]);
+        close(shot(0.0, 0.5 * r), [0.0, 0.5]);
+        assert_eq!(shot(3.0 * r, 0.0)[0], 1.0, "with assist: the edge");
+        assert_eq!(p.struck(Ray { origin: v(from), dir: Vec3::ZERO }, target, 1.0).map(f32::is_finite), [true; 2]);
+    }
+
+    #[test]
+    fn a_tracer_at_x8_is_wider_and_lasts_longer() {
+        let mut tr = Tracer { from: [0.0; 3], to: [0.0, 0.0, -7.0], t0: 1.0, colour: [0.1, 0.8, 1.0], hand: Hand::Left, hit: None, heat: 0.0 };
+        assert!(tr.age(1.1) > 1.0);
+        tr.heat = 1.0;
+        assert!(tr.age(1.1) < 1.0 && tr.age(1.125) > 1.0);
+        let wide = |heat: f32| {
+            let mut s = Scene::default();
+            tracer_scene(&mut s, [0.0, 1.6, 0.0], tr.from, tr.to, 0.0, tr.colour, Shine { reward: 0.0, heat });
+            s.lists[MeshId::Cube as usize][0].scale[0]
+        };
+        assert!((wide(1.0) / wide(0.0) - 1.0 - TRACER_STREAK_W).abs() < 0.001);
+    }
+
+    #[test]
     fn only_a_hit_rewards_the_tracer_and_only_briefly() {
-        let mut tr = Tracer { from: [0.0; 3], to: [0.0, 0.0, -7.0], t0: 1.0, colour: [0.1, 0.8, 1.0], hand: Hand::Left, hit: None };
+        let mut tr = Tracer { from: [0.0; 3], to: [0.0, 0.0, -7.0], t0: 1.0, colour: [0.1, 0.8, 1.0], hand: Hand::Left, hit: None, heat: 0.0 };
         assert_eq!(tr.reward(1.0), 0.0);
         tr.hit = Some(1.0);
         assert_eq!((tr.reward(1.02), tr.reward(1.05)), (1.0, 0.0));
         let red = |reward: f32| {
             let mut s = Scene::default();
-            tracer_scene(&mut s, [0.0, 1.6, 0.0], tr.from, tr.to, 0.0, tr.colour, reward);
+            tracer_scene(&mut s, [0.0, 1.6, 0.0], tr.from, tr.to, 0.0, tr.colour, Shine { reward, heat: 0.0 });
             s.lists[MeshId::Cube as usize].iter().map(|i| i.color[0]).fold(0.0, f32::max)
         };
         assert!(red(1.0) > red(0.0) + 0.5, "whitened");
@@ -3732,6 +3827,11 @@ mod tests {
         let mid = grid(&p, 1.15);
         assert!((mid[2] - mid[0] - 0.225).abs() < 0.001);
         assert_eq!(grid(&p, 1.31)[..3], ARENA_COLOUR);
+        // A long streak lost takes less of it.
+        p.streak_lost = 2.0;
+        let lost = grid(&p, 2.0);
+        assert!(((lost[2] - lost[0]) / (ARENA_COLOUR[2] - ARENA_COLOUR[0]) - (1.0 - LOSS_GREY)).abs() < 0.001);
+        assert_eq!(grid(&p, 2.41)[..3], ARENA_COLOUR);
         p.view.reduce_motion = true;
         assert_eq!(grid(&p, 1.0)[..3], ARENA_COLOUR);
     }

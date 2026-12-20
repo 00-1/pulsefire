@@ -1523,10 +1523,13 @@ fn overdrive_gallery(cam: &mut Camera, out: &Path) {
     // These shots let go of the holds: give the streak and charge directly.
     play.score.streak = 100;
     play.score.charge = pulsefire_core::score::CHARGE_NOTES;
-    for name in ["full", "on"] {
+    for name in ["full", "on", "zone"] {
         if name == "on" {
             frame += i64::from(RATE) / 10;
             assert!(play.press_overdrive(frame, &mut Vec::new()));
+        } else if name == "zone" {
+            // The wave on its way out and the light come up.
+            frame += i64::from(RATE) * 3 / 10;
         }
         let t = frame as f64 / f64::from(RATE);
         play.update(frame, t, &mut Vec::new());

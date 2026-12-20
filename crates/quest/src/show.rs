@@ -218,11 +218,17 @@ fn sun_bar(scene: &mut Scene, (y, half): (f32, f32), colour: [f32; 3], level: f3
 
 /// Draws `show`. `heat` 0..=1 is how many beam pairs the multiplier has lit,
 /// `pulse` the accent flash and `gain` the arena's sky brightness.
+///
+/// `heat` goes past 1 up to [`OVERDRIVE`]: then the beams stand in every
+/// section, brighter and turning gold.
 pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, colour: [f32; 3], gain: f32) {
-    if show.beams > 0.0 {
+    let zone = ((heat - 1.0) / (OVERDRIVE - 1.0)).clamp(0.0, 1.0);
+    let beams = show.beams.max(ZONE_BEAMS * zone);
+    if beams > 0.0 {
+        let colour = [0, 1, 2].map(|i| colour[i] + (GOLD[i] - colour[i]) * ZONE_GOLD * zone);
         for (k, [foot, top]) in PAIRS.into_iter().enumerate() {
             let lit = (1.0 + 3.0 * heat - k as f32).clamp(0.0, 1.0);
-            let level = lit * show.beams * (0.09 + 0.08 * pulse) * gain;
+            let level = lit * (1.0 + zone) * beams * (0.09 + 0.08 * pulse) * gain;
             if level <= 0.002 {
                 continue;
             }
@@ -252,6 +258,22 @@ pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, co
     }
 }
 
+/// The light while an Overdrive runs, on the scale of [`heat_for`].
+pub const OVERDRIVE: f32 = 1.3;
+/// Its gold, like the x4 tier: neither hand's colour nor a danger's.
+pub const GOLD: [f32; 3] = [1.0, 0.78, 0.25];
+/// How far the beams turn to it, and their least light where a section has none.
+const ZONE_GOLD: f32 = 0.85;
+const ZONE_BEAMS: f32 = 1.0;
+
+/// A wave of light over the floor from the platform, `u` from 0 to 1: an
+/// Overdrive has begun.
+pub fn floor_wave(scene: &mut Scene, u: f32, level: f32) {
+    // Just under the platform, so that it clears the land and is in view at once.
+    let r = 3.0 + 37.0 * u;
+    circle(scene, |a| [r * a.cos(), -0.4, r * a.sin()], 0.12 + 0.5 * u, GOLD, level * (1.0 - u));
+}
+
 /// Beats the floor wave runs for.
 const WAVE_BEATS: f32 = 4.0;
 
@@ -265,6 +287,19 @@ mod tests {
     fn track() -> ShowTrack {
         let bars = [(Intro, 4), (Build, 4), (Drop, 8), (Break, 4), (Drop, 8), (Outro, 4)];
         ShowTrack::new(&bars.iter().flat_map(|&(s, n)| vec![s; n]).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn an_overdrive_lights_every_section_in_gold() {
+        let lights = |heat: f32, beams: f32| {
+            let mut s = Scene::default();
+            draw(&mut s, &Show { beams, ..Show::default() }, 40.0, heat, 0.0, [0.2, 0.4, 1.0], 1.0);
+            let list = &s.lists[MeshId::Beam as usize];
+            (list.len(), list.iter().map(|i| i.color[0] * i.color[3]).sum::<f32>())
+        };
+        assert_eq!(lights(1.0, 0.0).0, 0, "a verse at x8 stays dark");
+        assert_eq!(lights(OVERDRIVE, 0.0).0, lights(1.0, 1.0).0);
+        assert!(lights(OVERDRIVE, 1.0).1 > 2.0 * lights(1.0, 1.0).1, "warmer and brighter");
     }
 
     #[test]

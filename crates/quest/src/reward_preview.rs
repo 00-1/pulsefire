@@ -59,7 +59,7 @@ pub fn draw(scene: &mut Scene, head: [f32; 3], t: f64, r: &RewardPreview, view: 
     }
     if (HIT..HIT + SHOT).contains(&ph) {
         let tracer = if r.tracer == 0 { view.hands[hand] } else { TRACER_COLOURS[r.tracer].1 };
-        game::tracer_scene(scene, head, muzzle, p, ((ph - HIT) / SHOT) as f32, tracer, 0.0);
+        game::tracer_scene(scene, head, muzzle, p, ((ph - HIT) / SHOT) as f32, tracer, game::Shine::default());
     }
 }
 

@@ -133,7 +133,7 @@ pub(crate) fn burst(o: &Obstacle, view: &View, frame: i64, rate: u32, head: Vec3
             hot: EDGE,
             made_of: None,
             force: 1.0,
-            hold: 0.07,
+            struck: [0.0; 2], hold: 0.07,
             count: 24,
             seed: o.frame as u32 ^ 0x5A5A,
         };

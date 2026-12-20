@@ -6,14 +6,15 @@
 
 use super::*;
 use crate::platform::PLATFORM_M;
+use crate::show::GOLD;
 use pulsefire_audio::synth::Charge;
 use pulsefire_core::score::CHARGE_NOTES;
 
 /// Blocks in a full charge, along the outer side of each gun.
 const BLOCKS: u32 = 6;
 const BLOCK_M: f32 = 0.011;
-/// Gold, like the x4 tier: neither hand's colour nor a danger's.
-const GOLD: [f32; 3] = [1.0, 0.78, 0.25];
+/// Seconds the wave over the floor takes as the charge is spent.
+const WAVE_SECS: f32 = 0.7;
 /// Glyph pixel of the button's letter, and its height above the gun, metres.
 const LETTER_PX: f32 = 0.005;
 const LETTER_UP: f32 = 0.085;
@@ -76,6 +77,11 @@ impl Play {
         let left = if span.contains(&frame) { (span.end - frame) as f32 / (span.end - span.start) as f32 } else { 0.0 };
         if left > 0.0 {
             rim(scene, left);
+            // On the song's clock, so that a pause holds it.
+            let u = (frame - span.start) as f32 / self.rate as f32 / WAVE_SECS;
+            if u < 1.0 && !self.view.reduce_motion {
+                show::floor_wave(scene, u, 0.8);
+            }
         }
         // Spent blocks go out with the time left.
         let full = self.score.charged();
@@ -173,6 +179,31 @@ mod tests {
             moved += 1;
         }
         assert!(moved > BLOCKS as usize, "blocks and a letter, not {moved}");
+    }
+
+    #[test]
+    fn the_world_turns_gold_while_it_runs_and_back_after() {
+        let (mut p, mut cues) = (Play::new(&chart(140), RATE, HEAD), Vec::new());
+        hit(&mut p, 0..FULL, &mut cues);
+        let now = p.judge.targets()[FULL - 1].frame + 1_000;
+        assert!(p.press_overdrive(now, &mut cues));
+        let secs = |f: i64| f as f64 / f64::from(RATE);
+        p.update(now, secs(now), &mut cues);
+        let (start, end) = (p.score.overdrive.start, p.score.overdrive.end);
+        assert_eq!(p.heat.to, show::OVERDRIVE);
+        // The wave runs over the floor once, on the song's clock.
+        let strips = |p: &Play, f: i64| {
+            let mut s = Scene::default();
+            p.overdrive_scene(f, 0.0, &[HandPose::default(); 2], &mut s);
+            s.lists[MeshId::Beam as usize].len()
+        };
+        assert!(strips(&p, start + 4_800) > 0 && strips(&p, start + i64::from(RATE)) == 0);
+        p.view.reduce_motion = true;
+        assert_eq!(strips(&p, start + 4_800), 0);
+        p.view.reduce_motion = false;
+        hit(&mut p, FULL..FULL + OVERDRIVE_BEATS as usize + 2, &mut cues);
+        p.update(end + 1, secs(end + 1), &mut cues);
+        assert_eq!(p.heat.to, 1.0, "x8 again");
     }
 
     #[test]

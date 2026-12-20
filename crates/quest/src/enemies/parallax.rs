@@ -246,7 +246,7 @@ mod tests {
                         body,
                         hot: [1.; 3],
                         made_of: Some(Made { cells, trim }),
-                        force: count as f32 / 24., hold: 0.0,
+                        force: count as f32 / 24., struck: [0.0; 2], hold: 0.0,
                         count,
                         seed,
                     };

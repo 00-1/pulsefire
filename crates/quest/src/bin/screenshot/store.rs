@@ -192,7 +192,7 @@ fn cover(cam: &mut Camera, out: &Path, id: &str, c: &Cover, size: [u32; 2], name
     enemy(&mut scene, species, lens.at(0.0, c.beast_y, c.beast_m), c.beast_m * c.tan * 0.27, grand, 0.8, 0);
     for h in 0..2 {
         burst(&mut scene, hits[h], 0.42, view.hands[h], h as u32 + 3);
-        game::tracer_scene(&mut scene, HEAD, guns[h].pos, hits[h], 0.1, view.hands[h], 0.6);
+        game::tracer_scene(&mut scene, HEAD, guns[h].pos, hits[h], 0.1, view.hands[h], game::Shine { reward: 0.6, heat: 0.0 });
     }
     let widest = c.lines.iter().map(|l| font::text_width(l)).max().expect("a line") as f32;
     let dist = 5.0;

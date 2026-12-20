@@ -21,6 +21,9 @@ const LOW_HZ: f32 = 18_000.0;
 const EMPTY_HZ: f32 = 2_500.0;
 /// Sweep time of each change (ms).
 pub const SWEEP_MS: f32 = 200.0;
+/// A streak of 25 or more just lost takes the top off the music this long.
+const DIP_HZ: f32 = 6_000.0;
+const DIP_SECS: f64 = 0.2;
 /// Changes smaller than this part of the cutoff are not sent.
 const STEP: f32 = 0.05;
 /// A beat heard longer ago than this is not felt any more.
@@ -42,6 +45,11 @@ const SAFE: f32 = 100.0;
 pub struct Danger {
     /// The cutoff last sent.
     hz: f32,
+    /// Life has closed the music in, whatever a dip does to it.
+    closed: bool,
+    /// The streak at the last update, and until when its loss is heard.
+    combo: u32,
+    dip: f64,
     /// Life went below [`CRITICAL`] and has not been back over [`LOW`].
     critical: bool,
     /// The beat last heard.
@@ -58,7 +66,7 @@ pub struct Danger {
 
 impl Default for Danger {
     fn default() -> Self {
-        Danger { hz: OPEN_HZ, critical: false, beat: -1, busy: [0.0; 2], cursor: -1, onset: false, at_ns: 0 }
+        Danger { hz: OPEN_HZ, closed: false, combo: 0, dip: f64::MIN, critical: false, beat: -1, busy: [0.0; 2], cursor: -1, onset: false, at_ns: 0 }
     }
 }
 
@@ -119,7 +127,12 @@ impl Danger {
         } else if health >= LOW && std::mem::take(&mut self.critical) && !score.no_fail {
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Recover, pan: 0.0, gain: 0.5, variant: key }));
         }
-        let hz = cutoff(health);
+        if std::mem::replace(&mut self.combo, score.combo) >= crate::game::COMBO_LOSS && score.combo == 0 {
+            self.dip = t + DIP_SECS;
+        }
+        let life = cutoff(health);
+        self.closed = life != OPEN_HZ;
+        let hz = if t < self.dip { life.min(DIP_HZ) } else { life };
         let open = hz == OPEN_HZ && self.hz != OPEN_HZ;
         (open || (hz - self.hz).abs() > STEP * self.hz).then(|| {
             self.hz = hz;
@@ -129,7 +142,7 @@ impl Danger {
 
     /// After update, give idle hands the last bar of the lighting build.
     pub(crate) fn drop_pulse(&self, song: &crate::songbank::Prepared, t: f64, cues: &mut Vec<Cue>) {
-        if !self.onset || self.hz != OPEN_HZ {
+        if !self.onset || self.closed {
             return;
         }
         let beat = self.beat;
@@ -198,6 +211,27 @@ mod tests {
         // From just under the line it still opens all the way.
         assert!(d.update(&score(24.9), 0, 0.0, 0, &mut cues).is_some());
         assert_eq!(d.update(&score(25.0), 0, 0.0, 0, &mut cues), Some(OPEN_HZ));
+    }
+
+    #[test]
+    fn a_long_streak_lost_dulls_the_music_for_a_moment() {
+        let (mut d, mut cues) = (Danger::default(), Vec::new());
+        let mut at = |combo: u32, health: f32, t: f64| {
+            let mut s = score(health);
+            s.combo = combo;
+            d.update(&s, 0, t, 0, &mut cues)
+        };
+        assert_eq!(at(24, 60.0, 0.0), None);
+        assert_eq!(at(0, 60.0, 0.1), None, "a short one is not worth it");
+        at(25, 60.0, 1.0);
+        assert_eq!(at(0, 60.0, 1.1), Some(DIP_HZ));
+        assert_eq!(at(1, 60.0, 1.2), None, "once");
+        assert_eq!(at(2, 60.0, 1.31), Some(OPEN_HZ));
+        // Low on life the music is duller already, and stays so after.
+        at(30, 5.0, 2.0).expect("closes in");
+        assert_eq!(at(0, 5.0, 2.1), None);
+        assert_eq!(at(0, 5.0, 2.5), None);
+        assert!(cues.is_empty() || buzzes(&cues) == cues.len());
     }
 
     #[test]

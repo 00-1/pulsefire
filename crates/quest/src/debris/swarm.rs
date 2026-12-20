@@ -45,6 +45,8 @@ pub struct Swarm {
     pub glint: [f32; 3],
     /// How many fly off (see [`fliers`]).
     pub fliers: u32,
+    /// Seconds they hang before they fly, out of the same life.
+    pub hold: f32,
     pub seed: u32,
 }
 
@@ -87,10 +89,10 @@ pub fn scatter(out: &mut Vec<Voxel>, cap: usize, s: &Swarm, t: f64) {
         let vel = away([0, 1, 2].map(|i| dir[i] * speed + if i == 1 { LIFT } else { 0.0 }), s.along);
         let pos = [0, 1, 2].map(|i| s.pos[i] + dir[i] * s.size * 0.5);
         let threshold = (k as f32 + 0.5) / n as f32;
-        out.push(Voxel::thrown(pos, vel, t, BODY_SECS * (0.8 + 0.2 * threshold), threshold, 2.0, s.size * 0.42, s.body));
+        out.push(Voxel::thrown(pos, vel, t, BODY_SECS * (0.8 + 0.2 * threshold), threshold, 2.0, s.size * 0.42, s.body).waiting(s.hold));
         // The glint trails its body by a step, on the same course.
         let behind = [0, 1, 2].map(|i| pos[i] - dir[i] * s.size * 0.4);
-        out.push(Voxel::thrown(behind, vel, t, GLINT_SECS, threshold, 4.0, s.size * 0.26, s.glint));
+        out.push(Voxel::thrown(behind, vel, t, GLINT_SECS, threshold, 4.0, s.size * 0.26, s.glint).waiting(s.hold));
     }
 }
 
@@ -109,6 +111,7 @@ mod tests {
             body: [0.1, 0.8, 1.0],
             glint: [1.0, 0.95, 0.7],
             fliers: FLIERS,
+            hold: 0.0,
             seed: 9,
         }
     }

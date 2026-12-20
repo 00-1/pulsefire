@@ -68,7 +68,7 @@ pub(crate) fn scene(scene: &mut Scene, list: &[Obstacle], frame: i64, rate: u32,
 /// Shot down: it bursts where it was, away from the player.
 pub(crate) fn burst(pos: [f32; 3], head: Vec3, seed: u32, out: &mut Vec<Voxel>, cap: usize, t: f64) {
     let along = (Vec3 { x: pos[0], y: pos[1], z: pos[2] } - head).norm();
-    let b = Burst { pos, along: [along.x, along.y, along.z], radius: 0.3, body: EDGE, hot: CORE, made_of: None, force: 0.6, hold: 0.0, count: 18, seed };
+    let b = Burst { pos, along: [along.x, along.y, along.z], radius: 0.3, body: EDGE, hot: CORE, made_of: None, force: 0.6, struck: [0.0; 2], hold: 0.0, count: 18, seed };
     debris::shatter(out, cap, &b, t);
 }
 

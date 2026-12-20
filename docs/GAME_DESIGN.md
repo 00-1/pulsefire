@@ -728,7 +728,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | The boss rises, 1.8 s before the fight's first beat | A low growl swells and climbs a fifth for 1.7 s, leaving 100 ms clear | none | It comes up out of the valley |
 | The boss reels at half its armour | A clang an octave below a shield's | 60 ms, both hands | It rears back |
 | The boss gets away | Its growl falls a fifth and dies in 1 s | none | It turns its back and sinks |
-| Overdrive full / spent / over | Root then fifth / the same an octave up, held 300 ms / fifth then root | three ticks at 0.50 / 60 ms at 0.90 / 20 ms at 0.35, both hands | Gold (§4) |
+| Overdrive full / spent / over | Root then fifth / the same an octave up, held 300 ms / fifth then root | three ticks at 0.50 / 60 ms at 0.90 / 20 ms at 0.35, both hands | Gold (§4). While it runs the world is in its zone: the light beams stand in every section, twice as bright and turned to gold, tracers and the hot shards of Perfects and Greats are gold, and one gold wave runs out over the floor in 0.7 s as it begins. Reduced motion leaves out the wave and the shards, and the beams stand still |
 | A or X with nothing to spend | A soft tick | 8 ms / 0.20, both hands | none |
 | A gunship comes in to fire a slug, 1.3 s before the shot | An engine climbs on its side for 0.9 s, quiet again before the slug’s bark (`audio/src/synth/gunship.rs`). Pausing, seeking or failing stops it, as it does the growl | none | It swoops in and its eye lights |
 | A gunship broken by the shot at its slug | 70 ms after the slug’s own sound, a low boom with falling rubble, from where it was | as the slug | It breaks into 24 blocks of its own with a shockwave |
@@ -741,7 +741,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 
 **On the beat.** The heartbeat and the ticks around a drop leave in the last frame before their beat is heard, with silence in front of them, so they are felt about 5 ms before the sound. Touch behind the sound is noticed sooner than touch ahead of it. The 10 ms allowed for the motor (`MOTOR_NS`, `quest/src/haptics.rs`) is a guess until it is measured. Feedback to a shot never waits, and a shot on the beat carries the rest of the pulse with it: each submission replaces the one before. Only the heartbeat's second knock is cut off. Vibration cannot wait inside a buffer, so it may start up to a frame earlier.
 
-**Setbacks on PCM controllers.** A broken beam falls from 180 to 90 Hz in the holding hand. Losing a long streak gives two descending knocks in both hands (15 ms at 200 Hz, 15 ms silent, then 15 ms at 100 Hz at 70% strength). Failure slides from 240 to 60 Hz with the sound. A mine keeps its steady 90 Hz carrier. Vibration fallback uses the single pulses in the table.
+**Setbacks on PCM controllers.** A broken beam falls from 180 to 90 Hz in the holding hand. Losing a long streak gives two descending knocks in both hands (15 ms at 200 Hz, 15 ms silent, then 15 ms at 100 Hz at 70% strength). Failure slides from 240 to 60 Hz with the sound. A mine keeps its steady 90 Hz carrier. Vibration fallback uses the single pulses in the table. As a streak of 25 or more is lost the arena also goes 40% grey and clears within 0.4 s (not on reduced motion), and the top comes off the music for 0.2 s (low-pass at 6 kHz).
 
 **Boss entrance.** Pausing, seeking or failing releases the growl over 1 ms. If the mixer already reached the entrance, rewinding for the resume count-in skips it, including in ENDLESS. Each fresh section practice pass gets its own entrance.
 
@@ -754,7 +754,11 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 
 **Every sound means one thing.** A reward never uses a penalty's sound. `pulsefire-sim` fails if one of the newer cues (`audio/src/synth/cues.rs`) peaks less than 6 dB under the quietest song's drums.
 
-**Shot weight.** Every shot tips the drawn gun up 7°, pushes it back 1.5 cm and shows a small star at the muzzle for about two frames. The aim, laser sight and tracer do not move. Reduce motion leaves the gun still.
+**Shot weight.** Every shot tips the drawn gun up 7°, pushes it back 1.5 cm and shows a small star at the muzzle for about two frames. The aim, laser sight and tracer do not move. Reduce motion leaves the gun still. At x8 a tracer is half as wide again and lasts 120 ms instead of 90, and the muzzle light is 40% larger. The haptics do not follow the tier by length, as a pulse's length chooses its waveform (`haptics::carrier_hz`).
+
+**A shot off the middle** breaks its target off the middle: the pieces on the far side fly up to 60% faster, those on the near side a little slower, and a shot low on the body throws them up. A bullseye opens an even fan, 20% harder. The two fans still keep the aim line clear.
+
+**Hit-stop** on a Perfect grows with what breaks: 30 ms for a plain target, 40 ms for the last mite of a burst, 50 ms for a whole twin or the last of an armour. The boss hangs for 80 ms as it bursts. LAB: HIT STOP scales them all.
 
 **Graded hits.** The table gives ordinary pulses. On PCM controllers Good sits at 130 Hz, Great at 170 Hz and Perfect at 210 Hz, so the grade can be felt as well as heard. Armour plates knock, the exposed core lands harder and splitter shards give a short tick. The PCM carrier is capped at a quarter of the controller sample rate.
 

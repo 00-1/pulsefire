@@ -210,7 +210,7 @@ impl Title {
             let Some(s) = s else { continue };
             let age = (t - s.t0) / TRACER_SECS;
             if (0.0..1.0).contains(&age) {
-                game::tracer_scene(scene, head, s.from, s.to, age as f32, view.tracer.unwrap_or(view.hands[h]), 0.0);
+                game::tracer_scene(scene, head, s.from, s.to, age as f32, view.tracer.unwrap_or(view.hands[h]), game::Shine::default());
             }
         }
     }

@@ -160,9 +160,19 @@ pub struct Burst {
     pub force: f32,
     /// Seconds the pieces hang before they fly, out of the same life.
     pub hold: f32,
+    /// Where the shot struck, from the middle: right and up as the player
+    /// sees it, 1 at the edge. The pieces fly harder to the far side.
+    pub struck: [f32; 2],
     pub count: u32,
     pub seed: u32,
 }
+
+/// Share of its speed a piece gains on the far side of a shot through the
+/// edge, and loses on the near one: there it still has to clear the aim line.
+const FAR_SIDE: f32 = 0.6;
+const NEAR_SIDE: f32 = 0.12;
+/// Metres per second a shot through the top or bottom edge adds the other way.
+const FAR_LIFT: f32 = 1.2;
 
 // Perimeter of a 3x3 slice across the shot. Opposite pairs keep the
 // smallest pip (four pieces) balanced. The third column is a dither rank.
@@ -199,8 +209,9 @@ pub fn shatter(out: &mut Vec<Voxel>, cap: usize, b: &Burst, t: f64) {
         let hot = k % 3 == 0;
         let side = mirror * if x != 0.0 { x } else { y };
         let (kick, size) = if hot { (4.0, 0.50) } else { (2.0, 0.75) };
-        let across = side * (2.5 + b.force * (kick + 2.0 * r(0x11)));
-        let lift = (y * 1.8 + 3.0 * (r(0x55) - 0.5)).min(1.85);
+        let far = -b.struck[0] * side;
+        let across = side * (2.5 + b.force * (kick + 2.0 * r(0x11))) * (1.0 + far * if far > 0.0 { FAR_SIDE } else { NEAR_SIDE });
+        let lift = (y * 1.8 + 3.0 * (r(0x55) - 0.5) - FAR_LIFT * b.struck[1]).min(1.85);
         let away = 2.5 + 2.0 * r(0xAA);
         out.push(Voxel {
             pos: [0, 1, 2].map(|i| b.pos[i] + pitch * (mirror * x * right[i] + y * up[i] + z * b.along[i])),
@@ -229,6 +240,8 @@ pub struct Giant {
     pub speed: f32,
     /// Longest life of its voxels.
     pub secs: f32,
+    /// Seconds its pieces hang before they fly.
+    pub hold: f32,
     pub count: u32,
     pub seed: u32,
 }
@@ -247,7 +260,7 @@ pub fn fall_apart(out: &mut Vec<Voxel>, cap: usize, g: &Giant, t: f64) {
             pos: [0, 1, 2].map(|i| g.pos[i] + at[i] * g.radius),
             vel: dir.map(|d| d * speed),
             t0: t,
-            hold: 0.0,
+            hold: g.hold,
             secs: g.secs * (0.5 + 0.5 * threshold),
             threshold,
             dims: 1.5 / g.secs,
@@ -286,7 +299,7 @@ mod tests {
     use pulsefire_core::geom::{spherical, v3};
 
     fn hit(count: u32) -> Burst {
-        Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], made_of: None, force: 1.0, hold: 0.0, count, seed: 5 }
+        Burst { pos: [0.0, 1.6, -7.0], along: [0.0, 0.0, -1.0], radius: 0.25, body: [0.1, 0.8, 1.0], hot: [1.0; 3], made_of: None, force: 1.0, hold: 0.0, struck: [0.0; 2], count, seed: 5 }
     }
 
     fn burst(count: u32) -> Vec<Voxel> {
@@ -386,7 +399,7 @@ mod tests {
     #[test]
     fn a_giant_falls_apart_wide_far_off_and_in_time() {
         let made = Made { cells: crate::enemies::cells(crate::enemies::heavy(1)), trim: [1.0; 3] };
-        let g = Giant { pos: crate::boss::CENTRE, radius: 4.5, body: [0.5; 3], hot: [1.0; 3], made, speed: 12.0, secs: 1.8, count: 96, seed: 3 };
+        let g = Giant { pos: crate::boss::CENTRE, radius: 4.5, body: [0.5; 3], hot: [1.0; 3], made, speed: 12.0, secs: 1.8, hold: 0.0, count: 96, seed: 3 };
         let mut v = Vec::new();
         fall_apart(&mut v, 80, &g, 1.0);
         assert_eq!(v.len(), 80, "capped");
@@ -417,7 +430,7 @@ mod tests {
     #[test]
     fn embers_rise_behind_the_targets_and_go_out() {
         let made = Made { cells: crate::enemies::cells(crate::enemies::heavy(1)), trim: [1.0; 3] };
-        let g = Giant { pos: crate::boss::CENTRE, radius: 4.5, body: [0.5; 3], hot: [1.0; 3], made, speed: 12.0, secs: 1.8, count: 96, seed: 3 };
+        let g = Giant { pos: crate::boss::CENTRE, radius: 4.5, body: [0.5; 3], hot: [1.0; 3], made, speed: 12.0, secs: 1.8, hold: 0.0, count: 96, seed: 3 };
         let mut v = Vec::new();
         embers(&mut v, 20, &g, 1.0);
         assert_eq!(v.len(), 20, "capped");
@@ -442,7 +455,9 @@ mod tests {
                         // The largest body and smallest kick give the least clearance.
                         let radius = Difficulty::Easy.target_radius() * 0.85;
                         let hold = if force == 1.0 { 0.03 } else { 0.0 };
-                        let b = Burst { along: [dir.x, dir.y, dir.z], radius, force, hold, seed: col * 4 + row, ..hit(count) };
+                        // Through either edge too.
+                        let struck = [[0.0; 2], [1.0, 0.0], [-1.0, 0.0]][(col + row) as usize % 3];
+                        let b = Burst { along: [dir.x, dir.y, dir.z], radius, force, hold, struck, seed: col * 4 + row, ..hit(count) };
                         voxels.clear();
                         shatter(&mut voxels, 64, &b, 0.0);
                         let mut left = 0;
@@ -466,6 +481,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn pieces_fly_harder_away_from_where_the_shot_struck() {
+        // Mean speed to the right, to the left and up.
+        let flown = |struck: [f32; 2]| {
+            let mut v = Vec::new();
+            shatter(&mut v, 24, &Burst { struck, ..hit(24) }, 0.0);
+            let mean = |f: &dyn Fn(&Voxel) -> f32| v.iter().map(f).sum::<f32>() / 12.0;
+            (mean(&|x| x.vel[0].max(0.0)), mean(&|x| (-x.vel[0]).max(0.0)), mean(&|x| x.vel[1]))
+        };
+        let (right, left, up) = flown([0.0; 2]);
+        let (r, l, _) = flown([-1.0, 0.0]);
+        assert!(r > 1.5 * right && l < left && l > 0.8 * left, "struck on the left: {r} and {l}, was {right} and {left}");
+        let (r, l, _) = flown([1.0, 0.0]);
+        assert!(l > 1.5 * left && r < right && r > 0.8 * right, "struck on the right");
+        assert!(flown([0.0, -1.0]).2 > up && flown([0.0, 1.0]).2 < up - 1.0);
     }
 
     #[test]
