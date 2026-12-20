@@ -129,21 +129,26 @@ pub(crate) fn edge_out(o: &Obstacle, head: Option<Vec3>) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scene_from(scene: &mut Scene, view: &View, list: &[Obstacle], first: usize, frame: i64, rate: u32, arena: &Arena, head_at: Option<Vec3>, live: f32, kick: f32) {
     let head = [arena.head.x, arena.head.y, arena.head.z];
+    let pace = view.land_pace();
     for (i, o) in list.iter().enumerate().skip(first) {
         if matches!(o.kind, Kind::Slug { .. }) {
             continue; // `slug::scene`
         }
-        let d = o.distance(frame, rate);
+        // `ahead` keeps the music's pace: it comes into view, grows and
+        // nears in the same beats at any RIDE SPEED. `d` is where it stands:
+        // on the land, which RIDE SPEED slows, so it never slides over it.
+        let ahead = o.distance(frame, rate);
+        let d = ahead * pace;
         if d < FADE_M.1 || live <= 0.0 {
             continue;
         }
-        if d > VIEW_M {
+        if ahead > VIEW_M {
             break;
         }
         let blocks = Blocks::new(view);
-        let grow = ((VIEW_M - d) / 3.0).min(1.0) * ((d - FADE_M.1) / (FADE_M.0 - FADE_M.1)).min(1.0) * live;
+        let grow = ((VIEW_M - ahead) / 3.0).min(1.0) * ((d - FADE_M.1) / (FADE_M.0 - FADE_M.1)).min(1.0) * live;
         // Brighter as it nears, never as bright as a target about to be shot.
-        let near = 1.0 - d / VIEW_M;
+        let near = 1.0 - ahead / VIEW_M;
         let mut put = |x: f32, y: f32, z: f32, size: f32, c: [f32; 3], light: f32| {
             let pos = [head[0] + x, head[1] + y, head[2] - d + z];
             let side = scene.sightlines.block(pos, size * grow);
@@ -385,6 +390,41 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// RIDE SPEED slows the land (`game::arena`, 3 m a beat times
+    /// `View::land_pace`). A wall or beam rides in at that pace too, so it
+    /// stands still on the land, yet comes into view and passes on the same
+    /// frames as at full speed, as it is judged.
+    #[test]
+    fn walls_and_beams_stand_on_the_land_at_every_ride_speed() {
+        use pulsefire_core::obstacle::M_PER_BEAT;
+        let mut sc = Scene::default();
+        for (arena, o) in cases() {
+            for ride in [1.0, 0.75, 0.5] {
+                let view = View { ride, ..View::default() };
+                // Blocks drawn `beats` before it passes, and the nearest one's z.
+                let mut draw = |beats: f32| {
+                    sc.clear();
+                    let frame = o.frame - (beats * M_PER_BEAT / o.speed * RATE as f32).round() as i64;
+                    scene(&mut sc, &view, &[o], frame, RATE, &arena, 1.0, 0.0);
+                    let cubes = &sc.lists[MeshId::Cube as usize];
+                    (cubes.len(), cubes.iter().map(|c| c.pos[2]).fold(f32::MIN, f32::max))
+                };
+                let (count, from) = draw(7.0);
+                assert!(count > 0, "{:?} ride {ride}", o.kind);
+                for beats in [6.0, 4.5, 3.0, 1.0] {
+                    let (n, z) = draw(beats);
+                    assert_eq!(n, count, "{:?} ride {ride}, {beats} beats out", o.kind);
+                    let rode = ride * M_PER_BEAT * (7.0 - beats);
+                    assert!((z - from - rode).abs() < 2e-3, "{:?} ride {ride}, {beats} beats out: rode {} m, the land {rode} m", o.kind, z - from);
+                }
+                // In view for the same beats as at full speed.
+                let view_beats = VIEW_M / M_PER_BEAT;
+                assert!(draw(view_beats - 0.05).0 > 0, "{:?} ride {ride}", o.kind);
+                assert_eq!(draw(view_beats + 0.05).0, 0, "{:?} ride {ride}", o.kind);
             }
         }
     }

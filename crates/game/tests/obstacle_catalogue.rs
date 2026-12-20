@@ -284,6 +284,13 @@ fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
     assert!(shards > 0 && cursors > 0, "{shards} shards, {cursors} holds");
 }
 
+/// RIDE SPEED's steps. A wall or beam is drawn on the land, which this
+/// slows (`View::land_pace` in `quest/src/game.rs`): nearer than it is
+/// judged, on the same frames. Nearer leaves more open past its edge to a
+/// head that has moved, but every step is checked, down to 50% under the
+/// LAB's lowest RIDE knob (0.25).
+const RIDES: [f32; 4] = [1.0, 0.75, 0.5, 0.25];
+
 /// Follows every target and hold cursor near each wall or beam of `j`'s
 /// run, as above. Returns how many shards still crossing and holds it met.
 fn in_sight_everywhere(j: &Judge, name: &str) -> (usize, usize) {
@@ -294,7 +301,9 @@ fn in_sight_everywhere(j: &Judge, name: &str) -> (usize, usize) {
         let early = o.frame - ms(550);
         let check = |what: &str, frames: std::ops::RangeInclusive<i64>, at: &dyn Fn(i64) -> Vec3| {
             for f in frames.step_by(ms(5) as usize) {
-                assert!(in_sight(o, at(f) - head, o.distance(f, RATE)), "{name}: {what} behind {:?} at {f}", o.kind);
+                for ride in RIDES {
+                    assert!(in_sight(o, at(f) - head, ride * o.distance(f, RATE)), "{name}: {what} behind {:?} at {f}, ride {ride}", o.kind);
+                }
             }
         };
         for t in j.targets().iter().filter(|t| (early..=o.frame).contains(&t.frame)) {

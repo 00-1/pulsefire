@@ -670,6 +670,15 @@ impl Default for View {
     }
 }
 
+impl View {
+    /// How fast a song's land passes over the music's pace: RIDE SPEED and
+    /// the LAB's RIDE knob. Walls and beams stand on it at this pace too
+    /// (`obstacles::scene_from`); what is judged keeps the music's.
+    pub(crate) fn land_pace(&self) -> f32 {
+        knobs::get(Knob::Ride) * self.ride
+    }
+}
+
 /// A wrong-hand ghost shot (`Demo::WrongHand`): `hand` fired at `target`.
 #[derive(Clone, Copy, Debug)]
 struct DemoShot {
@@ -2921,7 +2930,7 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Ride, music: ArenaPuls
     let (ride, pace) = match ride {
         Ride::Menu(way) => (way, 1.0),
         Ride::Song(way) => {
-            let pace = f64::from(knobs::get(Knob::Ride) * view.ride);
+            let pace = f64::from(view.land_pace());
             (way * pace, pace)
         }
     };
