@@ -989,6 +989,7 @@ impl Play {
         if blow == Blow::None {
             return;
         }
+        let plate = b.knocked_off(o.frame);
         if blow == Blow::Escaped {
             if self.fail_t.is_none() {
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::BossSink, pan: 0.0, gain: 0.9, variant: 0 }));
@@ -1027,6 +1028,12 @@ impl Play {
             for hand in 0..2 {
                 cues.push(Cue::Haptic { hand, amplitude: boss::STAGGER_BUZZ, ms: 60 });
             }
+        } else if let Some(k) = plate {
+            // A plate comes off: a lighter clang from where it was, under
+            // the hit, so the ear counts the armour going too.
+            let beat = (!self.view.reduce_motion).then(|| self.tempo.beat_at_seconds(o.frame as f64 / f64::from(self.rate)));
+            let pan = self.listener.pan(v(Boss::plate_home(k, beat)));
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Clang, pan, gain: boss::PLATE_CLANG_GAIN, variant: 0 }));
         }
     }
 
@@ -5161,8 +5168,49 @@ mod tests {
                 let o = Outcome { note_id: Some(tg.id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part: Part::Note, bullseye: false };
                 p.boss_feels(&o, 1.0, &mut cues);
             }
-            let heard = |sfx| cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == sfx)).count();
+            let heard = |sfx| cues.iter().filter(|c| matches!(c, Cue::Sfx(s) if s.sfx == sfx && (sfx != Sfx::Clang || s.variant == Sfx::BIG_CLANG))).count();
             assert_eq!([Sfx::Clang, Sfx::Milestone, Sfx::BossSink].map(heard), want, "{judgement:?}");
+        }
+    }
+
+    /// Each hit that knocks a boss plate off rings a lighter clang under it,
+    /// from the side that plate was on; the stagger and the burst keep their
+    /// own sounds, and hits once its armour is gone ring nothing.
+    #[test]
+    fn a_boss_plate_coming_off_clangs_from_its_side() {
+        let mut notes = String::from("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\n");
+        for i in 1..=10 {
+            notes += &format!("tap {} {i} any d2\n", 480 * i);
+        }
+        let chart = Chart::parse(&notes).unwrap();
+        for calm in [false, true] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.view.reduce_motion = calm;
+            p.set_boss([0, i64::MAX]);
+            let mut pans = Vec::new();
+            for tg in p.judge.targets().to_vec() {
+                let o = Outcome { note_id: Some(tg.id), judgement: Judgement::Perfect, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part: Part::Note, bullseye: false };
+                let mut cues = Vec::new();
+                p.boss_feels(&o, 1.0, &mut cues);
+                let k = p.boss.as_ref().unwrap().knocked_off(tg.frame);
+                let small: Vec<f32> = cues.iter().filter_map(|c| match c {
+                    Cue::Sfx(s) if s.sfx == Sfx::Clang && s.variant != Sfx::BIG_CLANG => Some(s.pan),
+                    _ => None,
+                }).collect();
+                if let [pan] = small[..] {
+                    let beat = (!calm).then(|| p.tempo.beat_at_seconds(tg.frame as f64 / f64::from(RATE)));
+                    let x = Boss::plate_home(k.expect("a clang means a plate came off"), beat)[0];
+                    let fits = if x.abs() < 1.0 { pan.abs() < 0.1 } else { pan * x > 0.0 && pan.abs() < 1.0 };
+                    assert!(fits, "pan {pan} for a plate at x {x}");
+                    pans.push(pan);
+                } else {
+                    assert!(small.is_empty());
+                }
+            }
+            // Ten notes, six to kill: hits 1, 2, 4, 5 and 6 knock plates off;
+            // the third staggers it, 7 to 9 find no armour, the tenth bursts it.
+            assert_eq!(pans.len(), 5, "calm {calm}");
+            assert!(pans.iter().any(|&x| x < -0.1) && pans.iter().any(|&x| x > 0.1), "from both sides: {pans:?}");
         }
     }
 

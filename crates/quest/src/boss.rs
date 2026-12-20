@@ -24,6 +24,10 @@ const SUNK: f32 = 18.0;
 /// Level of its growl on the way up (`Sfx::BossRise`).
 const RISE_GAIN: f32 = 0.6;
 const PLATES: u32 = 8;
+/// A hit that knocks a plate off (and neither staggers nor kills it, which
+/// have their own sounds) rings a shield-sized clang from that plate, under
+/// the hit's own sound (`Play::boss_feels`).
+pub(crate) const PLATE_CLANG_GAIN: f32 = 0.35;
 /// A target leaves the boss and is on its own line after this much of its
 /// approach, long before it can be hit.
 const THROWN: f32 = 0.4;
@@ -156,6 +160,19 @@ impl Boss {
     /// Plates still on it.
     fn plates(&self) -> u32 {
         (self.armour() * PLATES as f32).ceil() as u32
+    }
+
+    /// The first plate a hit at song frame `t` knocked off, if one did.
+    pub fn knocked_off(&self, t: i64) -> Option<u32> {
+        (0..PLATES).find(|&k| self.fell[k as usize] == Some(t))
+    }
+
+    /// Where plate `k` sits on its risen armour at song `beat` (None in
+    /// Reduce Motion, where the circle stands still), as [`Boss::scene`]
+    /// draws it: so its clang comes from the plate the player sees go.
+    pub fn plate_home(k: u32, beat: Option<f64>) -> [f32; 3] {
+        let o = on_circle(plate_angle(k, circling(beat.map(|b| b / 2.0))));
+        [CENTRE[0] + o[0], CENTRE[1] + o[1], CENTRE[2] + 1.0]
     }
 
     /// Seconds on the song clock from frame `t0` to `clock`, none before it.
@@ -336,7 +353,7 @@ impl Boss {
             id: 0,
         });
         // Its armour circles it, and goes piece by piece.
-        let turn = beat.map_or(0.0, |b| (b / 8.0).rem_euclid(1.0) as f32) * std::f32::consts::TAU;
+        let turn = circling(beat);
         let on = self.plates();
         // A stray rang off it: the plates still on it shake along their
         // circle, each against its neighbours, and their steel brightens.
@@ -355,8 +372,8 @@ impl Boss {
                 _ => continue,
             };
             let jolt = if k < on { shake * if k % 2 == 0 { 1.0 } else { -1.0 } } else { 0.0 };
-            let a = turn + k as f32 / PLATES as f32 * std::f32::consts::TAU + jolt * SHIVER_M / (1.5 * SIZE);
-            let o = [1.5 * SIZE * a.sin(), 1.15 * SIZE * a.cos()];
+            let a = plate_angle(k, turn) + jolt * SHIVER_M / (1.5 * SIZE);
+            let o = on_circle(a);
             let out = PLATE_OUT * fall;
             let drop = 0.5 * PLATE_G * fall * fall;
             let at = [pos[0] + (o[0] + out * a.sin()) * live, pos[1] + o[1] * live - drop, pos[2] + 1.0];
@@ -375,6 +392,22 @@ impl Boss {
             scene.push(MeshId::Cube, at, [2.2 * live * shrink, 0.9 * live * shrink, 0.5 * shrink], rot, [rgb[0], rgb[1], rgb[2], glow]);
         }
     }
+}
+
+/// How far its armour has turned at half-time `beat` (one turn in eight),
+/// still without one.
+fn circling(beat: Option<f64>) -> f32 {
+    beat.map_or(0.0, |b| (b / 8.0).rem_euclid(1.0) as f32) * std::f32::consts::TAU
+}
+
+/// Angle of plate `k` round its circle, turned by `turn`.
+fn plate_angle(k: u32, turn: f32) -> f32 {
+    turn + k as f32 / PLATES as f32 * std::f32::consts::TAU
+}
+
+/// Sideways and up offset from its centre of a plate at angle `a`.
+fn on_circle(a: f32) -> [f32; 2] {
+    [1.5 * SIZE * a.sin(), 1.15 * SIZE * a.cos()]
 }
 
 /// Glow of a plate on it.
@@ -537,6 +570,33 @@ mod tests {
         let (leaving, _) = draw(&escaped, at(2.9), 5.8);
         assert_eq!(leaving.pos[..3], CENTRE);
         assert_eq!(leaving.color, rising.color);
+    }
+
+    /// Its clang comes from the plate the player sees go: `plate_home` is
+    /// where `scene` draws it, turning with the beat or still in Reduce
+    /// Motion, and `knocked_off` names the plate the hit broke.
+    #[test]
+    fn a_knocked_off_plate_is_found_where_it_is_drawn() {
+        let mut b = Boss::new(1000, 2000, 13).unwrap();
+        for (beat, view) in [(4.0, View::default()), (4.0, View { reduce_motion: true, ..View::default() })] {
+            let mut s = Scene::default();
+            b.scene(at(1.0), i64::MIN, RATE, beat, &view, 1.0, 0.0, &mut s);
+            let cubes = &s.lists[MeshId::Cube as usize];
+            assert_eq!(cubes.len(), PLATES as usize);
+            let turning = (!view.reduce_motion).then_some(beat);
+            for (k, cube) in cubes.iter().enumerate() {
+                let home = Boss::plate_home(k as u32, turning);
+                for (d, (x, y)) in home.iter().zip(&cube.pos[..3]).enumerate() {
+                    assert!((x - y).abs() < 1e-4, "plate {k} axis {d}: {home:?} vs {:?}", &cube.pos[..3]);
+                }
+            }
+        }
+        // Still, plate 2 is to the player's right and plate 6 to the left.
+        assert!(Boss::plate_home(2, None)[0] > SIZE && Boss::plate_home(6, None)[0] < -SIZE);
+        assert_eq!(b.decided(1500, false, at(1.0)), Blow::None);
+        assert_eq!(b.knocked_off(at(1.0)), None, "a miss knocks nothing off");
+        assert_eq!(b.decided(1500, true, at(2.0)), Blow::Hit);
+        assert_eq!((b.knocked_off(at(2.0)), b.knocked_off(at(1.0))), (Some(PLATES - 1), None));
     }
 
     #[test]
