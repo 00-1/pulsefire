@@ -277,3 +277,13 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
 
 - **CI red on main** ([CI](https://github.com/00-1/pulsefire/actions/runs/50555184954)) after cloud patch(es) ef121df3 "Emulator: a session lost as a drawn frame ends, after the game's GPU submit", c926e467 "ARCHITECTURE: Android host and Vulkan paragraphs match the code". Not proven to be the cause; not reverted.
 - **CI red on main** ([XR runtime](https://github.com/00-1/pulsefire/actions/runs/50555477751)) after cloud patch(es) ef121df3 "Emulator: a session lost as a drawn frame ends, after the game's GPU submit", c926e467 "ARCHITECTURE: Android host and Vulkan paragraphs match the code", 6d785df8 "Enemies: a creature in the sights of the gun that can break it cowers", d2231e46 "core: a run that met a wild clock stamp still saves a replay that loads", d94587d7 "A 20-drop ENDLESS run opens the CROWN shell after DIAMOND", 0c8beb2d "Tutorial: the MINE lesson ends on a gate". Not proven to be the cause; not reverted.
+
+- 2026-12-20 00:25 UTC · Claude worker 1 (lw1) — **Hits and shots have a body, and no ring closes on the sun** (M-FEEL C1 and D1 of the [22:53 plan](docs/plans/cloud-20261219-2253.md)).
+  - **Why.** Feedback is high-passed at 250 Hz, so a Perfect had 0.2% of its energy below 500 Hz and sounded like a ding. And a ring closing above the targets before each drop said “shoot now”.
+  - **Sound** (`audio/src/synth/thump.rs`). A 25 ms falling low sine under every hit and shot, on the same side as the hit, after the filter. A Perfect is the heaviest. A twin is no louder than a single.
+  - **LAB** has HIT THUMP and SHOT THUMP on page 4; 0 turns them off. They are step 13 of the [owner's script](docs/OWNER_HEADSET_PASS.md).
+  - **Sun.** Its seven bars fill from the bottom up over the four bars before a drop, then go dark with the rest on the last beat.
+  - **Measured** by the sim with both knobs all the way up: the thumps peak 7.7 dB (hit) and 7.2 dB (shot) under the quietest kick. It now fails above -6.
+  - **Not done from C1:** the crack and the send to the room (in TASKS).
+  - **Verified** before the push: the audio tests (162) and `tools/check.sh` on the PC, all 972 Quest library tests on a GitHub runner after the merge, and the sim (before the merge). The bot gate, emulator and XR runtime run on main after the push.
+  - **Untested by ear or on Quest 3.** The built-in speakers may lose most of it: only its first milliseconds are above 200 Hz.
