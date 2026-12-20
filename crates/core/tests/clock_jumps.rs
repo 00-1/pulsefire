@@ -4,7 +4,7 @@
 //! on one, and a song frame must never come back with the wrong sign: shots
 //! and targets are placed by these numbers.
 
-use pulsefire_core::clock::{song_frame, Anchor, AnchorMonitor, AnchorUpdate, ClockFilter, ClockUpdate};
+use pulsefire_core::clock::{song_frame, Anchor, ClockFilter, ClockUpdate};
 
 const RATE: u32 = 48_000;
 const HOUR_NS: i64 = 3_600_000_000_000;
@@ -66,30 +66,6 @@ fn the_mapping_still_round_trips_far_from_zero() {
             assert_eq!(a.song_frame(at - 1), f - 1, "ns {ns} f {f}");
         }
     }
-}
-
-#[test]
-fn a_garbage_anchor_is_a_discontinuity_not_a_panic() {
-    let a = Anchor { epoch: 1, frame: 48_000, ns: 5_000_000_000, origin: 0, rate: RATE };
-    for &frame in &WILD {
-        for &ns in &WILD {
-            let mut m = AnchorMonitor::default();
-            assert_eq!(m.update(a, 96), AnchorUpdate::First);
-            m.update(Anchor { frame, ns, ..a }, 96);
-            assert!(m.max_residual >= 0);
-            // Then a good one again: judged against the garbage, as before.
-            m.update(a, 96);
-        }
-    }
-    // Ordinary anchors are judged as they always were.
-    let mut m = AnchorMonitor::default();
-    m.update(a, 96);
-    assert_eq!(m.update(Anchor { frame: 48_000 + 4_800, ns: 5_100_000_000, ..a }, 96), AnchorUpdate::Ok { residual: 0 });
-    let mut m = AnchorMonitor::default();
-    m.update(a, 96);
-    let wrapped = m.update(Anchor { frame: i64::MIN, ..a }, 96);
-    assert!(matches!(wrapped, AnchorUpdate::Discontinuity { residual } if residual < 0), "{wrapped:?}");
-    assert_eq!(m.max_residual, i64::MAX);
 }
 
 #[test]

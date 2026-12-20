@@ -43,53 +43,6 @@ pub fn song_frame(anchor_frame: i64, anchor_ns: i64, event_ns: i64, rate: u32, o
     i128::from(anchor_frame) - i128::from(origin) + (elapsed * i128::from(rate)).div_euclid(1_000_000_000)
 }
 
-/// Tracks anchor residuals so the game can detect drift or discontinuities
-/// (route change, stream restart) and suspend scoring.
-#[derive(Clone, Debug, Default)]
-pub struct AnchorMonitor {
-    current: Option<Anchor>,
-    /// Largest |residual| seen in the current epoch, in frames.
-    pub max_residual: i64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AnchorUpdate {
-    First,
-    Ok { residual: i64 },
-    /// Residual exceeded tolerance or the epoch changed: resync required.
-    Discontinuity { residual: i64 },
-}
-
-impl AnchorMonitor {
-    pub fn current(&self) -> Option<Anchor> {
-        self.current
-    }
-
-    /// Feed a fresh anchor; `tolerance` in frames.
-    pub fn update(&mut self, a: Anchor, tolerance: i64) -> AnchorUpdate {
-        let r = match self.current {
-            None => AnchorUpdate::First,
-            Some(prev) if prev.epoch != a.epoch || prev.rate != a.rate || prev.origin != a.origin => {
-                self.max_residual = 0;
-                AnchorUpdate::Discontinuity { residual: 0 }
-            }
-            Some(prev) => {
-                // A garbage frame or time can be any distance away.
-                let predicted = song_frame(prev.frame, prev.ns, a.ns, prev.rate, 0);
-                let residual = saturate(i128::from(a.frame) - predicted);
-                self.max_residual = self.max_residual.max(residual.saturating_abs());
-                if residual.saturating_abs() > tolerance {
-                    AnchorUpdate::Discontinuity { residual }
-                } else {
-                    AnchorUpdate::Ok { residual }
-                }
-            }
-        };
-        self.current = Some(a);
-        r
-    }
-}
-
 /// What [`ClockFilter::update`] did with a raw timestamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClockUpdate {
@@ -389,18 +342,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn monitor_flags_jumps_and_epochs() {
-        let mut m = AnchorMonitor::default();
-        let a = Anchor { epoch: 0, frame: 0, ns: 0, origin: 0, rate: 48_000 };
-        assert_eq!(m.update(a, 48), AnchorUpdate::First);
-        let b = Anchor { frame: 48_000 + 10, ns: 1_000_000_000, ..a };
-        assert_eq!(m.update(b, 48), AnchorUpdate::Ok { residual: 10 });
-        let c = Anchor { frame: 96_000 + 10 + 480, ns: 2_000_000_000, ..a };
-        assert_eq!(m.update(c, 48), AnchorUpdate::Discontinuity { residual: 480 });
-        let d = Anchor { epoch: 1, ..c };
-        assert!(matches!(m.update(d, 48), AnchorUpdate::Discontinuity { .. }));
-    }
     /// Deterministic noise in [-1, 1).
     fn noise(i: u64) -> f64 {
         let mut x = i.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x1234_5678;

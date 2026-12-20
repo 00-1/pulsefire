@@ -476,6 +476,10 @@ impl Renderer {
             let ty = find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::LAZILY_ALLOCATED)
                 .or_else(|| find_memory(&self.mem_props, req.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL))
                 .ok_or("no memory for transient image")?;
+            // Memory that a tiled GPU never fills. Without it, both eyes' MSAA
+            // images cost the RAM they claim.
+            let lazy = self.mem_props.memory_types[ty as usize].property_flags.contains(vk::MemoryPropertyFlags::LAZILY_ALLOCATED);
+            log::info!("transient image: {} MB, {}", req.size >> 20, if lazy { "lazy" } else { "in RAM" });
             img.mem = d
                 .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(ty), None)
                 .map_err(ve("transient memory"))?;
