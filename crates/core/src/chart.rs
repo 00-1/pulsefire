@@ -58,6 +58,10 @@ pub const COLUMNS: u8 = 7;
 pub const MAX_PATH: usize = 8;
 /// Hold tick spacing in ticks: an eighth note at PPQ 480.
 pub const HOLD_TICK: u64 = PPQ as u64 / 2;
+/// Longest hold, in ticks: 64 beats. The judge keeps one frame per
+/// [`HOLD_TICK`] of every hold, so a hold to the end of time was millions of
+/// them (gigabytes for a few). Songs and lessons hold for 6 beats at most.
+pub const MAX_HOLD_TICKS: u64 = 64 * PPQ as u64;
 /// Pip count limits for bursts.
 pub const MIN_PIPS: u8 = 2;
 pub const MAX_PIPS: u8 = 8;
@@ -297,9 +301,9 @@ pub enum ChartError {
     Unordered { id: u32 },
     TickRange { id: u32 },
     CellRange { id: u32 },
-    /// Hold duration, burst count/step or path length out of range, a hold
-    /// path that does not start on the note's own cell, a mine with a
-    /// shape, or a twin for one hand.
+    /// Hold duration (0 or past [`MAX_HOLD_TICKS`]), burst count/step or
+    /// path length out of range, a hold path that does not start on the
+    /// note's own cell, a mine with a shape, or a twin for one hand.
     ShapeRange { id: u32 },
     NoNotes,
     /// An `obstacle` line off the beat, past [`MAX_TICK`], or not after the
@@ -618,7 +622,7 @@ impl Chart {
                 }
                 Shape::Hold { dur, path, len } => {
                     // The text writes the path from the note's own cell.
-                    if dur == 0 || len == 0 || usize::from(len) > MAX_PATH || n.end_tick() > MAX_TICK || path[0] != (f32::from(n.col), n.row) {
+                    if dur == 0 || dur > MAX_HOLD_TICKS || len == 0 || usize::from(len) > MAX_PATH || n.end_tick() > MAX_TICK || path[0] != (f32::from(n.col), n.row) {
                         return Err(ChartError::ShapeRange { id: n.id });
                     }
                     // Path cells are written as whole columns.
@@ -768,19 +772,22 @@ mine 2400 4 - d3
         let mut seed = 17u32;
         for _ in 0..64 {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let tick = u64::from(seed).max(2400);
-            let room = MAX_TICK - tick;
-            for dur in [1, room, room + 1, u64::MAX - tick + 1, u64::MAX] {
-                let text = format!("{SAMPLE}hold {tick} 5 L b2 dur={dur} path=b2>c2.5");
-                let end = u128::from(tick) + u128::from(dur);
-                if end > u128::from(MAX_TICK) {
-                    assert_eq!(Chart::parse(&text).unwrap_err(), ChartError::ShapeRange { id: 5 });
-                } else {
-                    let c = Chart::parse(&text).unwrap();
-                    assert_eq!(c.last_tick(), end as u64);
-                    let copy = Chart::parse(&c.to_text()).unwrap();
-                    assert_eq!(copy.notes, c.notes);
-                    assert_eq!(copy.hash(), c.hash());
+            // Anywhere, and within one longest hold of the end.
+            let near_end = MAX_TICK - u64::from(seed) % MAX_HOLD_TICKS - 1;
+            for tick in [u64::from(seed).max(2400), near_end] {
+                let room = MAX_TICK - tick;
+                for dur in [1, room, room + 1, MAX_HOLD_TICKS, u64::MAX - tick + 1, u64::MAX] {
+                    let text = format!("{SAMPLE}hold {tick} 5 L b2 dur={dur} path=b2>c2.5");
+                    let end = u128::from(tick) + u128::from(dur);
+                    if end > u128::from(MAX_TICK) || dur > MAX_HOLD_TICKS {
+                        assert_eq!(Chart::parse(&text).unwrap_err(), ChartError::ShapeRange { id: 5 });
+                    } else {
+                        let c = Chart::parse(&text).unwrap();
+                        assert_eq!(c.last_tick(), end as u64);
+                        let copy = Chart::parse(&c.to_text()).unwrap();
+                        assert_eq!(copy.notes, c.notes);
+                        assert_eq!(copy.hash(), c.hash());
+                    }
                 }
             }
         }
