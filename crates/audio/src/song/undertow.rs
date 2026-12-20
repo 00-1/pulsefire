@@ -11,7 +11,7 @@
 //! pluck, so no chart changes. Where the tune takes a turn of its own the
 //! line gives way: in bars with graces (one on step 4) it keeps only the
 //! second snare; where another voice answers, or the tune leaps an octave,
-//! it keeps quiet. In fill bars and a section's last bar, the lead's run
+//! it keeps quiet for as long. In fill bars and a section's last bar, the lead's run
 //! has the second half, so the line plucks only on beat two.
 
 use super::hook::Turn;
@@ -32,8 +32,7 @@ const PULL: [[(u8, i32, u8, f32); 2]; 4] = [
 /// The line in drop bar `bar`, whose tune does `turn`. `close`: a fill bar
 /// or the section's last, where the lead runs from beat three.
 pub(super) fn pull(bar: u32, close: bool, turn: Turn) -> impl Iterator<Item = (u8, i32, u8, f32)> {
-    let quiet = turn.answer || turn.octave != 0;
-    PULL[bar as usize % 4].into_iter().filter(move |&(st, ..)| !quiet && !(turn.grace && st < 8) && !(close && st >= 8))
+    PULL[bar as usize % 4].into_iter().filter(move |&(st, ..)| !turn.answer && turn.octave_at(st.into()) == 0 && !(turn.grace && st < 8) && !(close && st >= 8))
 }
 
 #[cfg(test)]
@@ -78,7 +77,7 @@ mod tests {
             // No grace, answer or leapt note sounds with it.
             let near = |e: &&SeqEvent| e.section == Section::Drop && e.tick / BAR == n.tick / BAR && (e.octave != 0 || e.tick + e.len > n.tick && e.tick < n.tick + n.len);
             assert!(!extras.iter().any(|e| near(&e)), "bar {b} step {step} talks over a turn");
-            assert!(!song.events.iter().any(|e| e.instr == spec.lead && e.octave != 0 && e.tick / BAR == n.tick / BAR), "bar {b} leaps");
+            assert!(!song.events.iter().any(|e| e.instr == spec.lead && e.octave != 0 && e.tick / (BAR / 2) == n.tick / (BAR / 2)), "bar {b} leaps");
             // The lead's run keeps the fill's second half.
             let close = (b - drop_start(b)) % 8 == 7 || song.bar_sections.get(b + 1) != Some(&Section::Drop);
             assert!(!close || step < 8, "bar {b} crowds the fill");

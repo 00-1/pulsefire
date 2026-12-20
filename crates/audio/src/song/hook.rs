@@ -1,8 +1,10 @@
 //! How a song's tune changes as it comes back, and how the song ends on it.
 //!
 //! A drop is four-bar phrases of one hook. Played the same way each time it
-//! wears out, so every phrase takes a turn of its own: a leap of an octave,
-//! a second voice that answers, grace notes into the long gaps. None of it
+//! wears out, so every phrase takes a turn of its own: a leap of an octave
+//! by some bars or half of one,
+//! a second voice that answers, grace notes into the long gaps, an echo after
+//! the held notes. None of it
 //! moves, adds or removes a note the charts know of: targets follow the plain
 //! tune, octaves and levels are left to the mixer, and the added notes
 //! ([`Song::extras`]) are not among the song's `events`.
@@ -20,6 +22,11 @@ pub(super) struct Turn {
     pub answer: bool,
     /// Short notes lead into the ones after a gap.
     pub grace: bool,
+    /// Held notes are struck once more, softly and an octave up.
+    pub echo: bool,
+    /// Octaves the end of the bar goes up besides, and the 16th step it
+    /// starts at.
+    pub tail: (i8, u8),
 }
 
 /// Level of the lead while another voice answers: the player's own hits,
@@ -28,53 +35,86 @@ const SHADOW: f32 = 0.3;
 /// Level of a bar that leaps up: high notes carry further, and the peaks have
 /// to leave room for the hits.
 const LEAPT: f32 = 0.8;
+/// Songs whose drops pluck a line of their own into the tune's gaps
+/// (`parade.rs`, `undertow.rs`).
+const LINES: [&str; 2] = ["moth-parade", "undertow"];
 /// Highest note the tune leaps to: bells above it are shrill on the headset.
 const TOP: u8 = 93;
 /// The furthest a key climbs. Whether a tune leaps must not depend on its own.
 const MOST_LIFT: u8 = 2;
 
 impl Turn {
-    pub fn level(self) -> f32 {
+    /// Octaves up at 16th step `st`.
+    pub fn octave_at(self, st: u64) -> i8 {
+        self.octave + if st >= u64::from(self.tail.1) { self.tail.0 } else { 0 }
+    }
+
+    pub fn level_at(self, st: u64) -> f32 {
         match self {
             Turn { answer: true, .. } => SHADOW,
-            Turn { octave: 1.., .. } => LEAPT,
+            _ if self.octave_at(st) > 0 => LEAPT,
             _ => 1.0,
         }
     }
 }
 
-/// The turn of bar `bar` of a section. `drop`: which drop it is from 0, and
-/// how many the song has.
-pub(super) fn turn(spec: &SongSpec, sec: Section, bar: u32, drop: (u32, u32)) -> Turn {
+/// The turn of bar `bar` of a section. `nth`: which section of its kind it is
+/// from 0, and how many the song has.
+pub(super) fn turn(spec: &SongSpec, sec: Section, bar: u32, nth: (u32, u32)) -> Turn {
     let plain = Turn::default();
     if spec.tutorial {
         return plain;
     }
     let (phrase, q) = (bar / 4, bar % 4);
+    let tune = if sec == Verse { &spec.style.tune } else { &spec.style.hook };
+    let room = spec.scale.note(spec.lead_root(), tune.span().1) + 12 + MOST_LIFT <= TOP;
     // Half of the phrase an octave over the other half.
     let leap = |late: bool| {
-        let top = spec.scale.note(spec.lead_root(), spec.style.hook.span().1) + 12 + MOST_LIFT;
         let up = (q >= 2) == late;
-        Turn { octave: if top <= TOP { i8::from(up) } else { -i8::from(!up) }, ..plain }
+        if room { i8::from(up) } else { -i8::from(!up) }
+    };
+    // The end of a bar leaps instead, back if the bar has leapt already.
+    let tail = |octave: i8, from: u8| {
+        let by = if octave != 0 { -octave } else if room { 1 } else { -1 };
+        Turn { octave, tail: (by, from), ..plain }
     };
     let grace = Turn { grace: true, ..plain };
+    // Songs whose drops have a line of their own in the tune's gaps need no echo.
+    let echoes = !LINES.contains(&spec.id);
+    let echo = Turn { echo: echoes, ..plain };
     // The second and fourth bars: the last one's run up the chord is already
     // an answer, so only the second changes voice.
     let answer = Turn { answer: q == 1, grace: q != 1, ..plain };
     // The voices trade bar for bar.
     let trade = |first: u32| Turn { answer: q % 2 == first, grace: q % 2 != first, ..plain };
     match sec {
-        // A tune that comes round again in the same verse is played with more.
-        Verse => [plain, grace, trade(1), trade(0)][phrase as usize % 4],
+        // A tune that comes round again is played with more, and a second
+        // verse takes up where the first left off.
+        Verse => [
+            plain,
+            grace,
+            Turn { octave: leap(true), echo: q % 2 == 0, ..trade(1) },
+            Turn { octave: leap(false), ..trade(0) },
+        ][(phrase + 2 * nth.0) as usize % 4],
         // The last drop is the fullest, one between the others' mirror image.
-        Drop if drop.0 + 1 == drop.1 && drop.1 > 1 => {
+        Drop if nth.0 + 1 == nth.1 && nth.1 > 1 => {
             let up = leap(phrase % 2 == 1);
             // It must not open by sinking where there is no room to leap.
-            let open = if up.octave < 0 { plain } else { up };
-            [open, Turn { octave: up.octave, ..answer }, Turn { grace: true, ..up }, Turn { octave: up.octave, ..trade(0) }][phrase as usize % 4]
+            let open = up.max(0);
+            [
+                if open == 0 { Turn { echo: echoes, ..tail(0, 8) } } else { Turn { octave: open, ..plain } },
+                Turn { octave: up, ..answer },
+                Turn { grace: true, echo: echoes, ..tail(up, 8) },
+                Turn { octave: up, ..trade(0) },
+            ][phrase as usize % 4]
         }
-        Drop if drop.0 > 0 => [grace, Turn { octave: leap(true).octave, ..answer }, trade(0), Turn { grace: true, ..leap(false) }][phrase as usize % 4],
-        Drop => [plain, answer, leap(true), grace][phrase as usize % 4],
+        Drop if nth.0 > 0 => [
+            Turn { octave: leap(false), ..echo },
+            Turn { octave: leap(true), ..answer },
+            trade(0),
+            Turn { octave: leap(false), ..grace },
+        ][phrase as usize % 4],
+        Drop => [plain, answer, Turn { echo: echoes, ..tail(leap(true), 8) }, Turn { grace: true, echo: echoes, ..tail(0, 12) }][phrase as usize % 4],
         _ => plain,
     }
 }
@@ -101,6 +141,14 @@ fn graces(hook: &Hook, bar: u32, feel: Feel) -> Vec<(u8, i32)> {
     notes.iter().zip(to).filter_map(|(a, b)| Some((before(a.0, b.0)?, b.1 + if a.1 < b.1 { -1 } else { 1 }))).collect()
 }
 
+/// Echoes of a bar: (16th step, degree). One after each note held for a
+/// quarter or more, clear of a grace note into the next.
+fn echoes(hook: &Hook, bar: u32, feel: Feel) -> Vec<(u8, i32)> {
+    let notes = hook.0[bar as usize % 4];
+    let to = notes.iter().skip(1).map(|n| n.0).chain([16]);
+    notes.iter().zip(to).filter_map(|(a, to)| (to - a.0 >= 5).then(|| [3, 2, 4].into_iter().map(|s| a.0 + s).find(|&st| st + 2 < to && feel.has_step(u64::from(st))).map(|st| (st, a.1))).flatten()).collect()
+}
+
 impl Song {
     /// Notes only the mixer hears of, by tick: answers, graces and the hook
     /// once more as the song ends.
@@ -112,7 +160,8 @@ impl Song {
         }
         let root = spec.lead_root();
         let drops = spec.sections.iter().filter(|s| s.0 == Drop).count() as u32;
-        let (mut at, mut drop) = (0, 0);
+        let verses = spec.sections.iter().filter(|s| s.0 == Verse).count() as u32;
+        let (mut at, mut drop, mut verse) = (0, 0, 0);
         let mut push = |tick: u64, instr: Instr, d: i32, oct: i8, vel: f32, len: u64, section: Section| {
             let note = if instr == spec.bass { spec.scale.note(spec.root, d) } else { spec.scale.note(root, d) };
             out.push(SeqEvent { tick, instr, note, vel, len, section, salience: 0, octave: oct });
@@ -120,7 +169,7 @@ impl Song {
         for &(sec, bars) in spec.sections {
             for b in 0..bars {
                 let t0 = u64::from(at + b) * BAR;
-                let t = turn(spec, sec, b, (drop, drops));
+                let t = turn(spec, sec, b, if sec == Verse { (verse, verses) } else { (drop, drops) });
                 let tune = if sec == Verse { &spec.style.tune } else { &spec.style.hook };
                 let level = if sec == Verse { 0.75 } else { 1.0 };
                 // Every other phrase of a drop ends in a run of its own.
@@ -128,7 +177,7 @@ impl Song {
                 if t.answer {
                     tune.emit(t0, b, |tick, d, len, vel| {
                         if tick < end {
-                            push(tick, answering(spec.lead), d, t.octave, vel * level * ANSWER, len, sec);
+                            push(tick, answering(spec.lead), d, t.octave_at((tick - t0) / S16), vel * level * ANSWER, len, sec);
                         }
                     });
                 }
@@ -136,7 +185,18 @@ impl Song {
                     for (st, d) in graces(tune, b, spec.feel) {
                         let tick = t0 + u64::from(st) * S16;
                         if tick < end && (b + 1 < bars || st < 12) {
-                            push(tick, spec.lead, d, t.octave, 0.5 * level, S16, sec);
+                            push(tick, spec.lead, d, t.octave_at(st.into()), 0.5 * level, S16, sec);
+                        }
+                    }
+                }
+                if t.echo {
+                    for (st, d) in echoes(tune, b, spec.feel) {
+                        let tick = t0 + u64::from(st) * S16;
+                        // Over the tune where there is room, else on its note.
+                        let here = t.octave_at(st.into());
+                        let top = i32::from(spec.scale.note(root, d)) + 12 * i32::from(here + 1) + i32::from(MOST_LIFT);
+                        if tick < end {
+                            push(tick, spec.lead, d, here + i8::from(top <= i32::from(TOP)), 0.5 * level, S16, sec);
                         }
                     }
                 }
@@ -146,6 +206,7 @@ impl Song {
             }
             at += bars;
             drop += u32::from(sec == Drop);
+            verse += u32::from(sec == Verse);
         }
         // The tune comes home with the last chord.
         push(u64::from(at) * BAR, spec.lead, 0, 0, 0.75, BAR, Outro);
@@ -216,7 +277,38 @@ mod tests {
             let again = again.len();
             let pct = 100 * again / bars.len();
             println!("{:16} {again} of {} bars, {pct}%", spec.id, bars.len());
-            if pct > 35 {
+            if pct > 25 {
+                bad.push((spec.id, pct));
+            }
+        }
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+
+    /// Share of the bars led by the lead's own loud notes that are an earlier
+    /// one note for note, in per cent: what a listener hears come back, with
+    /// the soft voices left out.
+    fn loud_again(song: &Song) -> (usize, Vec<usize>) {
+        let lead = song.spec.lead;
+        let extras = song.extras();
+        let mut bars: BTreeMap<u64, BTreeSet<(u64, u8)>> = BTreeMap::new();
+        for e in song.lead_notes().into_values().chain(extras.iter().filter(|e| e.instr == lead)).filter(|e| e.vel > 0.35) {
+            bars.entry(e.tick / BAR).or_default().insert((e.tick % BAR, e.sounding()));
+        }
+        let bars: Vec<_> = bars.into_iter().filter(|(b, _)| matches!(song.bar_sections.get(*b as usize), Some(Verse | Drop | Break))).collect();
+        let again = (0..bars.len()).filter(|&i| bars[..i].iter().any(|b| b.1 == bars[i].1)).map(|i| bars[i].0 as usize).collect();
+        (bars.len(), again)
+    }
+
+    #[test]
+    fn the_loud_lead_rarely_repeats_itself() {
+        let mut bad = Vec::new();
+        for spec in CATALOGUE.into_iter().filter(|s| !s.tutorial) {
+            let song = Song::generate(spec);
+            let (bars, again) = loud_again(&song);
+            let pct = 100 * again.len() / bars;
+            let list: Vec<_> = again.iter().map(|&b| format!("{:?}{b}", song.bar_sections[b])).collect();
+            println!("{:16} {} of {bars} bars, {pct}%: {}", spec.id, again.len(), list.join(" "));
+            if pct > 30 {
                 bad.push((spec.id, pct));
             }
         }

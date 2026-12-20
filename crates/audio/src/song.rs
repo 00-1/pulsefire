@@ -1475,8 +1475,7 @@ impl Song {
                     // Every other phrase answers the hook with a run up the chord.
                     let answer = (bar_in_sec / 4) % 2 == 1;
                     let turn = hook::turn(&spec, sec, bar_in_sec, (drops - 1, total_drops));
-                    octave.set(turn.octave);
-                    let voice = std::cell::Cell::new(turn.level());
+                    let voice = std::cell::Cell::new(1.0);
                     let mut lead_note = |tick: u64, d: i32, len: u64, vel: f32| {
                         let sal = if vel > 0.9 || tick % (BEAT / 2) == 0 { 2 } else { 1 };
                         push(tick, lead, spec.scale.note(lead_root, d), vel * voice.get(), len, sec, sal);
@@ -1488,6 +1487,9 @@ impl Song {
                     let run_from = if answer && bar_in_sec % 4 == 3 { t0 + BAR / 2 } else { u64::MAX };
                     style.hook.emit(t0, bar_in_sec % 4, |tick, d, len, vel| {
                         if tick < run_from {
+                            let st = (tick - t0) / S16;
+                            octave.set(turn.octave_at(st));
+                            voice.set(turn.level_at(st));
                             lead_note(tick, d, len.min(run_from - tick), vel);
                         }
                     });
@@ -1587,9 +1589,17 @@ impl Song {
                     // The verse's tune, softer than a hook. On the beat it
                     // meets the drums, so Normal charts follow it without
                     // getting busier; its off-beats are for Hard.
-                    let voice = hook::turn(&spec, sec, bar_in_sec, (drops, total_drops)).level();
+                    let verse = spec.sections.iter().scan(0, |at, &(s, n)| {
+                        let from = *at;
+                        *at += n;
+                        Some((s, from))
+                    });
+                    let verse = verse.filter(|&(s, from)| s == Verse && from < section_start).count() as u32;
+                    let turn = hook::turn(&spec, sec, bar_in_sec, (verse, verse + 1));
                     style.tune.emit(t0, bar_in_sec % 4, |tick, d, len, vel| {
-                        let vel = vel * voice;
+                        let st = (tick - t0) / S16;
+                        octave.set(turn.octave_at(st));
+                        let vel = vel * turn.level_at(st);
                         let sal = if tick % BEAT == 0 { 2 } else { 1 };
                         push(tick, lead, spec.scale.note(lead_root, d), vel * 0.75, len, sec, sal);
                         if bar_in_sec >= 8 {
@@ -1597,6 +1607,7 @@ impl Song {
                             push(tick, lead, spec.scale.note(lead_root, d - 2), vel * 0.35, len, sec, 0);
                         }
                     });
+                    octave.set(0);
                     // Tresillo plucks: sparse bars, then full ones.
                     let hits: &[u64] = if bar_in_sec % 2 == 1 { &[0, 3, 6] } else { &[3, 6] };
                     for &i in hits {
