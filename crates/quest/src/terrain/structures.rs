@@ -13,8 +13,9 @@
 //! and Night Courier's railway (`city`), clock tower stopped at midnight
 //! in drops (`clock`), block of flats whose neon sign climbs (`flats`) and
 //! gasholder whose bell rises in drops (`gasholder`), and Tin Carousel's
-//! carousel whose horses rise and fall in threes in drops (`carousel`) and
-//! roller coaster whose train crests its lift in drops (`coaster`).
+//! carousel whose horses rise and fall in threes in drops (`carousel`),
+//! roller coaster whose train crests its lift in drops (`coaster`) and
+//! helter-skelter whose three riders come down in drops (`helter`).
 //!
 //! A gate stands on a bar line, so the player passes under it on a downbeat.
 //! Nothing here enters the targets' space: gates are above [`FIELD_SKY`],
@@ -35,6 +36,7 @@ mod garden;
 mod gasholder;
 mod glass;
 mod harbour;
+mod helter;
 mod lamp;
 mod mill;
 mod paddies;
@@ -92,6 +94,7 @@ enum Side {
     Gasholder,
     Carousel,
     Coaster,
+    Helter,
     Tower,
     Stack,
     Temple,
@@ -127,7 +130,7 @@ fn sides(theme: usize) -> [Side; 3] {
         9 => [Relay, Viaduct, Stack],
         10 => [Mill, Lighthouse, Viaduct],
         11 => [Clock, Gasholder, Flats],
-        12 => [Carousel, Coaster, Tower],
+        12 => [Carousel, Coaster, Helter],
         _ => [Tower, Viaduct, Tower],
     }
 }
@@ -170,6 +173,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Gasholder => gasholder::taken(x, z, side),
         Side::Carousel => carousel::taken(x, z, side),
         Side::Coaster => coaster::taken(x, side),
+        Side::Helter => helter::taken(x, z, side),
         _ => x * side > SIDE_X - 5.0 && (kind == Side::Viaduct || (z - SIDE_Z).abs() < 5.5),
     })
 }
@@ -335,6 +339,7 @@ impl Faces {
             Side::Gasholder => self.gasholder(piece, side),
             Side::Carousel => self.carousel(piece, side),
             Side::Coaster => self.coaster(piece, side),
+            Side::Helter => self.helter(piece, side),
             // A ruined keep: battlements, one corner fallen, slits of light.
             Side::Tower => {
                 let h = 11.0 + (4.0 * r(1)).round();
