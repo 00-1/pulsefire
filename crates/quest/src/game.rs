@@ -1360,9 +1360,8 @@ impl Play {
         self.particles.retain(|p| p.live(t_now));
         self.kicks.retain(|k| t_now - k.t0 < KICK_SECS);
         self.clangs.retain(|c| t_now - c.t0 < KICK_SECS);
-        // A resume counts in from before the strike: it must not flash twice.
-        self.plate_rings.retain(|r| (0.0..f64::from(plate_ring::RING_SECS)).contains(&(t_now - r.t0)));
         let (clock, rate) = (self.fight_clock(now), self.rate);
+        self.plate_rings.retain(|r| r.age(clock, rate).is_some());
         self.sheds.retain(|s| s.at(clock, rate).is_some());
         self.topples.retain(|s| s.at(clock, rate).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
@@ -2132,7 +2131,7 @@ impl Play {
                         _ => shell_scene(scene, self.view.shell, s, &st, to_hit),
                     }
                     if let Form::Armour { left } = tg.form {
-                        enemies::plates_lit(scene, &st, left, plate_ring::steel(&self.plate_rings, tg.id, t));
+                        enemies::plates_lit(scene, &st, left, plate_ring::steel(&self.plate_rings, tg.id, self.fight_clock(frame), self.rate));
                     }
                     // On its beat the riders leave: from then on they draw themselves.
                     if tg.form == Form::Splitter && frame < tg.frame {
