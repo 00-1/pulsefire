@@ -545,8 +545,13 @@ fn body_pose(s: Species, st: &Stance) -> (Quat, f32, f32) {
         if matches!(s, Species::Locomotive | Species::Radio) {
             return (0.0, 1.0, 1.0);
         }
-        // A horse rocks on its pole (`tin::rock`) instead of swaying.
-        let lean = if s == Species::Pony { 0.0 } else { 0.14 * turn(b / 4.0 + phase).sin() };
+        let lean = match s {
+            // A horse rocks on its pole (`tin::rock`) instead of swaying.
+            Species::Pony => 0.0,
+            // A signal swings on its wire to the snare.
+            Species::Signal => courier::swing(Some(b), st.id),
+            _ => 0.14 * turn(b / 4.0 + phase).sin(),
+        };
         if s == Species::Pufferfish {
             let size = undertow::inflate(b);
             return (lean, size, size);
@@ -560,6 +565,7 @@ fn body_pose(s: Species, st: &Stance) -> (Quat, f32, f32) {
             // Keep the wing roots steady through the turnaround.
             Species::LunaMoth | Species::PlumeMoth | Species::AtlasMoth => 0.0,
             Species::SnowHare | Species::Ptarmigan => 0.0,
+            Species::Signal => 0.0,
             _ => 0.09 * (-5.0 * b.rem_euclid(1.0) as f32).exp(),
         };
         (lean, 1.0 + squash, 1.0 - squash)

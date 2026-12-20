@@ -1,6 +1,6 @@
 //! Night Courier's street life after dark: an alley cat, a pigeon, a
-//! traffic signal and, heavy, the night tram. Moving parts stay behind
-//! the bodies, so the timing ring is never crossed.
+//! traffic signal swinging on its wire and, heavy, the night tram. Moving
+//! parts stay behind the bodies, so the timing ring is never crossed.
 
 // An alley cat sitting up, ears pricked, a collar of trim and its nose.
 pub(super) const CAT: &[&str] = &[
@@ -37,6 +37,24 @@ pub(super) fn reach(beat: Option<f64>, rate: f64) -> f32 {
     beat.map_or(0.0, |b| (-4.0 * (b * rate).rem_euclid(1.0)).exp() as f32)
 }
 
+/// How far a signal swings on its span wire, radians about its facing:
+/// the break's snare, on the bar's second and fourth beats, kicks it one
+/// way and then the other, and it swings out and settles before the next.
+/// Neighbours (`id`) swing mirrored. It never leans further than the sway
+/// every creature shares. Reduce Motion leaves it hanging still.
+pub(super) fn swing(beat: Option<f64>, id: u32) -> f32 {
+    beat.map_or(0.0, |b| {
+        // Beats since the last snare, and which of the bar's two it was.
+        let since = (b - 1.0).rem_euclid(2.0);
+        let second = (b - 1.0).rem_euclid(4.0) >= 2.0;
+        let side = if second != (id % 2 == 1) { -1.0 } else { 1.0 };
+        let x = since as f32;
+        side * SWING * (std::f32::consts::PI * x).sin() * (-SETTLE * x).exp()
+    })
+}
+const SWING: f32 = 0.24;
+const SETTLE: f32 = 1.5;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +73,51 @@ mod tests {
             assert!(reach(Some(b + 1.0), 0.5) < 0.15 && (reach(Some(b + 2.0), 0.5) - 1.0).abs() < 1e-6);
         }
         assert_eq!(reach(None, 1.0), 0.0);
+    }
+
+    #[test]
+    fn a_signal_is_kicked_by_the_snare_one_way_then_the_other_and_settles() {
+        for bar in [0.0, 4.0, 1032.0] {
+            let at = |x: f64| swing(Some(bar + x), 0);
+            // Hanging still as the snare lands on beats 2 and 4, kicked
+            // out to opposite sides just after.
+            assert!(at(1.0).abs() < 1e-4 && at(3.0).abs() < 1e-4);
+            assert!(at(1.4) > 0.1 && at(3.4) < -0.1, "{} {}", at(1.4), at(3.4));
+            // Settled to a small back-swing by the next snare.
+            assert!(at(2.9).abs() < 0.03 && at(0.9).abs() < 0.03, "{}", at(2.9));
+            // The kick is the biggest, and never past the shared sway.
+            for k in 0..128 {
+                let a = at(f64::from(k) / 32.0);
+                assert!(a.abs() <= 0.14, "{a}");
+            }
+            // A neighbour swings the mirror way.
+            assert!((swing(Some(bar + 1.4), 1) + at(1.4)).abs() < 1e-6);
+        }
+        assert_eq!(swing(None, 0), 0.0);
+    }
+
+    /// A signal's turn about its facing and its squash, from its body's instance.
+    fn hang(beat: Option<f64>) -> (f32, [f32; 3]) {
+        let mut scene = Scene::default();
+        let stance = Stance { pos: [0.0; 3], face: math::QUAT_ID, size: 1.0, body: [1.0; 3], trim: [0.0; 3], glow: 1.0, beat, id: 4 };
+        enemies::draw(&mut scene, Signal, &stance);
+        let body = scene.lists[BASE_MESHES + Signal as usize][0];
+        let up = math::quat_rotate(body.rot, [0.0, 1.0, 0.0]);
+        assert!(up[2].abs() < 1e-5, "it swings across, never towards the ring: {up:?}");
+        (-up[0].atan2(up[1]), [body.scale[0], body.scale[1], body.scale[2]])
+    }
+
+    #[test]
+    fn a_drawn_signal_swings_rigid_on_the_snare_and_hangs_still_without_motion() {
+        for b in [0.0, 8.0, 1032.0] {
+            for k in 0..64 {
+                let x = b + f64::from(k) / 16.0;
+                let (roll, scale) = hang(Some(x));
+                assert!((roll - swing(Some(x), 4)).abs() < 1e-4, "{x}: {roll}");
+                assert_eq!(scale, hang(None).1, "a steel housing does not squash");
+            }
+        }
+        assert_eq!(hang(None).0, 0.0, "Reduce Motion leaves it hanging still");
     }
 
     #[test]
