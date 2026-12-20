@@ -125,6 +125,45 @@ fn the_nearest_grade_follows_the_scores_thresholds() {
         (6_999, true, Grade::D),
         (0, false, Grade::D),
     ] {
-        assert_eq!(grade_near(bp, fc), g, "{bp} {fc}");
+        assert_eq!(grade_near(bp, fc, 1), g, "{bp} {fc}");
+        assert_eq!(grade_near(bp, fc, 0), Grade::F, "{bp} {fc}: no stars, no clear");
     }
+}
+
+/// A newer build's label for a failed run ("F-", "X"): no stars on the
+/// row, so it reads as F however high its accuracy. Before, it read as a
+/// clear at C or better and opened Expert and the next songs.
+const FAILED: &str = "pulsefire-profile 1\n\
+    best glasswork hard 00000000000000aa 300000 8500 X 0 0 2 0 0\n";
+
+#[test]
+fn a_newer_fail_label_plays_as_a_fail_and_survives_our_save() {
+    let songs = songs();
+    let mut p = Profile::parse(FAILED).unwrap();
+    let r = hard(&p);
+    assert_eq!((r.grade, r.score, r.stars, r.plays), (Grade::F, 300_000, 0, 2), "85 % without a star is a fail");
+    assert_eq!(p.total_stars(), 0);
+    assert!(!difficulty_unlocked(&p, &songs[1], Difficulty::Expert), "a failed Hard opens no Expert");
+    let saved = p.to_text();
+    assert!(saved.contains("best glasswork hard 00000000000000aa 300000 8500 X 0 0 2 0 0"), "{saved}");
+    assert_eq!(Profile::parse(&saved).unwrap(), p);
+    assert_eq!(Profile::parse(&saved).unwrap().to_text(), saved, "a second save changes no byte");
+    // Another fail on fewer points counts a play; the label stays.
+    record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::F, 200_000, false));
+    assert_eq!((hard(&p).grade, hard(&p).plays), (Grade::F, 3));
+    assert!(p.to_text().contains(" X 0 0 3 0 0"), "{}", p.to_text());
+    // A clear on fewer points still beats the fail: ours is written.
+    record_result(&mut p, &songs, &run(1, Difficulty::Hard, Grade::C, 100_000, false));
+    assert_eq!((hard(&p).grade, hard(&p).score, hard(&p).stars), (Grade::C, 100_000, 1));
+    let saved = p.to_text();
+    assert!(!saved.contains(" X "), "{saved}");
+    let again = Profile::parse(&saved).unwrap();
+    assert_eq!((again.records, again.grades.len()), (p.records.clone(), 0));
+    // A duplicate row that brings a star changes the best: ours is written,
+    // and the next load reads the same.
+    let lifted = format!("{FAILED}best glasswork hard 00000000000000bb 100000 7100 C 0 0 1 1 0\n");
+    let p = Profile::parse(&lifted).unwrap();
+    assert_eq!((hard(&p).score, hard(&p).grade, hard(&p).stars), (100_000, Grade::C, 1), "the clear stands");
+    assert!(p.grades.is_empty());
+    assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
 }

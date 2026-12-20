@@ -740,11 +740,14 @@ fn grade_from(s: &str) -> Option<Grade> {
     [Grade::F, Grade::D, Grade::C, Grade::B, Grade::A, Grade::S, Grade::SPlus].into_iter().find(|g| g.label() == s)
 }
 
-/// The grade of a cleared run at this accuracy, the thresholds of
-/// `ScoreState::grade`: what a newer build's unknown grade label plays as.
-/// Its stars, score and the Expert unlock (Hard at C or better) stay.
-fn grade_near(acc_bp: u32, full_combo: bool) -> Grade {
+/// What a newer build's unknown grade label plays as: the grade at this
+/// accuracy, the thresholds of `ScoreState::grade`. Its stars, score and
+/// the Expert unlock (Hard at C or better) stay. A row with no stars was
+/// never cleared (every clear earns one, `stars_for`): that is a fail, F,
+/// whatever its accuracy, or it would count as a clear here.
+fn grade_near(acc_bp: u32, full_combo: bool, stars: u8) -> Grade {
     match acc_bp {
+        _ if stars == 0 => Grade::F,
         9_800.. if full_combo => Grade::SPlus,
         9_500.. => Grade::S,
         9_000.. => Grade::A,
@@ -1179,16 +1182,17 @@ impl Profile {
                     let (full_combo, no_fail) = (flag(&f, 7, &mut held), flag(&f, 8, &mut held));
                     let r = (|| {
                         let acc_bp = acc.parse::<u32>().ok()?.min(10_000);
+                        let stars = stars.parse::<u8>().ok()?.min(3);
                         Some(Record {
                             difficulty: Difficulty::from_name(diff)?,
                             chart_hash: u64::from_str_radix(hash, 16).ok()?,
                             score: score.parse().ok()?,
                             acc_bp,
-                            grade: grade_from(grade).or_else(|| theirs.map(|_| grade_near(acc_bp, full_combo)))?,
+                            grade: grade_from(grade).or_else(|| theirs.map(|_| grade_near(acc_bp, full_combo, stars)))?,
                             full_combo,
                             no_fail,
                             plays: plays.parse().ok()?,
-                            stars: stars.parse::<u8>().ok()?.min(3),
+                            stars,
                             assist: rest.first() == Some(&"1"),
                         })
                     })()
@@ -1325,7 +1329,7 @@ impl Profile {
         // (an FC from the other row): the next load must find the same.
         let records = &p.records;
         p.grades.retain(|k, (read, _)| match records.iter().find(|(id, r)| best_key(id, r.difficulty) == *k) {
-            Some((_, r)) if r.same_best(read) && r.grade == grade_near(r.acc_bp, r.full_combo) => {
+            Some((_, r)) if r.same_best(read) && r.grade == grade_near(r.acc_bp, r.full_combo, r.stars) => {
                 *read = *r;
                 true
             }
