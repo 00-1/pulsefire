@@ -29,6 +29,7 @@ mod wind;
 mod radio;
 mod parade;
 mod undertow;
+mod copper;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1565,6 +1566,12 @@ impl Song {
                     if spec.id == "undertow" && !(lift && bar_in_sec >= 8) {
                         // A pluck with the snares, against the hook, until the last drop's arp.
                         for (st, d, len, vel) in undertow::pull(bar_in_sec, fill || last_bar_of_sec, turn) {
+                            push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
+                        }
+                    }
+                    if spec.id == "copper-circuit" && !(lift && bar_in_sec >= 8) {
+                        // A pluck chanks with the claps, until the last drop's arp.
+                        for (st, d, len, vel) in copper::chank(bar_in_sec, fill || last_bar_of_sec, turn) {
                             push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
                         }
                     }
