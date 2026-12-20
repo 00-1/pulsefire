@@ -32,7 +32,7 @@ import headset_log
 PKG = "uk.home.pulsefire"
 ACTIVITY = f"{PKG}/android.app.NativeActivity"
 PORT = 4300
-LIMIT = 375  # The CI step gives it 390 s.
+LIMIT = 383  # The CI step gives it 390 s.
 LEFT, RIGHT = "/user/hand/left/input", "/user/hand/right/input"
 CRASH = re.compile(r" F DEBUG| F libc|FATAL EXCEPTION|ANR in " + re.escape(PKG) + r"|pulsefire: .*panic:|MISUSE")
 
@@ -418,6 +418,46 @@ def closed_mid_draw(log, out, headset):
     need("run pause" in text, "mid-draw: run paused and saved")
 
 
+# A translucent activity of the system's own: the game below is paused, not
+# stopped, and its window stays in sight.
+PANEL = "android.settings.panel.action.VOLUME"
+
+
+def top_activity(dump):
+    """The resumed activity in `dumpsys activity activities`, or None."""
+    m = re.search(r"topResumedActivity=ActivityRecord\{\S+ \S+ (\S+)", dump)
+    return m[1] if m else None
+
+
+def overlaid(log, headset):
+    """A system panel opens over a song (Android onPause with no XR STOPPING,
+    as a transparent activity on top). The runtime keeps the session in
+    focus, so only the activity says the player looks away: the run must
+    pause, no press may reach the game, and it must stay paused once the
+    panel goes until RESUME is pressed."""
+    log.mark()
+    under = log.at
+    r = shell(f"am start -W -a {PANEL}")
+    top = top_activity(shell("dumpsys activity activities"))
+    if not need("Status: ok" in r and top and not top.startswith(PKG), f"panel over the game: {top}"):
+        return
+    log.wait(r"run pause", "panel over the game: run paused")
+    # RESUME is the pause screen's first button: a press that got through
+    # would resume the run under the panel.
+    headset.press(f"{RIGHT}/a/click", 500)
+    time.sleep(1)
+    text = log.text(under)
+    need("run resume" not in text, "panel over the game: presses do not reach it")
+    need(not re.search(r"session \w+ -> (VISIBLE|SYNCHRONIZED|STOPPING)", text), "panel over the game: XR session left alone")
+    log.mark()
+    shell("input keyevent BACK")
+    time.sleep(1)
+    top = top_activity(shell("dumpsys activity activities"))
+    need(top and top.startswith(PKG), f"panel gone: the game on top ({top})")
+    need("run resume" not in log.text(log.at), "panel gone: still paused")
+    resume(log, headset, "panel gone")
+
+
 def install_runtime():
     """A runtime manifest where the loader looks for one that ships with the
     device. A bare file name is found among the app's own libraries."""
@@ -499,6 +539,10 @@ def self_test():
         sh.assert_called_with("am stack remove 42")
         close_task(headset)
         headset.say.assert_called_once_with("hide")
+    rows = ("  ResumedActivity: ActivityRecord{1 u0 uk.home.pulsefire/android.app.NativeActivity t5}\n"
+            "  topResumedActivity=ActivityRecord{2f u0 com.android.settings/.panel.SettingsPanelActivity t6}")
+    assert top_activity(rows) == "com.android.settings/.panel.SettingsPanelActivity"
+    assert top_activity("mResumedActivity: none") is None
     print("android_emulator.py: ok")
 
 
@@ -723,6 +767,8 @@ def play_debug(apk, out, log):
     log.wait(r"run pause", "controller lost: run paused")
     headset.say("right on")
     resume(log, headset, "controller lost")
+
+    overlaid(log, headset)
 
     log.mark()
     shell("input keyevent BACK")
