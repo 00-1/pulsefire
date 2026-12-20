@@ -127,6 +127,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has heard twins in headphones (pass F1; XS, any worker): the pair's chord now comes from the middle. If it is less clear which hands it was for, give each hand its own half of the chord at its side (`heard_at` in `quest/src/game/hit_body.rs`, `twin` in `feedback_at`).
 
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
+- [ ] After the owner has heard the hats (pass F1, **Touch**; XS, any worker): set `depth` in `audio/src/song/touch.rs`. If single strokes seem to drop out, halve it.
+- [ ] Before pushing anything that adds notes to a song's drops (everyone, cloud lanes too): run `cargo run --release -p pulsefire-sim -- layers SONG-ID`. It exits 0 even over a limit: look for a line after the table. Moth Parade has 0.2 dB left before its layers cover hits, so anything new there needs something else lowered.
 
 ## From cloud agents
 - [ ] Owner/harvester: in TASKS.md, tick off the "Redo cloud patch … docs-khKvBsKx" line, the sim lane's "§4 Who gets through … OBSTACLES LOW" line and the menus lane's "§7 Menus … pushed out past < or >" line. Also apply the tick-offs listed in [docs-20261220-0147](docs/cloud/docs-20261220-0147.md), which are now on main through this patch. ([report](docs/cloud/docs-20261220-0207.md))
