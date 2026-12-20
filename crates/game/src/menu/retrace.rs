@@ -85,7 +85,7 @@ impl FrontEnd {
             }
             self.trail.clear(self.screen);
         }
-        let next = self.layout.neighbour(f, dx, dy);
+        let next = self.onto_tabs(f, self.layout.neighbour(f, dx, dy));
         if let Some(n) = next {
             self.trail.push(Move { from: here, to: self.layout.buttons[n].act, dir: (dx, dy) });
         }

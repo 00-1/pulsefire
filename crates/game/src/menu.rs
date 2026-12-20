@@ -35,6 +35,7 @@ mod presses;
 mod edge;
 mod fill_steps;
 mod flip;
+mod tabs;
 mod recall;
 mod retrace;
 mod records;
@@ -1059,6 +1060,7 @@ impl FrontEnd {
         }
         if let Some((dx, dy)) = navigate.filter(|&(dx, dy)| !self.flip_stick(dx, dy, cmds)) {
             let next = self.stick_target(dx, dy);
+            self.follow_tabs(next, dy, cmds);
             self.bump_edge(next, (dx, dy), cmds);
             if next != self.focus {
                 self.focus = next;
@@ -2367,6 +2369,7 @@ mod tests {
     mod presses;
     mod edge;
     mod flip;
+    mod tabs;
     mod recall;
     mod retrace;
     mod replay;

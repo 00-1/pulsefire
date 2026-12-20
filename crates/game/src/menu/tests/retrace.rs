@@ -21,10 +21,17 @@ fn round_trips(d: &mut Driver, what: &str) {
     for act in acts {
         for dir in DIRS {
             let chart = (d.fe.song, d.fe.difficulty, d.fe.section);
+            let page = d.fe.settings_page;
             d.fe.focus = d.fe.layout().find(act);
             push(d, dir);
             let to = in_focus(d);
-            if d.fe.song != chart.0 {
+            if d.fe.settings_page != page {
+                // Along the settings tabs the stick opens the tab it lands
+                // on (`tabs.rs`): the way back opens the tab it started on.
+                push(d, (-dir.0, -dir.1));
+                let Act::Page(back) = act else { panic!("{what}: {act:?} along {dir:?} changed the tab") };
+                assert_eq!((in_focus(d), d.fe.settings_page), (Some(act), usize::from(back)), "{what}: {act:?} along {dir:?} went to {to:?} and did not come back");
+            } else if d.fe.song != chart.0 {
                 // Out past a song arrow the stick flips songs (`flip.rs`),
                 // not focus: put the chart back for the next push.
                 (d.fe.song, d.fe.difficulty, d.fe.section) = chart;
@@ -33,6 +40,13 @@ fn round_trips(d: &mut Driver, what: &str) {
             } else if to != Some(act) {
                 push(d, (-dir.0, -dir.1));
                 assert_eq!(in_focus(d), Some(act), "{what}: {act:?} along {dir:?} went to {to:?} and did not come back");
+            }
+            if d.fe.settings_page != page {
+                // The way back along the tabs opened another: the page the
+                // walk is on comes back for the next push.
+                d.fe.settings_page = page;
+                d.fe.dirty = true;
+                d.frame(MenuInput::default());
             }
         }
     }
