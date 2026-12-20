@@ -152,7 +152,7 @@ impl Play {
         } else {
             // A stray into the boss rings off its armour (`Boss::stray`).
             if let Some(b) = &mut self.boss {
-                b.stray(press.ray, press.frame, self.rate, t);
+                b.stray(press.ray, press.frame, self.rate);
             }
             (Sfx::Stray, 0.20, 8)
         };

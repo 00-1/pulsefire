@@ -940,7 +940,7 @@ impl Play {
             return;
         }
         let Some(b) = &mut self.boss else { return };
-        let blow = b.decided(o.target_frame, o.judgement != Judgement::Miss, t);
+        let blow = b.decided(o.target_frame, o.judgement != Judgement::Miss, o.frame);
         if blow == Blow::None {
             return;
         }
@@ -2003,7 +2003,9 @@ impl Play {
         let head = a(self.judge.arena.head);
         if let Some(b) = &self.boss {
             let lunge = if self.view.reduce_motion { 0.0 } else { b.lunge(&self.judge, frame, self.rate) };
-            b.scene(frame, self.rate, t, beat, &self.view, live, lunge, scene);
+            // The judge settles `late_grace` behind the frame it was polled to.
+            let judged = self.judge.settled().saturating_add(self.judge.windows.late_grace);
+            b.scene(frame, judged, self.rate, beat, &self.view, live, lunge, scene);
         }
         // Both eyes share the lattice. Use the viewer's current position,
         // including in WATCH, while the obstacle stays on its original path.

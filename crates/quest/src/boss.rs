@@ -27,7 +27,7 @@ const PLATES: u32 = 8;
 /// A target leaves the boss and is on its own line after this much of its
 /// approach, long before it can be hit.
 const THROWN: f32 = 0.4;
-const FLASH_SECS: f64 = 0.12;
+const FLASH_SECS: f32 = 0.12;
 /// A plate knocked off falls away and tumbles this long, so the player sees
 /// which hit broke it. It drops at `PLATE_G` m/s² and is thrown to its side.
 const FALL_SECS: f32 = 0.9;
@@ -70,16 +70,17 @@ pub struct Boss {
     left: u32,
     need: u32,
     hits: u32,
-    flash: f64,
-    /// Display-clock seconds of the half-way stagger.
-    reeled: Option<f64>,
-    /// Display-clock seconds a stray last rang off its armour.
-    rang: Option<f64>,
-    /// Display-clock seconds each plate was knocked off.
-    fell: [Option<f64>; PLATES as usize],
-    /// Display-clock seconds it was killed, or got away.
-    pub killed: Option<f64>,
-    escaped: Option<f64>,
+    /// Song frame of its last hit.
+    flash: Option<i64>,
+    /// Song frame of the half-way stagger.
+    reeled: Option<i64>,
+    /// Song frame a stray last rang off its armour.
+    rang: Option<i64>,
+    /// Song frame each plate was knocked off.
+    fell: [Option<i64>; PLATES as usize],
+    /// Song frame it was killed, or got away.
+    pub killed: Option<i64>,
+    escaped: Option<i64>,
 }
 
 /// What a decided target did to the boss.
@@ -98,7 +99,7 @@ impl Boss {
     /// For the `targets` (no mines) judged in frames `from..to`; None if there
     /// are too few to make a fight.
     pub fn new(from: i64, to: i64, targets: u32) -> Option<Boss> {
-        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: -1.0, reeled: None, rang: None, fell: [None; PLATES as usize], killed: None, escaped: None })
+        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: None, reeled: None, rang: None, fell: [None; PLATES as usize], killed: None, escaped: None })
     }
 
     /// Song frame where the rise begins, independent of the display and
@@ -108,8 +109,9 @@ impl Boss {
         pulsefire_audio::mixer::FrameEvent::boss_rise(frame, RISE_GAIN)
     }
 
-    /// The target due at `due` was hit or missed at display time `t`.
-    pub fn decided(&mut self, due: i64, hit: bool, t: f64) -> Blow {
+    /// The target due at `due` was hit or missed at song frame `t`
+    /// (the shot's, or where the miss was called).
+    pub fn decided(&mut self, due: i64, hit: bool, t: i64) -> Blow {
         if !(self.from..self.to).contains(&due) || self.left == 0 {
             return Blow::None;
         }
@@ -117,7 +119,7 @@ impl Boss {
         if hit {
             let before = self.plates();
             self.hits += 1;
-            self.flash = t;
+            self.flash = Some(t);
             for k in self.plates()..before {
                 self.fell[k as usize] = Some(t);
             }
@@ -156,59 +158,65 @@ impl Boss {
         (self.armour() * PLATES as f32).ceil() as u32
     }
 
-    /// How far it reels at display time `t`, 0..=1: all at once, then
+    /// Seconds on the song clock from frame `t0` to `clock`, none before it.
+    fn since(t0: i64, clock: i64, rate: u32) -> f32 {
+        ((clock - t0) as f32 / rate as f32).max(0.0)
+    }
+
+    /// How far it reels at song frame `clock`, 0..=1: all at once, then
     /// settling with an ease so it does not snap back.
-    fn reel(&self, t: f64) -> f32 {
+    fn reel(&self, clock: i64, rate: u32) -> f32 {
         let Some(t0) = self.reeled else { return 0.0 };
-        let s = (t - t0) as f32 / REEL_SECS;
+        let s = Self::since(t0, clock, rate) / REEL_SECS;
         if !(0.0..1.0).contains(&s) {
             return 0.0;
         }
         (1.0 - s) * (1.0 - s)
     }
 
-    /// A stray shot along `ray` at song frame `frame` and
-    /// display time `t`: if it is up, still fighting, with armour on, and the
-    /// shot passes through its plates' circle, the armour rings. True if so.
+    /// A stray shot along `ray` at song frame `frame`: if it is up, still
+    /// fighting, with armour on, and the shot passes through its plates'
+    /// circle, the armour rings. True if so.
     /// The score is untouched: it is a stray as any other.
-    pub fn stray(&mut self, ray: Ray, frame: i64, rate: u32, t: f64) -> bool {
-        if self.outcome().is_some() || self.plates() == 0 || self.risen(frame, rate, t) < 1.0 {
+    pub fn stray(&mut self, ray: Ray, frame: i64, rate: u32) -> bool {
+        if self.outcome().is_some() || self.plates() == 0 || self.risen(frame, frame, rate) < 1.0 {
             return false;
         }
         if ray_sphere(ray, v3(CENTRE[0], CENTRE[1], CENTRE[2]), SHIVER_REACH).is_none() {
             return false;
         }
-        self.rang = Some(t);
+        self.rang = Some(frame);
         true
     }
 
-    /// How hard its armour rings at display time `t`, 1 at the stray and
+    /// How hard its armour rings at song frame `clock`, 1 at the stray and
     /// falling to 0 over [`SHIVER_SECS`].
-    fn ring(&self, t: f64) -> f32 {
+    fn ring(&self, clock: i64, rate: u32) -> f32 {
         let Some(t0) = self.rang else { return 0.0 };
-        let s = (t - t0) as f32 / SHIVER_SECS;
+        let s = Self::since(t0, clock, rate) / SHIVER_SECS;
         if !(0.0..1.0).contains(&s) {
             return 0.0;
         }
         (1.0 - s) * (1.0 - s)
     }
 
-    /// How far it has turned its back at display time `t`, 0..=1: none
+    /// How far it has turned its back at song frame `clock`, 0..=1: none
     /// until it gets away, then all of it within [`TURN_SECS`], eased at
     /// both ends.
-    fn turned(&self, t: f64) -> f32 {
+    fn turned(&self, clock: i64, rate: u32) -> f32 {
         let Some(e) = self.escaped else { return 0.0 };
-        let s = ((t - e) as f32 / TURN_SECS).clamp(0.0, 1.0);
+        let s = (Self::since(e, clock, rate) / TURN_SECS).clamp(0.0, 1.0);
         s * s * (3.0 - 2.0 * s)
     }
 
-    /// How far it is up at song frame `frame`, 0..=1.
-    fn risen(&self, frame: i64, rate: u32, t: f64) -> f32 {
+    /// How far it is up at song frame `frame`, 0..=1: it rises with the
+    /// song and sinks, once it gets away, by `clock` ([`Boss::scene`]).
+    fn risen(&self, frame: i64, clock: i64, rate: u32) -> f32 {
         if self.killed.is_some() {
             return 0.0;
         }
         let up = self.rise(frame, rate);
-        let down = self.escaped.map_or(1.0, |e| 1.0 - (t - e) as f32 / RISE_SECS);
+        let down = self.escaped.map_or(1.0, |e| 1.0 - Self::since(e, clock, rate) / RISE_SECS);
         up.min(down).clamp(0.0, 1.0)
     }
 
@@ -280,10 +288,17 @@ impl Boss {
         [body, other.unwrap_or([0.9; 3])]
     }
 
-    /// Draw it at song frame `frame` and display time `t`, lunging by
-    /// `lunge` ([`Boss::lunge`]).
-    pub fn scene(&self, frame: i64, rate: u32, t: f64, beat: f64, view: &View, live: f32, lunge: f32, scene: &mut Scene) {
-        let up = self.risen(frame, rate, t);
+    /// Draw it at song frame `frame`, lunging by `lunge` ([`Boss::lunge`]),
+    /// when the judge has been polled up to frame `judged`
+    /// ([`Judge::settled`] and the late grace it waits). What the fight does to it (flash, stagger,
+    /// ring, falling plates, turn and sink) runs from the frame that set it
+    /// off to the later of the two. So a pause holds it with the targets,
+    /// WATCH shows it as it was played, and through a resume's count-in,
+    /// which goes back over beats already judged, it waits where the pause
+    /// left it instead of playing again.
+    pub fn scene(&self, frame: i64, judged: i64, rate: u32, beat: f64, view: &View, live: f32, lunge: f32, scene: &mut Scene) {
+        let clock = frame.max(judged);
+        let up = self.risen(frame, clock, rate);
         if up <= 0.0 || live <= 0.0 {
             return;
         }
@@ -296,13 +311,16 @@ impl Boss {
         };
         // Reduce Motion keeps it still: the flash, the pulse and the dimming
         // still say it.
-        let (reel, turn, lunge) = if view.reduce_motion { (0.0, 0.0, 0.0) } else { (self.reel(t), self.turned(t), lunge) };
+        let (reel, turn, lunge) = if view.reduce_motion { (0.0, 0.0, 0.0) } else { (self.reel(clock, rate), self.turned(clock, rate), lunge) };
         let pitch = LUNGE_RAD * lunge - REEL_RAD * reel;
         let mut face = if pitch != 0.0 { math::quat_axis_angle([1.0, 0.0, 0.0], pitch) } else { QUAT_ID };
         if turn > 0.0 {
             face = math::quat_mul(math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI * turn), face);
         }
-        let flash = if view.reduce_motion { 0.0 } else { (1.0 - (t - self.flash) / FLASH_SECS).clamp(0.0, 1.0) as f32 };
+        let flash = match self.flash {
+            Some(t0) if !view.reduce_motion => (1.0 - Self::since(t0, clock, rate) / FLASH_SECS).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
         let [body, trim] = Self::colours(view).map(|rgb| rgb.map(|c| c * light));
         let beat = (!view.reduce_motion).then_some(beat / 2.0);
         enemies::draw(scene, Self::species(view), &Stance {
@@ -321,11 +339,10 @@ impl Boss {
         // A stray rang off it: the plates still on it shake along their
         // circle, each against its neighbours, and their steel brightens.
         // Reduce Motion keeps only the brightening.
-        let ring = self.ring(t);
-        let shake = if view.reduce_motion || ring <= 0.0 {
-            0.0
-        } else {
-            ring * (std::f32::consts::TAU * SHIVER_HZ * (t - self.rang.unwrap_or(t)) as f32).cos()
+        let ring = self.ring(clock, rate);
+        let shake = match self.rang {
+            Some(t0) if !view.reduce_motion && ring > 0.0 => ring * (std::f32::consts::TAU * SHIVER_HZ * Self::since(t0, clock, rate)).cos(),
+            _ => 0.0,
         };
         let steel = trim.map(|c| c + (1.0 - c) * 0.5 * ring);
         for k in 0..PLATES {
@@ -333,7 +350,7 @@ impl Boss {
             // tumbling and shrinking. Reduce Motion only takes it away.
             let fall = match self.fell[k as usize] {
                 _ if k < on => 0.0,
-                Some(t0) if !view.reduce_motion && t >= t0 && ((t - t0) as f32) < FALL_SECS => (t - t0) as f32,
+                Some(t0) if !view.reduce_motion && Self::since(t0, clock, rate) < FALL_SECS => Self::since(t0, clock, rate),
                 _ => continue,
             };
             let jolt = if k < on { shake * if k % 2 == 0 { 1.0 } else { -1.0 } } else { 0.0 };
@@ -360,10 +377,16 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
+    /// The song frame `secs` after the start of a test fight (frame 1000):
+    /// what the display clock was before everything ran on the song's.
+    fn at(secs: f64) -> i64 {
+        1000 + (secs * f64::from(RATE)).round() as i64
+    }
+
     fn fight(hits: u32, misses: u32) -> (Boss, Vec<Blow>) {
         let mut b = Boss::new(1000, 2000, hits + misses).unwrap();
-        let mut out: Vec<Blow> = (0..misses).map(|_| b.decided(1500, false, 1.0)).collect();
-        out.extend((0..hits).map(|_| b.decided(1500, true, 2.0)));
+        let mut out: Vec<Blow> = (0..misses).map(|_| b.decided(1500, false, at(1.0))).collect();
+        out.extend((0..hits).map(|_| b.decided(1500, true, at(2.0))));
         (b, out)
     }
 
@@ -372,15 +395,15 @@ mod tests {
         let (b, blows) = fight(12, 8);
         assert_eq!(b.outcome(), Some(true));
         assert_eq!((blows.iter().filter(|b| **b == Blow::Killed).count(), blows.last()), (1, Some(&Blow::Killed)));
-        assert!(b.killed == Some(2.0) && b.armour() == 0.0);
+        assert!(b.killed == Some(at(2.0)) && b.armour() == 0.0);
         let (b, blows) = fight(11, 9);
         assert!(!blows.contains(&Blow::Killed) && b.killed.is_none() && b.armour() > 0.0);
         assert_eq!(b.outcome(), Some(false));
-        assert!(b.risen(2000, RATE, 2.0) == 1.0 && b.risen(2000, RATE, 2.1 + f64::from(RISE_SECS)) == 0.0, "it sinks away");
+        assert!(b.risen(at(2.0), at(2.0), RATE) == 1.0 && b.risen(at(2.1 + f64::from(RISE_SECS)), at(2.1 + f64::from(RISE_SECS)), RATE) == 0.0, "it sinks away");
         assert!(Boss::new(0, 10, 3).is_none());
         let mut b = Boss::new(1000, 2000, 9).unwrap();
         assert_eq!(b.outcome(), None, "undecided");
-        assert_eq!((b.decided(999, true, 0.0), b.decided(2000, true, 0.0), b.decided(1000, true, 0.0)), (Blow::None, Blow::None, Blow::Hit), "its own notes only");
+        assert_eq!((b.decided(999, true, 1000), b.decided(2000, true, 1000), b.decided(1000, true, 1000)), (Blow::None, Blow::None, Blow::Hit), "its own notes only");
     }
 
     #[test]
@@ -413,7 +436,7 @@ mod tests {
         let b = Boss::new(from, from + 8 * RATE as i64, 10).unwrap();
         let body = |frame| {
             let mut scene = Scene::default();
-            b.scene(frame, RATE, 0.0, 0.0, &View::default(), 1.0, 0.0, &mut scene);
+            b.scene(frame, i64::MIN, RATE, 0.0, &View::default(), 1.0, 0.0, &mut scene);
             let at = enemies::bodies(&scene).next().map(|m| [m.pos[0], m.pos[1], m.pos[2]]);
             at
         };
@@ -457,9 +480,9 @@ mod tests {
     #[test]
     fn reduced_motion_lights_the_boss_in_place_and_keeps_damage_visible() {
         let view = View { reduce_motion: true, ..View::default() };
-        let draw = |b: &Boss, frame, t| {
+        let draw = |b: &Boss, frame, beat| {
             let mut scene = Scene::default();
-            b.scene(frame, RATE, t, t * 2.0, &view, 1.0, 0.0, &mut scene);
+            b.scene(frame, i64::MIN, RATE, beat, &view, 1.0, 0.0, &mut scene);
             let body = *enemies::bodies(&scene).next().unwrap();
             (body, scene.lists[MeshId::Cube as usize].clone())
         };
@@ -467,7 +490,7 @@ mod tests {
         let (full, plates) = draw(&b, 0, 0.0);
         assert_eq!(full.pos[..3], CENTRE);
         let half = (RISE_SECS * RATE as f32 / 2.0) as i64;
-        let (rising, early) = draw(&b, -half, -0.9);
+        let (rising, early) = draw(&b, -half, -1.8);
         assert_eq!(rising.pos[..3], CENTRE);
         assert_eq!(rising.color[0], full.color[0] * 0.5);
         assert_eq!(early.len(), plates.len());
@@ -475,12 +498,12 @@ mod tests {
             assert_eq!((a.pos, a.rot), (b.pos, b.rot));
             assert_eq!(a.color[0], b.color[0] * 0.5);
         }
-        b.decided(0, true, 0.1);
-        let (hit, remaining) = draw(&b, 500, 0.1);
+        b.decided(0, true, 500);
+        let (hit, remaining) = draw(&b, 500, 0.0);
         assert_eq!(hit.color, full.color);
         assert_eq!(remaining.len(), plates.len() - 1);
         let (escaped, _) = fight(1, 9);
-        let (leaving, _) = draw(&escaped, 2000, 2.9);
+        let (leaving, _) = draw(&escaped, at(2.9), 5.8);
         assert_eq!(leaving.pos[..3], CENTRE);
         assert_eq!(leaving.color, rising.color);
     }
@@ -489,7 +512,7 @@ mod tests {
     fn a_knocked_off_plate_falls_away_tumbling_and_is_gone_in_under_a_second() {
         let plates = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(1500, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
+            b.scene(at(t), i64::MIN, RATE, 4.0, view, 1.0, 0.0, &mut s);
             s.lists[MeshId::Cube as usize].clone()
         };
         let view = View::default();
@@ -497,21 +520,21 @@ mod tests {
         let mut b = Boss::new(1000, 2000, 13).unwrap();
         let whole = plates(&b, 1.0, &view);
         assert_eq!(whole.len(), PLATES as usize);
-        assert_eq!(b.decided(1500, false, 1.0), Blow::None);
+        assert_eq!(b.decided(1500, false, at(1.0)), Blow::None);
         assert_eq!(plates(&b, 1.0, &view).len(), PLATES as usize, "a miss knocks nothing off");
-        assert_eq!(b.decided(1500, true, 1.0), Blow::Hit);
+        assert_eq!(b.decided(1500, true, at(1.0)), Blow::Hit);
         assert_eq!(b.plates(), PLATES - 1);
         // The plate that came off is the last one, still in its place as it breaks.
         let k = PLATES as usize - 1;
-        let at = |t| plates(&b, t, &view);
-        assert_eq!(at(1.0)[k].pos, whole[k].pos);
-        let mid = at(1.0 + f64::from(FALL_SECS) / 2.0);
+        let when = |t| plates(&b, t, &view);
+        assert_eq!(when(1.0)[k].pos, whole[k].pos);
+        let mid = when(1.0 + f64::from(FALL_SECS) / 2.0);
         assert_eq!(mid.len(), PLATES as usize);
         assert_eq!(mid[..k].iter().map(|c| c.pos).collect::<Vec<_>>(), whole[..k].iter().map(|c| c.pos).collect::<Vec<_>>(), "the rest stay on");
         assert!(mid[k].pos[1] < whole[k].pos[1] - 1.0, "it drops: {:?}", mid[k].pos);
         assert_ne!(mid[k].rot, whole[k].rot, "it tumbles");
         assert!(mid[k].scale[0] < whole[k].scale[0], "it shrinks away");
-        assert_eq!(at(1.0 + f64::from(FALL_SECS)).len(), k, "and is gone");
+        assert_eq!(when(1.0 + f64::from(FALL_SECS)).len(), k, "and is gone");
         assert_eq!(plates(&b, 1.5, &View { reduce_motion: true, ..View::default() }).len(), k, "Reduce Motion only takes it away");
     }
 
@@ -519,7 +542,7 @@ mod tests {
     fn when_it_gets_away_it_turns_its_back_as_it_sinks() {
         let body = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(2000, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
+            b.scene(at(t), i64::MIN, RATE, 4.0, view, 1.0, 0.0, &mut s);
             let first = *enemies::bodies(&s).next().unwrap();
             first
         };
@@ -528,7 +551,7 @@ mod tests {
         // Ten targets, six hits to burst it: five and five lets it go at 2.0.
         let mut b = Boss::new(1000, 2000, 10).unwrap();
         for k in 0..10 {
-            b.decided(1500, k % 2 == 0, if k == 9 { 2.0 } else { 1.0 });
+            b.decided(1500, k % 2 == 0, at(if k == 9 { 2.0 } else { 1.0 }));
         }
         assert_eq!(b.outcome(), Some(false));
         let fresh = Boss::new(1000, 2000, 10).unwrap();
@@ -542,7 +565,7 @@ mod tests {
         assert!(away.pos[1] < CENTRE[1] && away.pos[1] > CENTRE[1] - SIZE, "turned while still in sight: {:?}", away.pos);
         // A boss that bursts never turns, and Reduce Motion only dims it.
         let (dead, _) = fight(20, 0);
-        assert_eq!(dead.turned(9.0), 0.0);
+        assert_eq!(dead.turned(at(9.0), RATE), 0.0);
         let calm = View { reduce_motion: true, ..View::default() };
         assert_eq!(body(&b, 2.0 + f64::from(TURN_SECS), &calm).rot, QUAT_ID);
     }
@@ -576,7 +599,7 @@ mod tests {
         // targets still leave from there.
         let body = |lunge: f32, view: &View| {
             let mut s = Scene::default();
-            b.scene(first, RATE, 0.0, 4.0, view, 1.0, lunge, &mut s);
+            b.scene(first, i64::MIN, RATE, 4.0, view, 1.0, lunge, &mut s);
             let body = *enemies::bodies(&s).next().unwrap();
             body
         };
@@ -616,7 +639,7 @@ mod tests {
         // A boss that burst throws nothing more, and targets outside its
         // fight are not its throws.
         let mut dead = b;
-        dead.killed = Some(0.0);
+        dead.killed = Some(0);
         assert_eq!(dead.lunge(judge, first + secs(LUNGE_SECS / 4.0), RATE), 0.0);
         let later = Boss::new(targets[8].frame, targets[11].frame + 1, 6).unwrap();
         assert_eq!(later.lunge(judge, first + secs(LUNGE_SECS / 4.0), RATE), 0.0);
@@ -626,15 +649,15 @@ mod tests {
     fn it_shows_its_armour_and_is_gone_when_dead() {
         let (dead, _) = fight(20, 0);
         let view = View::default();
-        let draw = |b: &Boss, frame: i64, t: f64| {
+        let draw = |b: &Boss, frame: i64| {
             let mut s = Scene::default();
-            b.scene(frame, RATE, t, 4.0, &view, 1.0, 0.0, &mut s);
+            b.scene(frame, i64::MIN, RATE, 4.0, &view, 1.0, 0.0, &mut s);
             (enemies::bodies(&s).count(), s.lists[MeshId::Cube as usize].len())
         };
         let fresh = Boss::new(1000, 2000, 10).unwrap();
-        assert_eq!(draw(&fresh, 1000, 0.0), (1, PLATES as usize));
-        assert_eq!(draw(&fresh, 1000 - 2 * i64::from(RATE), 0.0), (0, 0), "not yet");
-        assert_eq!(draw(&dead, 1500, 2.5), (0, 0));
+        assert_eq!(draw(&fresh, 1000), (1, PLATES as usize));
+        assert_eq!(draw(&fresh, 1000 - 2 * i64::from(RATE)), (0, 0), "not yet");
+        assert_eq!(draw(&dead, at(2.5)), (0, 0));
         let [body, trim] = Boss::colours(&view);
         assert_ne!(body, trim);
     }
@@ -643,7 +666,7 @@ mod tests {
     fn the_hit_that_brings_it_half_way_makes_it_reel_back_and_settle() {
         let body = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(1500, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
+            b.scene(at(t), i64::MIN, RATE, 4.0, view, 1.0, 0.0, &mut s);
             let body = *enemies::bodies(&s).next().unwrap();
             (body, s.lists[MeshId::Cube as usize].clone())
         };
@@ -651,12 +674,12 @@ mod tests {
         // Ten targets, six hits to burst it: the third is half way.
         let mut b = Boss::new(1000, 2000, 10).unwrap();
         let (still, _) = body(&b, 1.0, &view);
-        assert_eq!(b.decided(1500, false, 1.0), Blow::None, "a miss never staggers it");
-        let blows: Vec<Blow> = (0..6).map(|_| b.decided(1500, true, 2.0)).collect();
+        assert_eq!(b.decided(1500, false, at(1.0)), Blow::None, "a miss never staggers it");
+        let blows: Vec<Blow> = (0..6).map(|_| b.decided(1500, true, at(2.0))).collect();
         assert_eq!(blows, [Blow::Hit, Blow::Hit, Blow::Staggered, Blow::Hit, Blow::Hit, Blow::Hit], "once only");
         let mut b = Boss::new(1000, 2000, 10).unwrap();
         for _ in 0..3 {
-            b.decided(1500, true, 2.0);
+            b.decided(1500, true, at(2.0));
         }
         // At once it rears back, top away from the player, on its own centre.
         let lean = |m: &crate::game::Instance| math::quat_rotate(m.rot, [0.0, 1.0, 0.0])[2];
@@ -679,22 +702,22 @@ mod tests {
     fn a_stray_into_it_rings_off_its_armour_and_wears_nothing_down() {
         let plates = |b: &Boss, t: f64, view: &View| {
             let mut s = Scene::default();
-            b.scene(1500, RATE, t, 4.0, view, 1.0, 0.0, &mut s);
+            b.scene(at(t), i64::MIN, RATE, 4.0, view, 1.0, 0.0, &mut s);
             s.lists[MeshId::Cube as usize].clone()
         };
         let view = View::default();
         let head = v3(0.0, 1.6, 0.0);
-        let at = |p: [f32; 3]| Ray { origin: head, dir: v3(p[0], p[1] - 1.6, p[2]) };
+        let to = |p: [f32; 3]| Ray { origin: head, dir: v3(p[0], p[1] - 1.6, p[2]) };
         let mut b = Boss::new(1000, 2000, 10).unwrap();
         let still = plates(&b, 1.0, &view);
         let armour = b.armour();
         // Wide of it, behind the player, or before it has risen: nothing.
-        assert!(!b.stray(at([20.0, 1.6, -27.0]), 1500, RATE, 1.0), "wide of it");
-        assert!(!b.stray(Ray { origin: head, dir: v3(0.0, 0.0, 1.0) }, 1500, RATE, 1.0), "behind the player");
-        assert!(!b.stray(at(CENTRE), 0, RATE, 1.0), "still rising");
+        assert!(!b.stray(to([20.0, 1.6, -27.0]), at(1.0), RATE), "wide of it");
+        assert!(!b.stray(Ray { origin: head, dir: v3(0.0, 0.0, 1.0) }, at(1.0), RATE), "behind the player");
+        assert!(!b.stray(to(CENTRE), 0, RATE), "still rising");
         assert_eq!(plates(&b, 1.0, &view), still);
         // Through its plates' circle, off its middle: the armour rings.
-        assert!(b.stray(at([CENTRE[0] + SIZE, CENTRE[1], CENTRE[2]]), 1500, RATE, 1.0));
+        assert!(b.stray(to([CENTRE[0] + SIZE, CENTRE[1], CENTRE[2]]), at(1.0), RATE));
         assert_eq!(b.armour(), armour, "a stray wears nothing down");
         let rung = plates(&b, 1.0, &view);
         assert_eq!(rung.len(), still.len(), "no plate comes off");
@@ -716,8 +739,83 @@ mod tests {
         }
         // Once the fight is decided strays ring nothing.
         let (mut dead, _) = fight(20, 0);
-        assert!(!dead.stray(at(CENTRE), 1500, RATE, 3.0));
+        assert!(!dead.stray(to(CENTRE), at(3.0), RATE));
         let (mut gone, _) = fight(1, 9);
-        assert!(!gone.stray(at(CENTRE), 1500, RATE, 2.0));
+        assert!(!gone.stray(to(CENTRE), at(2.0), RATE));
+    }
+
+    /// A pause stops the drawn frame and the judge while the display clock
+    /// runs on: the stagger holds with the targets. The resume's count-in
+    /// goes back over judged beats, and there it waits as the pause left
+    /// it; once play passes that point it settles as before.
+    #[test]
+    fn a_pause_holds_its_stagger_and_the_count_in_does_not_play_it_again() {
+        use crate::game::{HandPose, Play};
+        use pulsefire_core::chart::Hand;
+        let mut src = String::from("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 120.0\n");
+        for k in 0..10 {
+            src += &format!("tap {} {} any d2\n", 4800 + 480 * k, 1 + k);
+        }
+        let chart = pulsefire_core::chart::Chart::parse(&src).unwrap();
+        let head = [0.0, 1.6, 0.0];
+        let secs = |s: f32| (s * RATE as f32) as i64;
+        let fight = || {
+            let mut play = Play::new(&chart, RATE, head);
+            let t = play.judge.targets();
+            play.set_boss([t[0].frame, t[9].frame + 1]);
+            play
+        };
+        // Ten targets, six hits to burst it: the third hit staggers it.
+        let (mut play, mut still) = (fight(), fight());
+        let targets = play.judge.targets().to_vec();
+        let mut cues = Vec::new();
+        for tg in &targets[..3] {
+            let p = play.judge.position(tg, tg.frame);
+            let rot = math::quat_look([p.x - head[0], p.y - head[1], p.z - head[2]]);
+            play.shoot(tg.frame, Hand::Right, HandPose { pos: head, rot, valid: true }, 1.0, &mut cues);
+            play.update(tg.frame, 1.0, &mut cues);
+        }
+        assert!(cues.iter().any(|c| matches!(c, crate::game::Cue::Sfx(s) if s.variant == pulsefire_audio::synth::Sfx::BIG_CLANG)), "it staggered");
+        // Its pitch about its centre, less the unhurt boss's: the lunge is
+        // the same in both, so what is left is the stagger.
+        let pitch = |p: &Play, frame: i64, t: f64| {
+            let mut s = Scene::default();
+            p.build_scene(frame, t, 4.0, &[HandPose::default(); 2], &mut s);
+            let giant = *enemies::bodies(&s).find(|m| m.scale[2] == SIZE).expect("the boss is up");
+            2.0 * giant.rot[0].atan2(giant.rot[3])
+        };
+        let reel = |play: &Play, still: &Play, frame: i64, t: f64| pitch(play, frame, t) - pitch(still, frame, t);
+        // Paused half way through its stagger.
+        let paused = targets[2].frame + secs(REEL_SECS / 2.0);
+        play.update(paused, 1.2, &mut cues);
+        still.update(paused, 1.2, &mut Vec::new());
+        let held = reel(&play, &still, paused, 1.2);
+        assert!(held < -0.05 && held > -REEL_RAD, "rearing back, part way: {held}");
+        assert_eq!(reel(&play, &still, paused, 31.2), held, "thirty seconds paused hold it");
+        // The count-in starts four beats back and plays up to the pause.
+        for back in [secs(2.0), secs(1.0), secs(0.1)] {
+            assert!((reel(&play, &still, paused - back, 32.0) - held).abs() < 1e-4, "{back} frames back it waits as the pause left it");
+        }
+        // Past the pause it goes on settling and is upright in time.
+        let after = paused + secs(REEL_SECS / 2.0) + 1;
+        play.update(after, 33.0, &mut cues);
+        still.update(after, 33.0, &mut Vec::new());
+        let settled = reel(&play, &still, after, 33.0);
+        assert!(settled.abs() < 1e-5, "upright again: {settled}");
+
+        // Its knocked-off plates do the same: a plate half way down at the
+        // pause is half way down through the count-in, not back on.
+        let plates = |b: &Boss, frame: i64, judged: i64| {
+            let mut s = Scene::default();
+            b.scene(frame, judged, RATE, 4.0, &View::default(), 1.0, 0.0, &mut s);
+            s.lists[MeshId::Cube as usize].clone()
+        };
+        let mut b = Boss::new(0, i64::MAX, 13).unwrap();
+        b.decided(1, true, at(5.0));
+        let paused = at(5.0) + secs(FALL_SECS / 2.0);
+        let falling = plates(&b, paused, paused);
+        assert_eq!(falling.len(), PLATES as usize);
+        assert_eq!(plates(&b, paused - secs(2.0), paused), falling);
+        assert_eq!(plates(&b, paused + secs(FALL_SECS / 2.0) + 1, paused).len(), PLATES as usize - 1, "and then gone");
     }
 }
