@@ -130,6 +130,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Docs lane: in GAME_DESIGN §5, under bursts, add: "A burst that would open beside a shot its hand fired under 0.3 s before goes to the other hand, mirrored, when that hand has rested and can reach it." ([report](docs/cloud/charts-20261220-0106.md))
 - [ ] Owner by ear (pass F1): does Salt Radio's drop beacon read as a beacon above the hook, or as clutter? Change the velocities in `BEACON` (`audio/src/song/radio.rs`), or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0135.md))
 - [ ] Owner/harvester: close the TASKS line "Redo cloud patch "Escape: a fleeing creature follows the song clock…" (lane enemies2)" once this lands. ([report](docs/cloud/enemies2-20261220-0117.md))
 - [ ] docs lane: GAME_DESIGN §2, Mine row: "shot, its X blows apart from the thorns as drawn, bristling and all (`debris/blast.rs`)". ([report](docs/cloud/enemies1-20261220-0117.md))
