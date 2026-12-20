@@ -134,7 +134,7 @@ impl Calibration {
     pub fn ring(&self) -> Option<(f32, bool)> {
         let Step::Sync { visual, playing: true } = self.step else { return None };
         let period = click_period(self.rate);
-        let since = drawn_frame(self.display?, ms_to_frames(visual as f32, self.rate)) - self.first_frame();
+        let since = drawn_frame(self.display?, ms_to_frames(visual as f32, self.rate)).saturating_sub(self.first_frame());
         // One ring before the first click, none after the last.
         if since < -period || since >= SYNC_CLICKS as i64 * period {
             return None;
@@ -262,6 +262,22 @@ mod tests {
             assert_eq!(at(first + 201 * period), None);
             c.frame(Some(first + 200 * period), None);
             assert!(c.sync_over() && c.ring().is_none());
+        }
+    }
+
+    #[test]
+    fn a_garbage_display_stamp_shows_no_ring() {
+        // The clock pins a garbage stamp to an end of i64; with any offset
+        // the ring is simply not drawn, and a good stamp brings it back.
+        for visual in [-250, -1, 0, 1, 250] {
+            let mut c = Calibration::new(RATE);
+            let CalCommand::Start { first, .. } = c.start_sync(visual) else { panic!() };
+            for wild in [i64::MIN, i64::MIN + 1, i64::MAX - 1, i64::MAX] {
+                c.frame(Some(0), Some(wild));
+                assert_eq!(c.ring(), None, "visual {visual}, display {wild}");
+            }
+            c.frame(Some(0), Some(first - ms_to_frames(visual as f32, RATE)));
+            assert_eq!(c.ring(), Some((0.0, true)), "visual {visual}");
         }
     }
 }

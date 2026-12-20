@@ -156,8 +156,11 @@ pub fn click_period(rate: u32) -> i64 {
 /// report, the picture is seen `d` late, when the song heard is `a` behind
 /// the clock, so it must show `display + d - a`: the offset is `d - a`.
 /// Negative on Bluetooth, whose sound comes late.
+///
+/// Saturates: the clock pins a garbage display stamp to either end of `i64`,
+/// and such a picture must stay at that end rather than wrap to the other.
 pub fn drawn_frame(display: i64, visual_offset: i64) -> i64 {
-    display + visual_offset
+    display.saturating_add(visual_offset)
 }
 
 /// Thumbstick fine adjustment in 2 ms steps, clamped.
