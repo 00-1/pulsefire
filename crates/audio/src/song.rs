@@ -1394,11 +1394,11 @@ impl Song {
                     push(t0, Instr::Riser, 0, 0.9, 2 * BAR, sec, 0);
                 }
                 if sec == Drop && bar_in_sec == 0 {
-                    push(t0, Instr::SubDrop, 0, if spec.tutorial { 1.0 } else { 1.3 }, BAR, sec, 0);
+                    push(t0, Instr::SubDrop, 0, 1.0, BAR, sec, 0);
                 }
                 // A long drop lands a second time half way.
                 if sec == Drop && bar_in_sec > 0 && bar_in_sec % 8 == 0 && !spec.tutorial {
-                    push(t0, Instr::SubDrop, 0, 0.8, BAR, sec, 0);
+                    push(t0, Instr::SubDrop, 0, 0.7, BAR, sec, 0);
                 }
                 if sec == Build {
                     if bar_in_sec >= sec_len / 2 && !last_bar_of_sec {
