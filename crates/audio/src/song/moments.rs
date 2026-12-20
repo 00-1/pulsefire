@@ -177,14 +177,17 @@ impl Moment {
     /// Easy's taps: of the moment's shots, each two beats or more after the
     /// last and before the drop. A shot a beat after the last tap is its
     /// second hit, so the figure still ends where the music does. A twin's
-    /// halves meet between them and a run's shots are where its pips are.
-    /// The figure is drawn at half size round the middle of Easy's rows, so a
-    /// hand reaches each tap in time.
+    /// halves meet between them and a run's shots are where its pips are; a
+    /// run Easy shoots only once is shot where it ends, so a petal or a
+    /// climb still points its way. The figure is drawn at half size round the
+    /// middle of Easy's rows, so a hand reaches each tap in time.
     fn easy(&self, t0: u64) -> Vec<Note> {
-        let shots: Vec<(u8, f32, f32)> = self
+        // (16th, column, row, cue) of every shot.
+        let shots: Vec<(u8, f32, f32, usize)> = self
             .cues
             .iter()
-            .flat_map(|c| {
+            .enumerate()
+            .flat_map(|(i, c)| {
                 let (more, step, (dc, dr)) = match c.act {
                     Act::Burst(more, step, way) => (more, step, way),
                     _ => (0, 0, (0.0, 0.0)),
@@ -193,21 +196,33 @@ impl Moment {
                     Act::Twin(col2, row2) => ((f32::from(c.col) + f32::from(col2)) / 2.0, (c.row + row2) / 2.0),
                     _ => (f32::from(c.col), c.row),
                 };
-                (0..=more).map(move |k| (c.at + k * step, col + f32::from(k) * dc, row + f32::from(k) * dr))
+                (0..=more).map(move |k| (c.at + k * step, col + f32::from(k) * dc, row + f32::from(k) * dr, i))
             })
             .collect();
-        let mut taps: Vec<(u8, Note)> = Vec::new();
-        for &(at, col, row) in &shots {
-            if taps.last().is_none_or(|&(t, _)| at >= t + EASY_GAP) && u64::from(at + EASY_GAP) * S16 <= SPAN {
-                taps.push((at, easy(at, col, row, t0)));
+        let mut taps: Vec<(u8, f32, f32, usize)> = Vec::new();
+        for &(at, col, row, i) in &shots {
+            if taps.last().is_none_or(|t| at >= t.0 + EASY_GAP) && u64::from(at + EASY_GAP) * S16 <= SPAN {
+                taps.push((at, col, row, i));
             }
         }
-        if let Some((at, last)) = taps.last_mut() {
-            if shots.iter().any(|s| s.0 == *at + 4) {
+        let once = |i: usize| taps.iter().filter(|t| t.3 == i).count() == 1;
+        let mut notes: Vec<Note> = taps
+            .iter()
+            .map(|&(at, col, row, i)| match self.cues[i].act {
+                Act::Burst(more, _, (dc, dr)) if once(i) => {
+                    let c = &self.cues[i];
+                    let k = f32::from(more);
+                    easy(at, f32::from(c.col) + k * dc, c.row + k * dr, t0)
+                }
+                _ => easy(at, col, row, t0),
+            })
+            .collect();
+        if let (Some(t), Some(last)) = (taps.last(), notes.last_mut()) {
+            if shots.iter().any(|s| s.0 == t.0 + 4) {
                 last.shape = Shape::Armour { n: 1, step: BEAT };
             }
         }
-        taps.into_iter().map(|(_, n)| n).collect()
+        notes
     }
 }
 
@@ -274,5 +289,20 @@ mod tests {
         let n = RUN.easy(0)[1];
         assert_eq!(n.shape, Shape::Armour { n: 1, step: BEAT });
         assert_eq!(TAPS.easy(0)[1].shape, Shape::Tap);
+    }
+
+    /// A run Easy shoots once is shot where it ends: Static Bloom's four
+    /// petals open to four sides instead of four taps on the centre.
+    #[test]
+    fn easy_shoots_a_lone_run_at_its_tip() {
+        const PETAL: Moment = solo(&[run(0, (3, 2.5), 3, 2, (-1.0, 0.5))]);
+        let taps = |m: Moment| m.easy(0).iter().map(|n| (n.tick / S16, n.col, n.row)).collect::<Vec<_>>();
+        // Head's time, tip's place (column 0, row 4) at half size.
+        assert_eq!(taps(PETAL), [(0, 2, 3.0)]);
+        // A run Easy shoots more than once keeps each pip where it is.
+        const LONG: Moment = solo(&[run(0, (0, 1.0), 12, 1, (0.5, 0.5))]);
+        assert_eq!(taps(LONG), [(0, 2, 1.5), (8, 4, 3.0)]);
+        let bloom = taps(STATIC_BLOOM);
+        assert_eq!(bloom, [(0, 2, 2.5), (8, 4, 2.5), (16, 3, 3.0), (24, 3, 2.0)]);
     }
 }
