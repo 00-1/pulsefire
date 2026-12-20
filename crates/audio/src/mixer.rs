@@ -347,7 +347,7 @@ impl FrameEvent {
     /// SFX bus and wait until the callback containing their first sample.
     fn scheduled_sfx(self) -> Option<Sfx> {
         match self.patch {
-            Patch::Sfx(s @ (Sfx::Obstacle(_) | Sfx::BossRise | Sfx::Gunship(_))) => Some(s),
+            Patch::Sfx(s @ (Sfx::Obstacle(_) | Sfx::BossRise | Sfx::Gunship(_) | Sfx::Rush)) => Some(s),
             _ => None,
         }
     }
@@ -1251,7 +1251,7 @@ impl Mixer {
                 // These deterministic cues need no random seed. Leave
                 // the serial used for instrument timbres unchanged.
                 self.sfx[slot].start(e.patch, e.freq, e.vel * self.sfx_gain, e.gate, e.pan, e.var, self.serial);
-                if !matches!(sfx, Sfx::BossRise | Sfx::Gunship(_)) {
+                if !matches!(sfx, Sfx::BossRise | Sfx::Gunship(_) | Sfx::Rush) {
                     self.sfx[slot].cap_len(self.sfx_tail);
                 }
             }
