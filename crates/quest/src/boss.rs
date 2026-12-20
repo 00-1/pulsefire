@@ -319,9 +319,9 @@ impl Boss {
         if turn > 0.0 {
             face = math::quat_mul(math::quat_axis_angle([0.0, 1.0, 0.0], std::f32::consts::PI * turn), face);
         }
-        let flash = match self.flash {
-            Some(t0) if !view.reduce_motion => (1.0 - Self::since(t0, clock, rate) / FLASH_SECS).clamp(0.0, 1.0),
-            _ => 0.0,
+        let (whiten, flash) = match self.flash {
+            Some(t0) if !view.reduce_motion => flash_tones(Self::since(t0, clock, rate) / FLASH_SECS),
+            _ => (0.0, 0.0),
         };
         let [body, trim] = Self::colours(view).map(|rgb| rgb.map(|c| c * light));
         let beat = (!view.reduce_motion).then_some(beat / 2.0);
@@ -329,7 +329,7 @@ impl Boss {
             pos,
             face,
             size: SIZE * live,
-            body: body.map(|v| v + (1.0 - v) * 0.6 * flash),
+            body: body.map(|v| v + (1.0 - v) * 0.6 * whiten),
             trim,
             glow: 0.35 + 0.65 * flash,
             beat,
@@ -346,7 +346,6 @@ impl Boss {
             Some(t0) if !view.reduce_motion && ring > 0.0 => ring * (std::f32::consts::TAU * SHIVER_HZ * Self::since(t0, clock, rate)).cos(),
             _ => 0.0,
         };
-        let steel = trim.map(|c| c + (1.0 - c) * 0.5 * ring);
         for k in 0..PLATES {
             // A knocked-off plate is thrown out from its place and drops,
             // tumbling and shrinking. Reduce Motion only takes it away.
@@ -365,11 +364,41 @@ impl Boss {
             if fall > 0.0 {
                 rot = math::quat_mul(rot, math::quat_axis_angle([1.0, 0.0, 0.0], 0.6 * PLATE_SPIN * fall));
             }
-            let shrink = 1.0 - (fall / FALL_SECS).powi(2);
-            let rgb = if k < on { steel } else { trim };
-            scene.push(MeshId::Cube, at, [2.2 * live * shrink, 0.9 * live * shrink, 0.5 * shrink], rot, [rgb[0], rgb[1], rgb[2], 0.5]);
+            let gone = (fall / FALL_SECS).powi(2);
+            let shrink = 1.0 - gone;
+            let (rgb, glow) = if k < on {
+                let r = rung_tone(k, ring);
+                (trim.map(|c| c + (1.0 - c) * 0.5 * r), PLATE_GLOW)
+            } else {
+                (trim, PLATE_GLOW * crate::torn_tone::glow(k as usize, gone))
+            };
+            scene.push(MeshId::Cube, at, [2.2 * live * shrink, 0.9 * live * shrink, 0.5 * shrink], rot, [rgb[0], rgb[1], rgb[2], glow]);
         }
     }
+}
+
+/// Glow of a plate on it.
+const PLATE_GLOW: f32 = 0.5;
+
+/// Whitening of its body and rise of its glow, each 0..=1, at `k` of a hit's
+/// flash (0 on the hit, 1 at its end). Both go out in the flat shares of
+/// `torn_tone` (docs/LOOK.md) instead of smoothly: the whitening steps a
+/// dither ahead of the glow, so for half of every step the giant shows two
+/// neighbouring tones, never a gradient. A pure function of the song clock:
+/// both eyes and every refresh rate see the same.
+fn flash_tones(k: f32) -> (f32, f32) {
+    (crate::torn_tone::glow(1, k), crate::torn_tone::glow(0, k))
+}
+
+/// Share of the ringing brightness that plate `plate` shows when its armour
+/// rings at `ring` (1 at the stray, falling to 0): flat steps of
+/// `torn_tone`, odd plates a dither ahead of even ones, so the circle reads
+/// as a checker of two tones while it settles.
+fn rung_tone(plate: u32, ring: f32) -> f32 {
+    if ring <= 0.0 {
+        return 0.0;
+    }
+    crate::torn_tone::glow(plate as usize, 1.0 - ring)
 }
 
 #[cfg(test)]
@@ -824,5 +853,80 @@ mod tests {
         assert_eq!(falling.len(), PLATES as usize);
         assert_eq!(plates(&b, paused - secs(2.0), paused), falling);
         assert_eq!(plates(&b, paused + secs(FALL_SECS / 2.0) + 1, paused).len(), PLATES as usize - 1, "and then gone");
+    }
+    /// The hit flash, the ringing steel and a knocked-off plate's glow go
+    /// out in flat dithered tone steps, as `scene` draws them every 1 ms.
+    #[test]
+    fn its_flash_ring_and_fallen_plates_go_out_in_dithered_tone_steps() {
+        let shares = [0.0, 0.25, 0.5, 0.75, 1.0];
+        // The share a drawn value stands for, if it is one of the flat ones.
+        let snap = |v: f32| shares.into_iter().find(|s| (v - s).abs() < 1e-4);
+        let flat = |v: f32| snap(v).is_some();
+        let view = View::default();
+        let draw = |b: &Boss, t: f64| {
+            let mut s = Scene::default();
+            b.scene(at(t), i64::MIN, RATE, 4.0, &view, 1.0, 0.0, &mut s);
+            s
+        };
+        let [base, trim] = Boss::colours(&view);
+        // The channel of each colour with the most room to brighten.
+        let room = |c: [f32; 3]| (0..3).min_by(|&i, &j| c[i].total_cmp(&c[j])).unwrap();
+        let (bc, ch) = (room(base), room(trim));
+
+        // The flash: whitening a dither ahead of the glow.
+        let mut b = Boss::new(1000, 2000, 13).unwrap();
+        b.decided(1500, true, at(1.0));
+        let (mut seen, mut split, mut last) = (Vec::new(), 0, (2.0f32, 2.0f32));
+        for ms in 0..=150 {
+            let t = 1.0 + f64::from(ms) / 1000.0;
+            let s = draw(&b, t);
+            let body = *enemies::bodies(&s).next().unwrap();
+            let whiten = (body.color[bc] - base[bc]) / ((1.0 - base[bc]) * 0.6);
+            let glow = (body.color[3] - 0.35) / 0.65;
+            let (Some(whiten), Some(glow)) = (snap(whiten), snap(glow)) else { panic!("{ms} ms: {whiten} {glow}") };
+            assert!(whiten <= glow && glow - whiten <= 0.25 + 1e-5, "{ms} ms: whitening steps first, one tone at most");
+            assert!(whiten <= last.0 && glow <= last.1, "{ms} ms: never brightens");
+            let old = (1.0 - ms as f32 / 1000.0 / FLASH_SECS).max(0.0);
+            assert!((glow - old).abs() <= 0.19 && (whiten - old).abs() <= 0.19, "{ms} ms near the old fade {old}");
+            split += usize::from(whiten != glow);
+            if seen.last() != Some(&glow) {
+                seen.push(glow);
+            }
+            last = (whiten, glow);
+        }
+        assert_eq!(seen, [1.0, 0.75, 0.5, 0.25, 0.0], "each tone once, in order");
+        assert!(split > 40, "two tones side by side for a good share of the flash: {split}");
+
+        // The ring: plates a dither apart, flat shares of the brightening.
+        let mut b = Boss::new(1000, 2000, 10).unwrap();
+        let head = v3(0.0, 1.6, 0.0);
+        assert!(b.stray(Ray { origin: head, dir: v3(SIZE, CENTRE[1] - 1.6, CENTRE[2]) }, at(1.0), RATE));
+        let mut checker = 0;
+        for ms in 0..300 {
+            let s = draw(&b, 1.0 + f64::from(ms) / 1000.0);
+            let p = &s.lists[MeshId::Cube as usize];
+            let r: Vec<f32> = p.iter().map(|c| (c.color[ch] - trim[ch]) / ((1.0 - trim[ch]) * 0.5)).collect();
+            assert!(r.iter().all(|v| flat(*v)), "{ms} ms: {r:?}");
+            let r: Vec<f32> = r.into_iter().filter_map(snap).collect();
+            assert!(r.windows(2).all(|w| (w[0] - w[1]).abs() <= 0.25 + 1e-5), "{ms} ms: neighbours one tone apart at most");
+            assert!(r.chunks(2).all(|w| w[1] <= w[0]), "{ms} ms: odd plates step first");
+            checker += usize::from(r[0] != r[1]);
+        }
+        assert!(checker > 60, "a checker while it settles: {checker}");
+
+        // A knocked-off plate's glow: full as it breaks, flat shares down.
+        let mut b = Boss::new(1000, 2000, 13).unwrap();
+        b.decided(1500, true, at(1.0));
+        let k = PLATES as usize - 1;
+        let mut glows = Vec::new();
+        for ms in 0..(FALL_SECS * 1000.0) as u32 {
+            let g = draw(&b, 1.0 + f64::from(ms) / 1000.0).lists[MeshId::Cube as usize][k].color[3] / PLATE_GLOW;
+            let Some(g) = snap(g) else { panic!("{ms} ms: {g}") };
+            if glows.last() != Some(&g) {
+                glows.push(g);
+            }
+        }
+        // An odd plate steps early: its glow is out in the last, smallest moments.
+        assert_eq!(glows, [1.0, 0.75, 0.5, 0.25, 0.0], "it goes out a share at a time");
     }
 }
