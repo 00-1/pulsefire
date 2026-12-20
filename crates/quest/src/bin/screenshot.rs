@@ -11,6 +11,8 @@
 mod dither;
 #[path = "screenshot/film.rs"]
 mod film;
+#[path = "screenshot/kills.rs"]
+mod kills;
 #[path = "screenshot/legible.rs"]
 mod legible;
 #[path = "screenshot/store.rs"]
@@ -621,6 +623,7 @@ unsafe fn run(out: &Path) {
         ("app", app_screens),
         ("lesson", lesson_demos),
         ("aftermath", aftermath_gallery),
+        ("kill", kills::breaking),
         ("score", legible::digits),
         ("targets", targets::stand_out),
         ("rival", rival_gallery),
