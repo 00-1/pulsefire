@@ -32,6 +32,7 @@ mod mission_rows;
 mod next;
 pub mod players;
 mod presses;
+mod recall;
 mod records;
 mod replay;
 mod rewards;
@@ -384,6 +385,8 @@ pub struct FrontEnd {
     /// hand (GAME_DESIGN §7 Menus: one laser, dominant hand first).
     active: Option<usize>,
     focus: Option<usize>,
+    /// Where the stick starts after BACK (`recall.rs`).
+    recall: recall::Recall,
     record_focus: Option<usize>,
     stick_armed: bool,
     /// When a held stick next moves focus (`held.rs`).
@@ -614,6 +617,7 @@ impl FrontEnd {
             pointer: [None; 2],
             active: None,
             focus: None,
+            recall: recall::Recall::default(),
             record_focus: None,
             stick_armed: true,
             stick_repeat: None,
@@ -766,6 +770,7 @@ impl FrontEnd {
     }
 
     fn go(&mut self, s: Screen, cmds: &mut Vec<Command>) {
+        self.recall_leaving(s);
         let was = self.screen;
         let streaming = self.calibration_running() || self.verifying();
         self.screen = s;
@@ -1027,7 +1032,7 @@ impl FrontEnd {
         self.repeat_confirm(input, cmds);
         if let Some((dx, dy)) = navigate {
             let next = match self.focus {
-                None => self.default_focus(),
+                None => self.stick_start(),
                 Some(f) => self.layout.neighbour(f, dx, dy).or(Some(f)),
             };
             if next != self.focus {
@@ -2360,6 +2365,7 @@ mod tests {
     mod held;
     mod practice_reset;
     mod presses;
+    mod recall;
     mod replay;
     mod results_plots;
     mod routes;
