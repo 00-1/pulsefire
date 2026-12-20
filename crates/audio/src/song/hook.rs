@@ -25,6 +25,9 @@ pub(super) struct Turn {
 /// Level of the lead while another voice answers: the player's own hits,
 /// which ring the same notes, stand in front of it.
 const SHADOW: f32 = 0.3;
+/// Level of a bar that leaps up: high notes carry further, and the peaks have
+/// to leave room for the hits.
+const LEAPT: f32 = 0.8;
 /// Highest note the tune leaps to: bells above it are shrill on the headset.
 const TOP: u8 = 93;
 /// The furthest a key climbs. Whether a tune leaps must not depend on its own.
@@ -32,7 +35,11 @@ const MOST_LIFT: u8 = 2;
 
 impl Turn {
     pub fn level(self) -> f32 {
-        if self.answer { SHADOW } else { 1.0 }
+        match self {
+            Turn { answer: true, .. } => SHADOW,
+            Turn { octave: 1.., .. } => LEAPT,
+            _ => 1.0,
+        }
     }
 }
 
@@ -62,7 +69,9 @@ pub(super) fn turn(spec: &SongSpec, sec: Section, bar: u32, drop: (u32, u32)) ->
         // The last drop is the fullest, one between the others' mirror image.
         Drop if drop.0 + 1 == drop.1 && drop.1 > 1 => {
             let up = leap(phrase % 2 == 1);
-            [up, Turn { octave: up.octave, ..answer }, Turn { grace: true, ..up }, Turn { octave: up.octave, ..trade(0) }][phrase as usize % 4]
+            // It must not open by sinking where there is no room to leap.
+            let open = if up.octave < 0 { plain } else { up };
+            [open, Turn { octave: up.octave, ..answer }, Turn { grace: true, ..up }, Turn { octave: up.octave, ..trade(0) }][phrase as usize % 4]
         }
         Drop if drop.0 > 0 => [grace, Turn { octave: leap(true).octave, ..answer }, trade(0), Turn { grace: true, ..leap(false) }][phrase as usize % 4],
         Drop => [plain, answer, leap(true), grace][phrase as usize % 4],
