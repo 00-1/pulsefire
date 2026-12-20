@@ -26,6 +26,7 @@ mod lantern;
 mod ember;
 mod wind;
 mod radio;
+mod parade;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1551,6 +1552,12 @@ impl Song {
                         // A bell beacon on the lone kicks, until the last drop's arp.
                         for (st, d, len, vel) in radio::beacon(bar_in_sec, fill || last_bar_of_sec, turn) {
                             push(t0 + u64::from(st) * S16, Instr::Bell, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
+                        }
+                    }
+                    if spec.id == "moth-parade" && !(lift && bar_in_sec >= 8) {
+                        // The band's reply in the phrases whose tune takes no turn.
+                        for (st, d, len, vel) in parade::reply(bar_in_sec, turn) {
+                            push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
                         }
                     }
                     if spec.id == "lantern-drift" && bar_in_sec >= 4 && !(lift && bar_in_sec >= 8) {
