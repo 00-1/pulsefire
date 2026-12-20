@@ -128,6 +128,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] lw7 or owner: `Judge::dodge_sync` should use `now.saturating_sub(late_grace)` (it panics or wraps at `i64::MIN`). The same applies at `quest/src/game/dodge.rs:47`. ([report](docs/cloud/core-tests-20261220-0150.md))
+- [ ] Owner/harvester: N5 of the 01:15 review is done by this patch. Tick off the charts half of "N5 and N6" in TASKS.md (N6 is held by lw7). ([report](docs/cloud/charts-20261220-0126.md))
+- [ ] Owner on headset: lean past a wall in Ember Relay and in Undertow. Do the rush and the whoosh sound like one thing going by, and is the gritty whoosh still clean under the hits? The levels are in `wall_whoosh` in `audio/src/synth/overhead.rs`. ([report](docs/cloud/gunship-audio-20261220-0136.md))
+- [ ] docs lane: GAME_DESIGN §8 / Obstacles: "A wall or beam goes by in its biome's tone too, so its rush runs straight into its whoosh." ([report](docs/cloud/gunship-audio-20261220-0136.md))
 - [ ] Owner by ear (pass F1): does Moth Parade's drop reply sound like a band answering the hook, or like clutter? Change the velocities in `REPLY` (`audio/src/song/parade.rs`), or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0150.md))
 - [ ] Charts lane or owner: Moth Parade's Hard and Expert targets on the swung offbeats now take the reply's pitch instead of a hat's (same ticks, flow nearly the same). Check it plays well, or ask songs to put the reply only on kick and bass steps so the charts stay as they were. ([report](docs/cloud/songs-20261220-0150.md))
 - [ ] docs lane: GAME_DESIGN §2, Armoured row: add "A pause also holds the flash of struck plates, and a resume's count-in does not flash them again." ([report](docs/cloud/enemies2-20261220-0126.md))
