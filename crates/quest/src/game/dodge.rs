@@ -8,6 +8,9 @@ use pulsefire_core::obstacle::{Kind, Obstacle};
 const POST_PAN: f32 = 0.9;
 /// Each post is quieter than the beam's own whoosh at the same gain.
 const POST_GAIN: f32 = 0.6;
+/// A wall or beam breaking on the player, as loud as the crunch over it
+/// (0.45): the voice itself peaks under the crunch's.
+const SMASH_GAIN: f32 = 0.45;
 
 impl Play {
     /// A lesson's own obstacles, before its first frame.
@@ -120,6 +123,12 @@ impl Play {
         let tone = crate::obstacle_audio::engine_tone(self.view.theme);
         let variant = if hit { o.frame as u32 } else { Sfx::toned_whoosh(Sfx::whoosh_variant(o.kind == Kind::Beam, o.frame as u32), tone) };
         cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant }));
+        if hit && !o.is_slug() {
+            // Under the crunch, what hit: the wall coming apart, or the
+            // beam's buzz shorting out, in the voice its rush came in.
+            let variant = Sfx::smash_variant(o.kind == Kind::Beam, tone);
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Smash, pan: obstacles::pan(&o), gain: SMASH_GAIN, variant }));
+        }
         if !hit && o.kind == Kind::Beam {
             // Its posts go by at both sides: a gate, not a wall.
             for (k, pan) in [-POST_PAN, POST_PAN].into_iter().enumerate() {
@@ -238,6 +247,41 @@ mod tests {
                     // The tone, as the rush before it had, to the byte.
                     assert!((Sfx::whoosh_tone(s.variant) - tone).abs() < 0.5 / 127.0, "{id} {kind:?}: {s:?}");
                     assert_eq!(Sfx::whoosh_hz(s.variant) > 0.0, kind == Kind::Beam);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_wall_or_beam_that_hits_breaks_under_the_crunch_in_the_biomes_tone() {
+        for id in ["undertow", "ember-relay", "salt-radio"] {
+            let theme = pulsefire_game::catalogue::theme(id);
+            let tone = crate::obstacle_audio::engine_tone(theme);
+            for kind in [Kind::WallLeft, Kind::WallRight, Kind::Beam, Kind::Slug { az: 10, el: 0 }] {
+                for passed in [false, true] {
+                    let (_, mut play, first) = run();
+                    play.view.theme = theme;
+                    let o = Obstacle { kind, ..first };
+                    play.set_obstacles(vec![o]);
+                    let mut cues = Vec::new();
+                    for shown in (-600..=600).step_by(10) {
+                        poll(&mut play, o, shown, shown, passed && shown == 20, &mut cues);
+                    }
+                    let sfx = |want: Sfx| -> Vec<SfxCmd> {
+                        cues.iter().filter_map(|c| match c {
+                            Cue::Sfx(s) if s.sfx == want => Some(*s),
+                            _ => None,
+                        }).collect()
+                    };
+                    let smash = sfx(Sfx::Smash);
+                    if passed || o.is_slug() {
+                        // A slug has its own pop; a cleared one, its whoosh.
+                        assert!(smash.is_empty(), "{id} {kind:?} passed={passed}: {smash:?}");
+                        continue;
+                    }
+                    let ([s], [crunch]) = (&smash[..], &sfx(Sfx::MineHit)[..]) else { panic!("{id} {kind:?}: {cues:?}") };
+                    assert_eq!(*s, SfxCmd { sfx: Sfx::Smash, pan: crunch.pan, gain: SMASH_GAIN, variant: Sfx::smash_variant(kind == Kind::Beam, tone) }, "{id} {kind:?}");
+                    assert!(s.gain <= crunch.gain);
                 }
             }
         }

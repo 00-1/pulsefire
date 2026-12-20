@@ -35,7 +35,7 @@ const BLOCK: usize = 48;
 pub fn placed(sfx: Sfx) -> bool {
     matches!(
         sfx,
-        Sfx::Shot | Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::HoldTick | Sfx::Stray | Sfx::Miss | Sfx::MineHit | Sfx::SlugPop | Sfx::Clang | Sfx::Gunship(crate::synth::Gunship::Boom)
+        Sfx::Shot | Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::HoldTick | Sfx::Stray | Sfx::Miss | Sfx::MineHit | Sfx::Smash | Sfx::SlugPop | Sfx::Clang | Sfx::Gunship(crate::synth::Gunship::Boom)
     )
 }
 
