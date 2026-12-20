@@ -367,3 +367,13 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **If the Quest differs,** the `written-rendered` figure in the `audio state` line is above 0, and `tools/headset_log.py` now says so under A4. Then do the review's fix.
   - **Verified** on the PC: the Quest library tests (two new), Clippy, the binaries and the log check's self-test.
   - **Untested on Quest 3.** Meta's own audio code may differ from Google's.
+- 2026-12-20 00:55 UTC · Claude worker 5 (lw5) — **The tune changes as it comes back, and drops land with more weight** (M-FEEL B1 to B3 of the [22:53 plan](docs/plans/cloud-20261219-2253.md), [GAME_DESIGN §6](docs/GAME_DESIGN.md), `audio/src/song/hook.rs`).
+  - **Why.** Each song played its four-bar hook the same way every time, the first drop was little heavier than the verse, and no song had a tune at its end.
+  - **Tune.** Each phrase now has its own version: half of it leaps an octave, a second voice answers while the lead steps back (the player's hits still ring the lead's notes), or short notes lead into the next one. By song, 9 to 29% of the verse, drop and break bars are heard note for note again, where it was 40 to 73%. A test fails above 35%.
+  - **Weight.** Verses keep 3 dB of kick and bass back, and a build's kicks fade under its roll. Drops have 4.4 to 5.9 dB more than verses below 100 Hz (1.5 to 2.8 before) and land 3.5 to 4.5 LU above them (2.1 to 2.6 before).
+  - **Layers.** The arpeggio at x4 is louder, and at x8 the tune is doubled an octave up where that is not shrill.
+  - **Ending.** The hook in outline over a short bass, then the home note with the last chord.
+  - **Charts and judging are unchanged**, which a test checks: they follow the plain tune.
+  - **Not done on purpose.** The plan wanted x8 to add 2 dB in the middle of the mix; it adds 0.3 to 0.9, because more would mask the hits past the sim's limit. It also wanted drops 1.3 times as busy as builds; builds end in a fast snare roll by design.
+  - **Verified in CI:** on `w5-music` at cd35bed3, before a last rebase: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50560619817) with the bots and soak, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50560619751), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50560619857) and [CI with the sim](https://github.com/00-1/pulsefire/actions/runs/50560620550). The audio tests and `tools/check.sh` ran again on the PC after the rebase.
+  - **Untested by ear or on Quest 3** (**The tune's turns** in [headset-checks](docs/headset-checks.md)). The full songs are WAV files in the `sim-out` artifact, so this can be judged without a headset.
