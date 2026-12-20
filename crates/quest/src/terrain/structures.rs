@@ -11,7 +11,7 @@
 //! Engine's signal box and bracket signal (`signal`) and pithead whose cages
 //! pass each other in drops (`pithead`) and water tower whose crane swings
 //! out and pours in drops (`tank`), Undertow's wreck with its
-//! bow dragged down (`wreck`),
+//! bow dragged down (`wreck`) and giant clam that gapes in drops (`clam`),
 //! and Night Courier's railway (`city`), clock tower stopped at midnight
 //! in drops (`clock`), block of flats whose neon sign climbs (`flats`) and
 //! gasholder whose bell rises in drops (`gasholder`), and Tin Carousel's
@@ -29,6 +29,7 @@ use super::*;
 mod abbey;
 mod bandstand;
 mod carousel;
+mod clam;
 mod coaster;
 mod city;
 mod clock;
@@ -81,6 +82,7 @@ enum Gate {
 enum Side {
     Abbey,
     Bandstand,
+    Clam,
     Crystal,
     Forge,
     Garden,
@@ -130,7 +132,7 @@ fn sides(theme: usize) -> [Side; 3] {
         3 => [Garden; 3],
         4 => [Paddies; 3],
         5 => [Substation; 3],
-        6 => [Wreck, Stack, Tower],
+        6 => [Wreck, Clam, Tower],
         7 => [Signal, Tank, Pithead],
         8 => [Lamp, Bandstand, Temple],
         9 => [Relay, Viaduct, Stack],
@@ -176,6 +178,7 @@ pub(super) fn taken(theme: usize, piece: usize, x: f32, z: f32) -> bool {
         Side::Pithead => pithead::taken(x, z, side),
         Side::Tank => tank::taken(x, z, side),
         Side::Wreck => wreck::taken(x, z, side),
+        Side::Clam => clam::taken(x, z, side),
         Side::Clock => clock::taken(x, z, side),
         Side::Flats => flats::taken(x, z, side),
         Side::Gasholder => gasholder::taken(x, z, side),
@@ -344,6 +347,7 @@ impl Faces {
             Side::Pithead => self.pithead(piece, side),
             Side::Tank => self.tank(piece, side),
             Side::Wreck => self.wreck(piece, side),
+            Side::Clam => self.clam(piece, side),
             Side::Clock => self.clock(piece, side),
             Side::Flats => self.flats(piece, side),
             Side::Gasholder => self.gasholder(piece, side),

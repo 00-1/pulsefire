@@ -102,6 +102,8 @@ Above the sea bed, the [anglerfish](../crates/quest/src/enemies/undertow.rs) car
 
 The armoured pufferfish swells every two beats. Its eyes peek over the steel and the last plate hides its puckered mouth. The giant in the final drop takes a whole bar to puff up and settle. Reduce Motion holds the pufferfish still and leaves the tentacles and flippers spread.
 
+On the right bank, where the shared boulder stack stood, a [giant clam](../crates/quest/src/terrain/structures/clam.rs) lies on a reef rock between two corals. At rest it is shut, with a thin line of light where its lips meet. In a drop it gapes towards the player, its lid stepping up from the hinge, and shows a lit pearl while the corals' tips light.
+
 Compare `kinds-undertow-mono.png` and `kinds-undertow-still.png` at ring closure in the stereo gallery. Look for the giant behind the targets in `boss-undertow-fight.png` and its burst in `boss-undertow-dead.png`.
 
 ## Parallax Engine
