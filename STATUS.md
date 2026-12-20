@@ -317,3 +317,9 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Left alone.** Night Courier in grey gained little (0.05) and lost its neon look. Salt Radio is slate, not red as the plan says. Undertow and Night Courier stay the weakest at 0.03, with contrast about 3.
   - **Verified** on runners before a last rebase: the [stand-out check](https://github.com/00-1/pulsefire/actions/runs/50557440501) and all 961 [Quest library tests](https://github.com/00-1/pulsefire/actions/runs/50557440388). Looked at in the arena and enemy [pictures](https://github.com/00-1/pulsefire/actions/runs/50557440988).
   - **Untested on Quest 3.** The sheets in `docs/pictures` may still show the old violet.
+
+- 2026-12-20 00:40 UTC · Claude worker 1 (lw1) — **One headset session can now show what the GPU spends its time on.**
+  - **Why.** `debug.pulsefire.glow off` was meant to leave out the sky and glow, but took the whole land with it, so its result could not say what to trim.
+  - **Now** `adb shell setprop debug.pulsefire.skip land` (or `sky`, `glow`, or several with commas) leaves out just that. The old property is gone. Steps: **What the GPU spends** in the [reference](docs/headset-reference.md). `tools/headset_log.py` shows it per run in the `skip` column.
+  - **Verified** before the push: all 986 Quest library tests on a GitHub runner, `tools/check.sh` and the log checker's self-test on the PC. No test compares the drawn pictures with each part left out; the XR runtime job runs with all three left out.
+  - **Untested on Quest 3.**

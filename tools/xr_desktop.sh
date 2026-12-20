@@ -91,19 +91,19 @@ sed "s|/usr/|$PREFIX/|" "$PREFIX"/share/openxr/1/api_layers/explicit.d/*.json > 
 # and the smallest picture a slow GPU gets (quality.rs).
 XR_LAYER=XR_APILAYER_LUNARG_core_validation
 VK_LAYER=${XR_VK_LAYER-VK_LAYER_KHRONOS_validation}
-GLOW= QUALITY= FAULT=
+SKIP= QUALITY= FAULT=
 case $MODE in
     lost) INPUT= SCALE=50 ARG=lost LIMIT=60 FAULT=session-late ;;
     frame) INPUT= SCALE= ARG= LIMIT=110 ;;
     first) INPUT=poll4 SCALE=50 ARG=first LIMIT=540 ;;
-    first-90hz) INPUT=poll4 SCALE=50 ARG=first-90hz LIMIT=540 GLOW=off XR_LAYER= VK_LAYER= ;;
-    90hz) INPUT= SCALE=50 ARG=90hz LIMIT=110 GLOW=off XR_LAYER= VK_LAYER= ;;
+    first-90hz) INPUT=poll4 SCALE=50 ARG=first-90hz LIMIT=540 SKIP=land,sky,glow XR_LAYER= VK_LAYER= ;;
+    90hz) INPUT= SCALE=50 ARG=90hz LIMIT=110 SKIP=land,sky,glow XR_LAYER= VK_LAYER= ;;
     *) INPUT=$MODE SCALE=90 ARG= LIMIT=110 QUALITY=4 ;;
 esac
 timeout -k 5 $LIMIT env \
     "debug.pulsefire.input=$INPUT" \
     "debug.pulsefire.scale=$SCALE" \
-    "debug.pulsefire.glow=$GLOW" \
+    "debug.pulsefire.skip=$SKIP" \
     "debug.pulsefire.quality=$QUALITY" \
     "debug.pulsefire.fail=$FAULT" \
     XR_RUNTIME_JSON="$OUT/runtime.json" \
