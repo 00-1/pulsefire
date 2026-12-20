@@ -235,6 +235,18 @@ mod tests {
     }
 
     #[test]
+    fn turns_never_change_a_chart() {
+        for spec in CATALOGUE {
+            let song = Song::generate(spec);
+            let mut plain = song.clone();
+            plain.events.iter_mut().for_each(|e| (e.octave, e.vel) = (0, 1.0));
+            for d in pulsefire_core::chart::Difficulty::ALL {
+                assert_eq!(song.chart(d).hash(), plain.chart(d).hash(), "{} {}", spec.id, d.name());
+            }
+        }
+    }
+
+    #[test]
     fn every_song_ends_on_its_hook_and_its_home_note() {
         for spec in CATALOGUE.into_iter().filter(|s| !s.tutorial) {
             let song = Song::generate(spec);
