@@ -13,6 +13,8 @@ mod dither;
 mod film;
 #[path = "screenshot/flashes.rs"]
 mod flashes;
+#[path = "screenshot/strobe.rs"]
+mod strobe;
 #[path = "screenshot/half.rs"]
 mod half;
 #[path = "screenshot/legible.rs"]
@@ -637,9 +639,10 @@ unsafe fn run(out: &Path) {
         ("targets", targets::stand_out),
         ("rival", rival_gallery),
     ];
-    // Two and four minutes: only when asked for, after a change of colours.
+    // Two to ten minutes: only when asked for, after a change of colours
+    // ("strobe": of anything large that lights up).
     type Asked = fn(&mut Camera, &Path);
-    let asked: [(&str, Asked); 2] = [("hands", targets::hands), ("palettes", targets::palettes)];
+    let asked: [(&str, Asked); 3] = [("hands", targets::hands), ("palettes", targets::palettes), ("strobe", strobe::measure)];
     for (_, set) in asked.iter().filter(|(name, _)| want.iter().any(|w| w == name)) {
         set(&mut cam, out);
     }
@@ -649,7 +652,7 @@ unsafe fn run(out: &Path) {
     if want.iter().any(|w| w == "film") {
         film::draw(&mut cam, out);
     }
-    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "film" || w == "hands" || w == "palettes" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
+    assert!(want.iter().all(|w| w == "arenas" || w == "store" || w == "film" || w == "hands" || w == "palettes" || w == "strobe" || sets.iter().any(|s| s.0 == w)), "unknown set in {want:?}");
     for (i, (name, set)) in sets.iter().enumerate() {
         if want.is_empty() || want.iter().any(|w| w == name || (w == "arenas" && i < 6)) {
             set(&mut cam, out);

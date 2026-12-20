@@ -32,6 +32,12 @@ pub(crate) const PLATE_CLANG_GAIN: f32 = 0.35;
 /// approach, long before it can be hit.
 const THROWN: f32 = 0.4;
 const FLASH_SECS: f32 = 0.12;
+/// A hit this soon after one that whitened it does not whiten it again, in
+/// song frames: it fills ten degrees in the middle of the view, where more
+/// than three flashes a second can set off a seizure (WCAG 2.3.1).
+const FLASH_GAP: i64 = (crate::game::FLASH_GAP_SECS * 48_000.0) as i64;
+/// Every hit squeezes it by this share of its size, for as long as a flash.
+const SQUEEZE: f32 = 0.06;
 /// A plate knocked off falls away and tumbles this long, so the player sees
 /// which hit broke it. It drops at `PLATE_G` m/s² and is thrown to its side.
 const FALL_SECS: f32 = 0.9;
@@ -74,7 +80,8 @@ pub struct Boss {
     left: u32,
     need: u32,
     hits: u32,
-    /// Song frame of its last hit.
+    /// Song frame of its last hit, and of the last that whitened it.
+    struck: Option<i64>,
     flash: Option<i64>,
     /// Song frame of the half-way stagger.
     reeled: Option<i64>,
@@ -103,7 +110,7 @@ impl Boss {
     /// For the `targets` (no mines) judged in frames `from..to`; None if there
     /// are too few to make a fight.
     pub fn new(from: i64, to: i64, targets: u32) -> Option<Boss> {
-        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, flash: None, reeled: None, rang: None, fell: [None; PLATES as usize], killed: None, escaped: None })
+        (targets >= 6).then(|| Boss { from, to, left: targets, need: (targets as f32 * TO_KILL).ceil() as u32, hits: 0, struck: None, flash: None, reeled: None, rang: None, fell: [None; PLATES as usize], killed: None, escaped: None })
     }
 
     /// Song frame where the rise begins, independent of the display and
@@ -123,7 +130,10 @@ impl Boss {
         if hit {
             let before = self.plates();
             self.hits += 1;
-            self.flash = Some(t);
+            self.struck = Some(t);
+            if self.flash.is_none_or(|last| t - last >= FLASH_GAP) {
+                self.flash = Some(t);
+            }
             for k in self.plates()..before {
                 self.fell[k as usize] = Some(t);
             }
@@ -340,12 +350,16 @@ impl Boss {
             Some(t0) if !view.reduce_motion => flash_tones(Self::since(t0, clock, rate) / FLASH_SECS),
             _ => (0.0, 0.0),
         };
+        let squeeze = match self.struck {
+            Some(t0) if !view.reduce_motion => SQUEEZE * (1.0 - Self::since(t0, clock, rate) / FLASH_SECS).max(0.0).powi(2),
+            _ => 0.0,
+        };
         let [body, trim] = Self::colours(view).map(|rgb| rgb.map(|c| c * light));
         let beat = (!view.reduce_motion).then_some(beat / 2.0);
         enemies::draw(scene, Self::species(view), &Stance {
             pos,
             face,
-            size: SIZE * live,
+            size: SIZE * live * (1.0 - squeeze),
             body: body.map(|v| v + (1.0 - v) * 0.6 * whiten),
             trim,
             glow: 0.35 + 0.65 * flash,
@@ -872,7 +886,7 @@ mod tests {
         let pitch = |p: &Play, frame: i64, t: f64| {
             let mut s = Scene::default();
             p.build_scene(frame, t, 4.0, &[HandPose::default(); 2], &mut s);
-            let giant = *enemies::bodies(&s).find(|m| m.scale[2] == SIZE).expect("the boss is up");
+            let giant = *enemies::bodies(&s).find(|m| m.scale[2] > SIZE * 0.9).expect("the boss is up");
             2.0 * giant.rot[0].atan2(giant.rot[3])
         };
         let reel = |play: &Play, still: &Play, frame: i64, t: f64| pitch(play, frame, t) - pitch(still, frame, t);
@@ -914,6 +928,25 @@ mod tests {
         assert_eq!(plates(&b, paused - secs(2.0), paused), falling);
         assert_eq!(plates(&b, paused + secs(FALL_SECS / 2.0) + 1, paused).len(), PLATES as usize - 1, "and then gone");
     }
+    /// However fast it is hit, it whitens at most three times in a second;
+    /// each hit still squeezes it.
+    #[test]
+    fn quick_hits_whiten_it_three_times_a_second_at_most() {
+        let mut b = Boss::new(1000, i64::MAX, 60).unwrap();
+        let (mut white, mut hits) = (Vec::new(), 0);
+        for n in 0..40 {
+            let t = at(1.0 + n as f64 * 0.11);
+            b.decided(1500, true, t);
+            assert_eq!(b.struck, Some(t));
+            hits += 1;
+            if b.flash == Some(t) {
+                white.push(t);
+            }
+        }
+        assert!(white.len() * 5 > hits, "{white:?}");
+        assert!(white.windows(4).all(|w| w[3] - w[0] >= i64::from(RATE)), "{white:?}");
+    }
+
     /// The hit flash, the ringing steel and a knocked-off plate's glow go
     /// out in flat dithered tone steps, as `scene` draws them every 1 ms.
     #[test]

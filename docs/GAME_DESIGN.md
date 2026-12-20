@@ -825,6 +825,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * In the target field, feedback flashes stay at or below 40% of the brightness of an imminent target. The distant scenery and the platform rim have separate limits below.
 * Combo accents are ducked under a hit on the same tick.
 * Salience-3 accents light the backdrop and kicks light the land, together at most three times in any second (WCAG 2.3.1, for photosensitive players; `unhurried` in `quest/src/game.rs`, measured in pixels by the `flashes` screenshot set). A Perfect or Great shot can also light the beat sun, sky, beat lines and platform rim at up to 35% of an accent, and the land’s lamps at up to 17.5% of a kick. Each light uses the stronger cue. The hit fades to about 30% of its peak in 100 ms and ends at 500 ms.
+* The same limit holds for the player's own light. The boss squeezes at every hit but whitens at most three times in a second, and so does each gun's bright muzzle glow: shots in between get a faint one and a star of half the size, with the same tracer and recoil. The `strobe` screenshot set, run by hand, films the end of every song on Expert and fails if a quarter of any ten degrees of the view flashes more often (`quest/src/bin/screenshot/strobe.rs`).
 * Burst pips count as shots. A twin lights the arena once, on completion. Hold ticks, mines and obstacles add no light. Reduce Motion, calibration and the fail sequence omit the hit lighting.
 
 ## 9. Art direction and performance budget

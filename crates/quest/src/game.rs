@@ -254,6 +254,8 @@ pub const HALO_LEVEL: f32 = 0.55;
 /// Muzzle flash: duration and radius.
 const MUZZLE_SECS: f64 = 0.06;
 const MUZZLE_M: f32 = 0.09;
+/// Its level at shots that come too soon after a bright one.
+const MUZZLE_DIM: f32 = 0.12;
 /// A shielded one: its body and shield to the side of the weak spot, over
 /// the target's size.
 const GUARD_BODY: f32 = 0.55;
@@ -733,6 +735,8 @@ pub struct Play {
     impact_frame: [i64; 2],
     /// Display-clock seconds of the latest trigger edge per hand (recoil).
     last_shot: [f64; 2],
+    /// And of the last whose muzzle flash was bright ([`Play::fired`]).
+    bright_shot: [f64; 2],
     /// Live play: A or X can spend a charge (`overdrive.rs`).
     can_overdrive: bool,
     /// End of the last Overdrive whose end was told.
@@ -877,6 +881,7 @@ impl Play {
             last_hit: [f64::MIN; 2],
             impact_frame: [i64::MIN; 2],
             last_shot: [f64::MIN; 2],
+            bright_shot: [f64::MIN; 2],
             can_overdrive: true,
             overdrive_told: i64::MIN,
             ghost_hands: false,
@@ -1081,12 +1086,22 @@ impl Play {
         self.queue_shot(frame, hand, pose, t);
     }
 
+    /// Hand `hand` fired at `t`. The glow and star at the muzzle are wider than
+    /// ten degrees this close to the eyes, so they come in full at most three
+    /// times a second. Shots in between have a faint glow and half a star.
+    fn fired(&mut self, hand: usize, t: f64) {
+        self.last_shot[hand] = t;
+        if t < self.bright_shot[hand] || t - self.bright_shot[hand] >= FLASH_GAP_SECS {
+            self.bright_shot[hand] = t;
+        }
+    }
+
     /// The player pulled the trigger. None of these effects need an
     /// audio anchor. The seed varies the click's timbre only.
     pub(crate) fn trigger_feedback(&mut self, hand: usize, seed: i64, t: f64, cues: &mut Vec<Cue>) {
         cues.push(Cue::Sfx(shot_click(hand, seed)));
         cues.push(Cue::Haptic { hand, amplitude: 0.30, ms: 10 });
-        self.last_shot[hand] = t;
+        self.fired(hand, t);
     }
 
     /// Once the edge has a song frame, trace and judge it without repeating
@@ -1206,7 +1221,7 @@ impl Play {
             InputKind::Press => {
                 cues.push(Cue::Sfx(shot_click(h, input.frame)));
                 if self.ghost_hands {
-                    self.last_shot[h] = t;
+                    self.fired(h, t);
                 }
                 let ray = Ray { origin: input.ray.origin, dir: input.ray.dir.norm() };
                 self.trace_shot(input.frame, input.hand, ray, t);
@@ -1441,7 +1456,7 @@ impl Play {
             }
             let h = wrong as usize;
             self.demo_shot = Some(DemoShot { hand: h, target: i, t0: t });
-            self.last_shot[h] = t;
+            self.fired(h, t);
             let pan = if wrong == Hand::Left { -0.5 } else { 0.5 };
             cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Stray, pan, gain: 0.5, variant: tg.id }));
             cues.push(Cue::Haptic { hand: h, amplitude: 0.20, ms: 8 });
@@ -2323,7 +2338,7 @@ impl Play {
                     continue;
                 }
                 let flash = (1.0 - ((t - self.last_hit[h]) / 0.15) as f32).clamp(0.0, 1.0);
-                let look = GunLook { flash, charge, sight, model: self.view.blaster, ..GunLook::default() };
+                let look = GunLook { flash, charge, sight, dim: self.bright_shot[h] != self.last_shot[h], model: self.view.blaster, ..GunLook::default() };
                 scene.in_hand(h, hp, |s| fired_blaster(s, head, hp, h, self.view.hands[h], t - self.last_shot[h], look));
             }
         }
@@ -2815,6 +2830,8 @@ pub struct PulseTrack {
 /// seizure in some people (WCAG 2.3.1), and the land's lamps are a large
 /// part of the view.
 pub const FLASHES_A_SECOND: usize = 3;
+/// Time between two large flashes of one thing that keeps it within that.
+pub const FLASH_GAP_SECS: f64 = 0.34;
 
 /// The kicks that light the land: those that would be a fourth flash within
 /// a second are only heard. Kicks on the beat go first. One on an accent
@@ -3078,6 +3095,8 @@ struct GunLook {
     charge: f32,
     /// The laser sight's opacity (0 draws none).
     sight: f32,
+    /// The muzzle flash is a faint one ([`Play::fired`]).
+    dim: bool,
     /// Which one (`blaster::MODELS`).
     model: u8,
 }
@@ -3089,10 +3108,10 @@ fn recoiled(hp: &HandPose, kick: f32) -> HandPose {
 }
 
 /// Two crossed arms at the muzzle of the recoiled `gun`.
-fn muzzle_star(scene: &mut Scene, gun: &HandPose, c: [f32; 3]) {
+fn muzzle_star(scene: &mut Scene, gun: &HandPose, c: [f32; 3], size: f32) {
     for roll in [0.785, -0.785] {
         let rot = math::quat_mul(gun.rot, math::quat_axis_angle([0.0, 0.0, 1.0], roll));
-        scene.push(MeshId::Cube, barrel_tip(gun), [STAR_M, 0.006, 0.006], rot, [0.5 + 0.5 * c[0], 0.5 + 0.5 * c[1], 0.5 + 0.5 * c[2], 1.0]);
+        scene.push(MeshId::Cube, barrel_tip(gun), [STAR_M * size, 0.006, 0.006], rot, [0.5 + 0.5 * c[0], 0.5 + 0.5 * c[1], 0.5 + 0.5 * c[2], 1.0]);
     }
 }
 
@@ -3104,9 +3123,10 @@ fn fired_blaster(scene: &mut Scene, head: [f32; 3], hp: &HandPose, hand: usize, 
     if since >= 0.0 {
         let gun = recoiled(hp, kick);
         let muzzle = (1.0 - since / MUZZLE_SECS).clamp(0.0, 1.0) as f32;
-        glow(scene, head, barrel_tip(&gun), MUZZLE_M * (1.0 + MUZZLE_STREAK * look.charge), c, 0.8 * muzzle * muzzle, false);
+        let level = if look.dim { MUZZLE_DIM } else { 0.8 };
+        glow(scene, head, barrel_tip(&gun), MUZZLE_M * (1.0 + MUZZLE_STREAK * look.charge), c, level * muzzle * muzzle, false);
         if since < STAR_SECS {
-            muzzle_star(scene, &gun, c);
+            muzzle_star(scene, &gun, c, if look.dim { 0.5 } else { 1.0 });
         }
     }
 }
@@ -3125,7 +3145,7 @@ fn sight_glow(row: usize, col: usize, flash: f32) -> f32 {
 
 /// Draws the gun recoiled, its sight along the true aim `hp`.
 fn blaster(scene: &mut Scene, hp: &HandPose, hand: usize, c: [f32; 3], look: GunLook) {
-    let GunLook { flash, kick, charge, sight, model } = look;
+    let GunLook { flash, kick, charge, sight, model, .. } = look;
     let recoil = RECOIL_M * kick;
     let gun = recoiled(hp, kick);
     let place = |p: &HandPose, local: [f32; 3]| {
@@ -6194,6 +6214,26 @@ mod tests {
             let first = track.accents()[0].min(track.kicks()[0]);
             assert_eq!(track.at(first - 0.01), ArenaPulse::default());
         }
+    }
+
+    #[test]
+    fn quick_shots_flash_brightly_at_the_muzzle_three_times_a_second_at_most() {
+        let song = find("glasswork").unwrap();
+        let mut p = Play::new(&Song::generate(song).chart(Difficulty::Hard), RATE, [0.0, 1.6, 0.0]);
+        let mut bright = Vec::new();
+        for n in 0..40 {
+            let t = 5.0 + f64::from(n) * 0.11;
+            p.trigger_feedback(1, 0, t, &mut Vec::new());
+            assert_eq!(p.last_shot[1], t, "every shot recoils");
+            if p.bright_shot[1] == t {
+                bright.push(t);
+            }
+        }
+        assert!(bright.len() > 8 && bright[0] == 5.0, "{bright:?}");
+        assert!(bright.windows(4).all(|w| w[3] - w[0] >= 1.0), "{bright:?}");
+        // A clock that starts again (WATCH, a restart) is no reason to stay dim.
+        p.trigger_feedback(1, 0, 1.0, &mut Vec::new());
+        assert_eq!(p.bright_shot, [f64::MIN, 1.0]);
     }
 
     #[test]
