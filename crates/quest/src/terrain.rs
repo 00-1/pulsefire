@@ -18,6 +18,7 @@ use crate::mesh::Vertex;
 
 mod structures;
 mod detail;
+mod sealed;
 
 pub const THEMES: usize = 13;
 /// Pieces of one biome, each [`PIECE_M`] long: the way repeats after 96 m.
@@ -251,6 +252,8 @@ struct Faces {
     whole: bool,
     /// The version for drops.
     drop: bool,
+    /// Every block's extent, for the faces that lie inside another.
+    solids: Vec<sealed::Solid>,
 }
 
 impl Faces {
@@ -286,6 +289,7 @@ impl Faces {
     /// A block: the sides somebody on the platform can see.
     fn block(&mut self, c: [f32; 3], size: [f32; 3], m: Mat) {
         let [x, y, z] = [0, 1, 2].map(|k| [c[k] - size[k] / 2.0, c[k] + size[k] / 2.0]);
+        self.solids.push([x, y, z]);
         if self.whole || y[1] < TOP_SEEN {
             self.level(x, y[1], z, 1.0, m);
         }
@@ -695,6 +699,7 @@ pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
                 f.ground(theme, &g);
                 f.props(theme, piece);
                 detail::scatter(&mut f, theme, piece, &g);
+                f.seal(Some(&g));
                 f
             });
             add(plain);
@@ -702,7 +707,11 @@ pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
         }
     }
     lit.into_iter().for_each(&mut add);
-    (SAILS..SAILS + MOVING).for_each(|m| add(moving(m)));
+    (SAILS..SAILS + MOVING).for_each(|m| {
+        let mut f = moving(m);
+        f.seal(None);
+        add(f);
+    });
     pieces
 }
 
