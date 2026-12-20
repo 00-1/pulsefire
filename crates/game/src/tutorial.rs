@@ -729,7 +729,7 @@ impl Tutorial {
                 .any(|(&stage, &passed)| stage == lesson && !passed);
             let holds = missed(Stage::Holds);
             let twins = missed(Stage::Twins);
-            mix::revisit(&mut chart.notes, start_bar, missed(Stage::Tough), missed(Stage::Mines));
+            mix::revisit(&mut chart.notes, start_bar, missed);
             for note in &mut chart.notes {
                 match &mut note.shape {
                     // Rebuild tracking one axis at a time. Keep the final
