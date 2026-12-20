@@ -1,6 +1,10 @@
 //! BACK puts the stick where the player left: on the title after SETTINGS,
 //! its first push lands on SETTINGS, not PLAY. A/X with nothing in focus
 //! still presses the main button.
+//!
+//! SETTINGS starts the stick on the open tab's top row, not on BACK under
+//! its last one: the player came to change something, and the top row was
+//! nine pushes away. A/X with nothing in focus still presses BACK.
 
 use super::*;
 
@@ -40,6 +44,19 @@ impl FrontEnd {
     /// Where the first stick push lands while nothing is in focus.
     pub(super) fn stick_start(&self) -> Option<usize> {
         let back = self.recall.back_to.and_then(|act| self.layout.find(act));
-        back.filter(|&i| self.layout.buttons[i].enabled).or_else(|| self.default_focus())
+        back.filter(|&i| self.layout.buttons[i].enabled).or_else(|| self.top_setting()).or_else(|| self.default_focus())
+    }
+
+    /// SETTINGS: the open tab's top row, its leftmost control (a row's -,
+    /// or its toggle). Not the tabs above it, nor BACK below. LAB has its
+    /// own panel and keeps the usual start.
+    fn top_setting(&self) -> Option<usize> {
+        if self.screen != Screen::Settings || self.lab_open() {
+            return None;
+        }
+        let b = &self.layout.buttons;
+        (0..b.len())
+            .filter(|&i| b[i].enabled && !matches!(b[i].act, Act::Page(_) | Act::Back))
+            .min_by(|&i, &j| b[j].rect.y.total_cmp(&b[i].rect.y).then(b[i].rect.x.total_cmp(&b[j].rect.x)))
     }
 }

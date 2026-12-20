@@ -94,3 +94,53 @@ fn only_back_from_the_screen_it_opened_recalls() {
     d.frame(push_down());
     assert_eq!(act_in_focus(&d), Some(Act::Resume));
 }
+
+/// The open tab's rows: every enabled button but the tabs and BACK.
+fn rows(d: &Driver) -> Vec<(Act, Rect)> {
+    d.fe.layout().buttons.iter().filter(|b| b.enabled && !matches!(b.act, Act::Page(_) | Act::Back)).map(|b| (b.act, b.rect)).collect()
+}
+
+#[test]
+fn settings_starts_the_stick_on_the_top_row_of_the_open_tab() {
+    let mut d = played();
+    d.click(Act::Settings);
+    d.frame(push_down());
+    assert_eq!(act_in_focus(&d), Some(Act::Dec(Key::InputOffset)), "the first row's -, not BACK under the last row");
+    // Every tab, opened from the title: one push reaches its top row.
+    for page in 0..d.fe.settings_pages() {
+        d.frame(MenuInput::default());
+        d.click(Act::Page(page as u8));
+        back_and_push(&mut d);
+        assert_eq!(d.fe.screen(), Screen::Title);
+        d.click(Act::Settings);
+        d.frame(MenuInput::default());
+        assert_eq!(d.fe.focus, None);
+        d.frame(MenuInput { stick: [0.0, 1.0], ..Default::default() });
+        let rows = rows(&d);
+        let (act, at) = rows.iter().copied().find(|&(a, _)| Some(a) == act_in_focus(&d)).unwrap_or_else(|| panic!("page {page}: {:?} is no row", act_in_focus(&d)));
+        for (other, r) in rows {
+            assert!(r.y < at.y + 1e-4 && (r.y < at.y - 1e-4 || r.x >= at.x), "page {page}: {other:?} sits above or left of {act:?}");
+        }
+    }
+}
+
+#[test]
+fn a_x_on_settings_with_nothing_in_focus_still_goes_back() {
+    let mut d = played();
+    d.click(Act::Settings);
+    d.frame(MenuInput::default());
+    d.frame(MenuInput { confirm: true, ..Default::default() });
+    assert_eq!(d.fe.screen(), Screen::Title);
+}
+
+#[test]
+fn lab_over_settings_keeps_the_usual_start() {
+    let mut d = played();
+    d.fe.enable_lab();
+    d.click(Act::Settings);
+    d.click(Act::Lab);
+    assert!(d.fe.lab_open());
+    d.fe.focus = None;
+    d.frame(push_down());
+    assert_eq!(d.fe.focus, d.fe.default_focus());
+}
