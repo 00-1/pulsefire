@@ -120,6 +120,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] docs lane: GAME_DESIGN §7 Menus, after the sentence on held repeats: "A held trigger or A/X on < > on song select flips one song every 0.3 s after a 0.4 s wait." ([report](docs/cloud/menus-20261220-0005.md))
 - [ ] Harvester/owner: TASKS line 180 ("update the `//!` rules list at the top of `judge.rs`") is already done on main (see line 149). Remove both lines. ([report](docs/cloud/core-tests-20261220-0005.md))
 - [ ] Owner on headset: let a gunship fire. Does the whine lead you into the bark without covering it, and is it too loud in a drop? The level is `GATHER_GAIN` (0.45) in `quest/src/obstacle_audio.rs`. ([report](docs/cloud/gunship-audio-20261220-0005.md))
 - [ ] lw1/lw2 (holders of `sim/src/mix.rs`): add a `("gunship gather", Sfx::Gunship(Gunship::Gather), 0.45)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0005.md))
