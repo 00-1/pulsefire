@@ -28,6 +28,7 @@ mod ember;
 mod wind;
 mod radio;
 mod parade;
+mod undertow;
 pub(crate) mod figures;
 
 pub(crate) const BEAT: u64 = PPQ as u64;
@@ -1558,6 +1559,12 @@ impl Song {
                     if spec.id == "moth-parade" && !(lift && bar_in_sec >= 8) {
                         // The band's reply in the phrases whose tune takes no turn.
                         for (st, d, len, vel) in parade::reply(bar_in_sec, turn) {
+                            push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
+                        }
+                    }
+                    if spec.id == "undertow" && !(lift && bar_in_sec >= 8) {
+                        // A pluck with the snares, against the hook, until the last drop's arp.
+                        for (st, d, len, vel) in undertow::pull(bar_in_sec, fill || last_bar_of_sec, turn) {
                             push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
                         }
                     }
