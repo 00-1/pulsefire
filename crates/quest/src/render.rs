@@ -154,6 +154,8 @@ pub struct Renderer {
     #[cfg(feature = "desktop")]
     both_sides: [vk::Pipeline; PASSES.len()],
     #[cfg(feature = "desktop")]
+    half: [vk::Pipeline; PASSES.len()],
+    #[cfg(feature = "desktop")]
     reference_active: bool,
     vertices: Buffer,
     /// One per corner: a range of corners is the same range of indices.
@@ -275,6 +277,8 @@ impl Renderer {
             #[cfg(feature = "desktop")]
             both_sides: [vk::Pipeline::null(); PASSES.len()],
             #[cfg(feature = "desktop")]
+            half: [vk::Pipeline::null(); PASSES.len()],
+            #[cfg(feature = "desktop")]
             reference_active: false,
             vertices: Buffer::NULL,
             indices: Buffer::NULL,
@@ -304,7 +308,7 @@ impl Renderer {
             .map_err(ve("pipeline layout"))?;
         let t0 = std::time::Instant::now();
         for pass in PASSES {
-            r.pipelines[pass as usize] = make_pipeline(device, cache, r.render_pass, r.layout, pass, false, true)?;
+            r.pipelines[pass as usize] = make_pipeline(device, cache, r.render_pass, r.layout, pass, Build::Shipping, true)?;
         }
         log::info!("pipelines: {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
 
@@ -332,7 +336,7 @@ impl Renderer {
     pub fn swap_dither_reference(&mut self) -> Res<()> {
         for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
             if *other == vk::Pipeline::null() {
-                *other = unsafe { make_pipeline(&self.device, vk::PipelineCache::null(), self.render_pass, self.layout, pass, true, true)? };
+                *other = unsafe { make_pipeline(&self.device, vk::PipelineCache::null(), self.render_pass, self.layout, pass, Build::Undithered, true)? };
             }
         }
         for (other, pass) in self.dither_reference.iter_mut().zip(PASSES) {
@@ -342,12 +346,27 @@ impl Renderer {
         Ok(())
     }
 
+    /// Swap between the shipping shaders and the same ones working in real 16
+    /// bits where they say `mediump`. False if this build has none.
+    #[cfg(feature = "desktop")]
+    pub fn swap_half(&mut self) -> Res<bool> {
+        for (other, pass) in self.half.iter_mut().zip(PASSES) {
+            if *other == vk::Pipeline::null() {
+                *other = unsafe { make_pipeline(&self.device, vk::PipelineCache::null(), self.render_pass, self.layout, pass, Build::Half, true)? };
+            }
+        }
+        for (other, pass) in self.half.iter_mut().zip(PASSES) {
+            std::mem::swap(other, &mut self.pipelines[pass as usize]);
+        }
+        Ok(cfg!(real_half))
+    }
+
     /// Swap between skipping the faces turned away and drawing every one.
     #[cfg(feature = "desktop")]
     pub fn swap_both_sides(&mut self) -> Res<()> {
         for (other, pass) in self.both_sides.iter_mut().zip(PASSES) {
             if *other == vk::Pipeline::null() {
-                *other = unsafe { make_pipeline(&self.device, vk::PipelineCache::null(), self.render_pass, self.layout, pass, false, false)? };
+                *other = unsafe { make_pipeline(&self.device, vk::PipelineCache::null(), self.render_pass, self.layout, pass, Build::Shipping, false)? };
             }
         }
         for (other, pass) in self.both_sides.iter_mut().zip(PASSES) {
@@ -594,6 +613,17 @@ impl Renderer {
                 bound = Some(pass);
             }
             let (first, corners) = self.ranges[m];
+            if pass == Pass::Sky {
+                // One sky in play, one of each kind in the warm-up.
+                for (at, sky) in (first_inst..first_inst + count).zip(&scene.lists[m]) {
+                    if crate::scenery::is_aurora(sky.rot) {
+                        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipelines[Pass::Aurora as usize]);
+                        bound = Some(Pass::Aurora);
+                    }
+                    d.cmd_draw_indexed(cmd, corners, 1, first, 0, at);
+                }
+                continue;
+            }
             d.cmd_draw_indexed(cmd, corners, count, first, 0, first_inst);
         }
         d.cmd_end_render_pass(cmd);
@@ -610,6 +640,9 @@ pub fn warm_scene() -> Scene {
         let x = m as f32 - MESH_COUNT as f32 / 2.0;
         list.push(Instance { pos: [x, 0.0, -5.0, 0.0], scale: [1.0, 1.0, 1.0, 0.0], rot: [0.0, 0.0, 0.0, 1.0], color: [0.0, 0.0, -1.0, 0.0] });
     }
+    let mut lights = scene.lists[MeshId::Sky as usize][0];
+    lights.rot = crate::scenery::weather(1, 0.0);
+    scene.lists[MeshId::Sky as usize].push(lights);
     // Keep the warm-up piece inside the frustum after ride culling.
     let inst = Instance { pos: [0., 0., -24., 0.], ..Instance::default() };
     scene.ground.push(Ground { piece: 0, behind: true, inst });
@@ -629,7 +662,7 @@ impl Drop for Renderer {
                 d.destroy_pipeline(p, None);
             }
             #[cfg(feature = "desktop")]
-            for p in self.dither_reference.into_iter().chain(self.both_sides) {
+            for p in self.dither_reference.into_iter().chain(self.both_sides).chain(self.half) {
                 d.destroy_pipeline(p, None);
             }
             d.destroy_pipeline_layout(self.layout, None);
@@ -780,9 +813,24 @@ enum Pass {
     /// As [`Pass::Opaque`], but seen from both sides: a flat tile that
     /// tumbles has no other face to show.
     Card = 4,
+    /// [`Pass::Sky`] with northern lights for clouds. Apart, as a compiler
+    /// may work out both sides of a choice for every pixel.
+    Aurora = 5,
 }
 
-const PASSES: [Pass; 5] = [Pass::Opaque, Pass::Card, Pass::Sky, Pass::Glow, Pass::Ground];
+const PASSES: [Pass; 6] = [Pass::Opaque, Pass::Card, Pass::Sky, Pass::Aurora, Pass::Glow, Pass::Ground];
+
+/// Which build of the shaders a pipeline is made from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Build {
+    Shipping,
+    /// From before the dots, for pictures side by side.
+    #[cfg(feature = "desktop")]
+    Undithered,
+    /// The shipping ones with `mediump` taken at its word: 16 bits.
+    #[cfg(feature = "desktop")]
+    Half,
+}
 
 impl Pass {
     fn solid(self) -> bool {
@@ -793,7 +841,7 @@ impl Pass {
     fn cull(self) -> vk::CullModeFlags {
         match self {
             Pass::Opaque | Pass::Ground => vk::CullModeFlags::BACK,
-            Pass::Card | Pass::Sky | Pass::Glow => vk::CullModeFlags::NONE,
+            Pass::Card | Pass::Sky | Pass::Aurora | Pass::Glow => vk::CullModeFlags::NONE,
         }
     }
 }
@@ -816,20 +864,24 @@ macro_rules! shader {
     };
 }
 
-unsafe fn make_pipeline(d: &ash::Device, cache: vk::PipelineCache, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, reference: bool, cull: bool) -> Res<vk::Pipeline> {
-    let (vert, frag) = match (pass, reference) {
-        #[cfg(feature = "desktop")]
-        (Pass::Opaque | Pass::Card, true) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
-        #[cfg(feature = "desktop")]
-        (Pass::Glow, true) => (shader!("glow.vert"), shader!("before-glow.frag")),
-        #[cfg(feature = "desktop")]
-        (Pass::Sky, true) => (shader!("sky.vert"), shader!("before-sky.frag")),
-        #[cfg(feature = "desktop")]
-        (Pass::Ground, true) => (shader!("before-terrain.vert"), shader!("before-terrain.frag")),
-        (Pass::Opaque | Pass::Card, _) => (shader!("scene.vert"), shader!("scene.frag")),
-        (Pass::Sky, _) => (shader!("sky.vert"), shader!("sky.frag")),
-        (Pass::Glow, _) => (shader!("glow.vert"), shader!("glow.frag")),
-        (Pass::Ground, _) => (shader!("terrain.vert"), shader!("terrain.frag")),
+unsafe fn make_pipeline(d: &ash::Device, cache: vk::PipelineCache, render_pass: vk::RenderPass, layout: vk::PipelineLayout, pass: Pass, build: Build, cull: bool) -> Res<vk::Pipeline> {
+    let (vert, frag) = match pass {
+        Pass::Opaque | Pass::Card => (shader!("scene.vert"), shader!("scene.frag")),
+        Pass::Sky | Pass::Aurora => (shader!("sky.vert"), shader!("sky.frag")),
+        Pass::Glow => (shader!("glow.vert"), shader!("glow.frag")),
+        Pass::Ground => (shader!("terrain.vert"), shader!("terrain.frag")),
+    };
+    #[cfg(feature = "desktop")]
+    let (vert, frag) = match (build, pass) {
+        (Build::Shipping, _) => (vert, frag),
+        (Build::Undithered, Pass::Opaque | Pass::Card) => (shader!("before-scene.vert"), shader!("before-scene.frag")),
+        (Build::Undithered, Pass::Glow) => (vert, shader!("before-glow.frag")),
+        (Build::Undithered, Pass::Sky | Pass::Aurora) => (vert, shader!("before-sky.frag")),
+        (Build::Undithered, Pass::Ground) => (shader!("before-terrain.vert"), shader!("before-terrain.frag")),
+        (Build::Half, Pass::Opaque | Pass::Card) => (vert, shader!("half-scene.frag")),
+        (Build::Half, Pass::Glow) => (vert, shader!("half-glow.frag")),
+        (Build::Half, Pass::Sky | Pass::Aurora) => (vert, shader!("half-sky.frag")),
+        (Build::Half, Pass::Ground) => (vert, shader!("half-terrain.frag")),
     };
     let vs = d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&vert), None).map_err(ve("vs"))?;
     let fs = match d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&frag), None) {
@@ -839,13 +891,20 @@ unsafe fn make_pipeline(d: &ash::Device, cache: vk::PipelineCache, render_pass: 
             return Err(ve("fs")(e));
         }
     };
+    // `AURORA` in sky.frag. The other shaders have no constant 0.
+    let aurora = vk::Bool32::from(pass == Pass::Aurora).to_ne_bytes();
+    let entries = [vk::SpecializationMapEntry { constant_id: 0, offset: 0, size: aurora.len() }];
+    let choice = vk::SpecializationInfo::default().map_entries(&entries).data(&aurora);
     let stages = [
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"main"),
-        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main"),
+        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(c"main").specialization_info(&choice),
     ];
     let ground = pass == Pass::Ground;
     let stride = if ground { std::mem::size_of::<Land>() } else { std::mem::size_of::<Vertex>() };
-    let shared = ground && !reference;
+    #[cfg(feature = "desktop")]
+    let shared = ground && build != Build::Undithered;
+    #[cfg(not(feature = "desktop"))]
+    let (shared, Build::Shipping) = (ground, build);
     let bindings = [
         vk::VertexInputBindingDescription { binding: 0, stride: stride as u32, input_rate: vk::VertexInputRate::VERTEX },
         vk::VertexInputBindingDescription { binding: 1, stride: std::mem::size_of::<Instance>() as u32, input_rate: vk::VertexInputRate::INSTANCE },
@@ -978,9 +1037,12 @@ mod tests {
     #[test]
     fn the_warm_up_draws_with_every_pipeline() {
         let scene = warm_scene();
-        for pass in PASSES.into_iter().filter(|&p| p != Pass::Ground) {
+        for pass in PASSES.into_iter().filter(|&p| p != Pass::Ground && p != Pass::Aurora) {
             assert!((0..MESH_COUNT).any(|m| pass_of(m) == pass && !scene.lists[m].is_empty()), "{pass:?}");
         }
-        assert!(scene.lists.iter().all(|l| l.len() == 1) && scene.ground.len() == 1);
+        // The last sky is the one with the lights: its pipeline stays bound.
+        let skies: Vec<bool> = scene.lists[MeshId::Sky as usize].iter().map(|s| crate::scenery::is_aurora(s.rot)).collect();
+        assert_eq!(skies, [false, true]);
+        assert!(scene.lists.iter().enumerate().all(|(m, l)| m == MeshId::Sky as usize || l.len() == 1) && scene.ground.len() == 1);
     }
 }

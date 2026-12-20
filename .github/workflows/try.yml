@@ -27,7 +27,7 @@ jobs:
           save-if: false
       - name: Software GPU
         if: contains(inputs.cmd, 'screenshot')
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc spirv-tools
       - name: Run
         env:
           CMD: ${{ inputs.cmd }}

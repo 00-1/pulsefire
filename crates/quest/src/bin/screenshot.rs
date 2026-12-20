@@ -13,6 +13,8 @@ mod dither;
 mod film;
 #[path = "screenshot/flashes.rs"]
 mod flashes;
+#[path = "screenshot/half.rs"]
+mod half;
 #[path = "screenshot/legible.rs"]
 mod legible;
 #[path = "screenshot/store.rs"]
@@ -576,13 +578,20 @@ unsafe fn run(out: &Path) {
         assert!(counts, "GPU budget checks require Vulkan pipeline statistics");
     }
     let features = vk::PhysicalDeviceFeatures { pipeline_statistics_query: counts.into(), ..Default::default() };
+    // For `half`: only its shaders use it.
+    let known = instance.enumerate_device_extension_properties(pdev).expect("device extensions");
+    let half = ash::khr::shader_float16_int8::NAME;
+    let half = known.iter().any(|e| e.extension_name_as_c_str() == Ok(half)).then_some(half.as_ptr());
+    let mut f16s = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true);
     let device = instance
         .create_device(
             pdev,
             &vk::DeviceCreateInfo::default()
                 .queue_create_infos(&[vk::DeviceQueueCreateInfo::default().queue_family_index(qfi).queue_priorities(&[1.0])])
                 .enabled_features(&features)
-                .push_next(&mut mv),
+                .enabled_extension_names(half.as_slice())
+                .push_next(&mut mv)
+                .push_next(&mut f16s),
             None,
         )
         .expect("vkCreateDevice");
@@ -1014,6 +1023,7 @@ fn culling_shows_nothing(cam: &mut Camera, scene: &mut Scene, name: &str, out: &
 fn arena_gallery(cam: &mut Camera, out: &Path) {
     let profile = Profile::default();
     let mut holes = Vec::new();
+    let mut coarse = Vec::new();
     for spec in pulsefire_audio::song::CATALOGUE {
         let song = Song::generate(spec);
         let pulses = pulsefire::game::PulseTrack::from_song(&song);
@@ -1029,6 +1039,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         let n = cam.capture(&scene, &out.join(format!("arena-{}.png", spec.id)));
         println!("arena {}: instances {n}", spec.id);
         holes.extend(culling_shows_nothing(cam, &mut scene, spec.id, out));
+        coarse.extend(half::compare(cam, &scene, spec.id, out));
         if spec.id == "tin-carousel" {
             dither::compare(cam, &scene, out, "arena-tin-carousel");
         }
@@ -1065,6 +1076,7 @@ fn arena_gallery(cam: &mut Camera, out: &Path) {
         }
     }
     assert!(holes.is_empty(), "{holes:?}");
+    assert!(coarse.is_empty(), "{coarse:?}");
 }
 
 /// Every species near enough to judge its drawing, just before its beat:

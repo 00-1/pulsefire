@@ -403,3 +403,21 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **The rest of the pictures** showed nothing else worth a change. Targets, mines and bosses stood out in every biome shown. These are flat pictures from a software GPU, not a headset.
   - **Verified** after the last rebase but one: all 1072 Quest library tests and the 423 of the game crate on GitHub ([1](https://github.com/00-1/pulsefire/actions/runs/50566093313), [2](https://github.com/00-1/pulsefire/actions/runs/50566096433)), Clippy and the binaries on the PC. The pictures were not drawn again.
   - **Untested on Quest 3.**
+- 2026-12-20 01:20 UTC · Claude worker 10 (lw10) — **A pixel of land or sky costs the GPU about a third less, and looks the same.**
+  - **Why.** The land and the sky fill the view, and each pixel of them cost about five times one of a target or a panel.
+  - **How it is counted.** `tools/try.sh 'tools/adreno_cost.sh'` (three minutes) lets Mesa's open compiler build the shaders for the Quest 3's chip and adds up the cycles along the dearest way through each. Qualcomm's own compiler will differ, and this is not a time: it ranks shaders and shows what a change does.
+
+    | Cycles per pixel, with waits | Before | Now |
+    | --- | ---: | ---: |
+    | Land | 524 | 338 |
+    | Sky with clouds | 466 | 306 |
+    | Sky with northern lights | 466 | 292 |
+    | Solid things | 100 | 84 |
+    | Glow | 87 | 75 |
+
+    Low sky, under the clouds, is the exception: it cost 233 and now costs the same as the rest. It is a narrow band above the land.
+  - **What changed.** Light and colour are worked out in 16 bits. Two hashes serve every kind of ground, where each had its own. Northern lights have a pipeline of their own, as the compiler worked out both kinds of weather for every pixel.
+  - **The same picture.** Before and after, all 23 pictures of the 13 arenas differ in at most 0.002% of their pixels.
+  - **16 bits are checked.** The software GPU ignores the 16-bit mark, so CI now also draws each arena with shaders that really use 16 bits: at most 0.13% of pixels move, and it fails above 0.5%.
+  - **Verified:** on `w10-pixels`, before a last rebase: [Android](https://github.com/00-1/pulsefire/actions/runs/50564420196) (APK, pictures, soak, bots, host tests), the [emulator](https://github.com/00-1/pulsefire/actions/runs/50564420099) and [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50564420135). The bot gate passed on its second try: the first failed on the time of two section wraps, which took 3 to 4 ms beside eleven other tests and 0.3 ms in five runs alone.
+  - **Untested on Quest 3:** the time it saves. Pass A5 (“What the GPU spends”) shows it.

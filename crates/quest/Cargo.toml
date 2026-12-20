@@ -33,6 +33,11 @@ name = "xr_desktop"
 path = "src/bin/xr_desktop.rs"
 required-features = ["xr-desktop"]
 
+# What the shaders cost on Adreno (tools/adreno_cost.sh).
+[[example]]
+name = "shader_cost"
+required-features = ["desktop"]
+
 # Perfect-bot regression gate over every chart (release + desktop only).
 [[test]]
 name = "bot_gate"

@@ -87,7 +87,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: crates/quest, save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - name: Install lavapipe and glslc
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1 glslc spirv-tools
       - name: Test peak frame retention
         working-directory: crates/quest
         run: cargo test --release --features desktop --bin screenshot

@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ANDROID_NDK_HOME");
     let android = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android");
     let desktop = std::env::var_os("CARGO_FEATURE_DESKTOP").is_some();
+    println!("cargo:rustc-check-cfg=cfg(real_half)");
     if !android && !desktop {
         return;
     }
@@ -46,6 +47,21 @@ fn main() {
         println!("cargo:rerun-if-changed=tests/shaders");
         for name in ["before-scene.vert", "before-scene.frag", "before-glow.frag", "before-sky.frag", "before-terrain.vert", "before-terrain.frag"] {
             compile("tests/shaders", name);
+        }
+        // What `mediump` allows, done in real 16 bits. The software GPU takes
+        // no notice of the hint, so a picture would not show a wrong one.
+        // Without spirv-opt these are plain copies, and `swap_half` says so.
+        let mut real = true;
+        for name in ["scene.frag", "sky.frag", "glow.frag", "terrain.frag"] {
+            let (src, dst) = (out.join(format!("{name}.spv")), out.join(format!("half-{name}.spv")));
+            let made = Command::new("spirv-opt").arg("--convert-relaxed-to-half").arg(&src).arg("-o").arg(&dst).status();
+            if !made.is_ok_and(|s| s.success()) {
+                real = false;
+                std::fs::copy(&src, &dst).expect("copy shader");
+            }
+        }
+        if real {
+            println!("cargo:rustc-cfg=real_half");
         }
     }
 }

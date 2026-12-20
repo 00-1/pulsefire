@@ -54,12 +54,18 @@ const STARS: usize = 110;
 /// Beats in which the weather drifts through its pattern once.
 const DRIFT_BEATS: f64 = 96.0;
 
+const AURORA: f32 = 9.0;
+
+/// Whether `weather` has northern lights: they have a pipeline of their own.
+pub fn is_aurora(weather: [f32; 4]) -> bool {
+    weather[1] == AURORA
+}
+
 /// Weather over biome `theme` at `beat`, as `sky.frag` reads it: drift in
 /// radians, how much of the sky stays clear (-2..2; `AURORA` for curtains of
 /// light instead of clouds), how fine the clouds are across the way (0 is
 /// bands from side to side), and brightness.
 pub fn weather(theme: u8, beat: f64) -> [f32; 4] {
-    const AURORA: f32 = 9.0;
     let (clear, fine, level) = match theme {
         // Glasswork, Salt Radio: northern lights.
         1 => (AURORA, 0.6, 0.8),
