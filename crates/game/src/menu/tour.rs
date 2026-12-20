@@ -4,7 +4,7 @@
 
 use super::*;
 use super::results_news::{goal_line, goal_width};
-use crate::profile::{TourBest, BLASTER_TOUR, BLASTER_TOUR_LEAST, TOUR_ONE_HAND_PREFIX};
+use crate::profile::{TourBest, BLASTER_TOUR, BLASTER_TOUR_LEAST, TOUR_ONE_HAND_PREFIX, WEEKLY_PREFIX};
 
 /// Where TOUR and ENDLESS name the reward they still open: right-aligned
 /// beside the duration, where ENDLESS puts a shell it opened.
@@ -61,6 +61,10 @@ pub struct TourRun {
     pub difficulty: Difficulty,
     /// Every song for the dominant hand alone; its bests are kept apart.
     pub one_hand: bool,
+    /// What every song is played with: 1 HAND, or the week's.
+    pub modifier: Modifier,
+    /// Its bests' key, fixed at the start: a week may end during its tour.
+    pub key: String,
     pub songs: Vec<usize>,
     /// Grade and score of each song played so far.
     pub played: Vec<(Grade, u64)>,
@@ -94,19 +98,36 @@ impl FrontEnd {
         pos.map_or(String::new(), |(i, n)| format!("{}/{n}  ", i + 1))
     }
 
-    fn tour_open(&self, list: &[usize], d: Difficulty) -> bool {
+    /// The songs of a page; None for ENDLESS.
+    fn page_songs(&self, page: usize) -> Option<Vec<usize>> {
+        let all = tours(&self.songs);
+        match self.week() {
+            Some(w) if page == all.len() => Some(weekly::weekly(&self.songs, w).0),
+            _ => all.into_iter().nth(page),
+        }
+    }
+
+    /// The key of the bests of the page on show.
+    fn page_key(&self, list: &[usize]) -> String {
+        let hand = if self.one_hand_runs { TOUR_ONE_HAND_PREFIX } else { "" };
+        match self.week().filter(|_| self.weekly_page()) {
+            Some(w) => format!("{hand}{WEEKLY_PREFIX}{w}:{}", tour_key(&self.songs, list, false)),
+            None => tour_key(&self.songs, list, self.one_hand_runs),
+        }
+    }
+
+    pub(super) fn tour_open(&self, list: &[usize], d: Difficulty) -> bool {
         list.iter().all(|&s| progress::song_unlocked(&self.profile, &self.songs[s]) && progress::difficulty_unlocked(&self.profile, &self.songs[s], d))
     }
 
     /// Show tour `i`: its first song gives the arena palette and the preview.
     pub(super) fn select_tour(&mut self, i: usize) {
-        let all = tours(&self.songs);
         self.tour = i;
         self.section = 0;
-        // The page after the last tour is ENDLESS.
-        if let Some(list) = all.get(i) {
+        // The last page is ENDLESS.
+        if let Some(list) = self.page_songs(i) {
             self.song = list[0];
-            self.browse_expert(|fe| fe.tour_open(list, Difficulty::Expert));
+            self.browse_expert(|fe| fe.tour_open(&list, Difficulty::Expert));
         } else {
             self.browse_expert(|fe| fe.endless_open_at(Difficulty::Expert));
         }
@@ -116,17 +137,24 @@ impl FrontEnd {
     pub(super) fn step_tour(&mut self, dir: usize, cmds: &mut Vec<Command>) {
         self.tour_run = None;
         self.endless = None;
-        let n = count(&self.songs) + 1;
+        let n = self.tour_pages();
         self.select_tour((self.tour + dir) % n);
         cmds.push(Command::Preview(self.preview()));
     }
 
     pub(super) fn start_tour(&mut self, cmds: &mut Vec<Command>) {
-        let songs = tours(&self.songs)[self.tour].clone();
+        let Some(songs) = self.page_songs(self.tour) else { return };
         if !self.tour_open(&songs, self.difficulty) {
             return;
         }
-        self.tour_run = Some(TourRun { tour: self.tour, difficulty: self.difficulty, one_hand: self.one_hand_runs, songs, played: Vec::new(), new_best: false, over: false });
+        let one_hand = self.one_hand_runs;
+        let modifier = match (self.weekly_page(), one_hand) {
+            (true, _) => self.weekly_modifier(),
+            (false, true) => Modifier::OneHand,
+            (false, false) => Modifier::None,
+        };
+        let key = self.page_key(&songs);
+        self.tour_run = Some(TourRun { tour: self.tour, difficulty: self.difficulty, one_hand, modifier, key, songs, played: Vec::new(), new_best: false, over: false });
         self.next_tour_song(cmds);
     }
 
@@ -134,11 +162,11 @@ impl FrontEnd {
     pub(super) fn next_tour_song(&mut self, cmds: &mut Vec<Command>) {
         let Some(run) = self.tour_run.as_ref().filter(|r| !r.over) else { return };
         let Some(&song) = run.songs.get(run.played.len()) else { return };
-        let (d, one_hand) = (run.difficulty, run.one_hand);
+        let (d, modifier) = (run.difficulty, run.modifier);
         self.song = song;
         self.section = 0;
         self.start(song, d, false, 100, None, cmds);
-        self.current_modifier = if one_hand { Modifier::OneHand } else { Modifier::None };
+        self.current_modifier = modifier;
     }
 
     /// Fold a finished song into the tour. The best is stored after every
@@ -147,9 +175,8 @@ impl FrontEnd {
         let Some(run) = self.tour_run.as_mut().filter(|t| !t.over && t.songs.get(t.played.len()) == Some(&r.song)) else { return };
         run.played.push((r.grade, r.score));
         run.over = !r.cleared() || run.played.len() == run.songs.len();
-        let (difficulty, one_hand, cleared, score) = (run.difficulty, run.one_hand, run.cleared(), run.score());
-        let best = TourBest { songs: tour_key(&self.songs, &run.songs, one_hand), difficulty, cleared, score, assist: r.assist };
-        let better = !self.estimated_run && cleared > 0 && self.profile.record_tour(best);
+        let best = TourBest { songs: run.key.clone(), difficulty: run.difficulty, cleared: run.cleared(), score: run.score(), assist: r.assist };
+        let better = !self.estimated_run && best.cleared > 0 && self.profile.record_tour(best);
         if let Some(run) = &mut self.tour_run {
             run.new_best |= better;
         }
@@ -168,12 +195,21 @@ impl FrontEnd {
     pub(super) fn tour_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.6, 1.0);
         let p = &self.profile;
-        let all = tours(&self.songs);
-        let list = &all[self.tour];
-        let run = self.tour_run.as_ref().filter(|r| (r.tour, r.difficulty, r.one_hand) == (self.tour, self.difficulty, self.one_hand_runs));
-        l.label(format!("{} / {}", self.tour + 1, all.len() + 1), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
+        let Some(list) = &self.page_songs(self.tour) else { return l };
+        let key = self.page_key(list);
+        let run = self.tour_run.as_ref().filter(|r| r.difficulty == self.difficulty && r.key == key);
+        l.label(format!("{} / {}", self.tour + 1, self.tour_pages()), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);
         l.label(format!("* {}", p.total_stars()), 0.76, 0.47, ui::SMALL_PX, Align::Right, ui::GOLD);
-        l.label(format!("TOUR {}", self.tour + 1), 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
+        let title = if self.weekly_page() {
+            // The week's modifier beside the name.
+            let (icon, name) = modifier_look(self.weekly_modifier());
+            l.icon(icon, 0.33, 0.375, ui::SMALL_PX, ui::ACCENT);
+            l.label(name, 0.41, 0.37, ui::SMALL_PX, Align::Left, ui::ACCENT);
+            "WEEKLY".into()
+        } else {
+            format!("TOUR {}", self.tour + 1)
+        };
+        l.label(title, 0.0, 0.40, ui::HEAD_PX * 1.1, Align::Centre, [1.0, 1.0, 1.0]);
         for (act, x, arrow) in [(Act::PrevTour, -0.72, "<"), (Act::NextTour, 0.72, ">")] {
             l.button(act, Rect::new(x, 0.13, 0.12, 0.24), arrow, true, ButtonLook::Normal);
         }
@@ -216,7 +252,6 @@ impl FrontEnd {
         if let Some((icon, what)) = goal.filter(|_| run.is_none()) {
             goal_line(&mut l, "@", icon, &what, GOAL_RIGHT - goal_width("@", &what), GOAL_Y);
         }
-        let key = tour_key(&self.songs, list, self.one_hand_runs);
         self.tour_header(&mut l, run.is_some(), &key);
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {
             let x = -0.5625 + 0.375 * i as f32;

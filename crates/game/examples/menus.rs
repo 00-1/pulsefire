@@ -344,6 +344,12 @@ fn main() {
         }
     }
     s.shot("21-tour-totals", Some(Act::StartTour));
+    // WEEKLY, between the tours and ENDLESS.
+    s.click(Act::PrevTour);
+    s.click(Act::PrevTour);
+    s.shot("21-weekly", Some(Act::StartTour));
+    s.click(Act::NextTour);
+    s.click(Act::NextTour);
     // ENDLESS, the page before the first: new, then after a run of eight drops.
     s.click(Act::PrevTour);
     s.shot("26-endless", Some(Act::StartTour));

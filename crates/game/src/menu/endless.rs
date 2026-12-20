@@ -127,7 +127,7 @@ impl FrontEnd {
     }
 
     pub(super) fn endless_page(&self) -> bool {
-        self.tour == tour::count(&self.songs)
+        self.tour + 1 == self.tour_pages()
     }
 
     /// Songs a run draws from: every unlocked one with a drop.
@@ -248,7 +248,7 @@ impl FrontEnd {
     pub(super) fn endless_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.6, 1.0);
         let p = &self.profile;
-        let pages = tour::count(&self.songs) + 1;
+        let pages = self.tour_pages();
         let pool = self.endless_pool();
         let run = self.endless.as_ref().filter(|r| (r.start, r.one_hand) == (self.difficulty, self.one_hand_runs));
         l.label(format!("{pages} / {pages}"), 0.0, 0.47, ui::SMALL_PX, Align::Centre, ui::DIM);

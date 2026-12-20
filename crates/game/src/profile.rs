@@ -563,11 +563,15 @@ pub const ENDLESS_ONE_HAND_KEY: &str = "endless-1hand";
 /// [`Profile::tour_cleared`] still counts the songs.
 pub const TOUR_ONE_HAND_PREFIX: &str = "1hand:";
 
+/// In front of the song ids of a weekly tour (`menu::weekly`), after the one
+/// for 1 HAND if any: `weekly:<week>:`, weeks since 1970 from Monday on.
+pub const WEEKLY_PREFIX: &str = "weekly:";
+
 /// Best run of a tour (`menu::tour`) on one difficulty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TourBest {
     /// Its song ids joined by commas: a changed setlist is another tour.
-    /// After [`TOUR_ONE_HAND_PREFIX`] for one hand.
+    /// After [`TOUR_ONE_HAND_PREFIX`] for one hand and [`WEEKLY_PREFIX`].
     pub songs: String,
     pub difficulty: Difficulty,
     /// Songs cleared before the tour ended.
@@ -582,6 +586,10 @@ impl TourBest {
     /// A best of ENDLESS, not of a tour.
     pub fn endless(&self) -> bool {
         self.songs == ENDLESS_KEY || self.songs == ENDLESS_ONE_HAND_KEY
+    }
+    /// A tour cleared to its last song, without assist.
+    pub fn whole(&self) -> bool {
+        !self.endless() && !self.assist && self.cleared as usize == self.songs.split(',').count()
     }
 }
 
@@ -912,7 +920,7 @@ impl Profile {
     }
     /// A tour was cleared to its last song on `least` or harder, without assist.
     pub fn tour_cleared_on(&self, least: Difficulty) -> bool {
-        self.tours.iter().any(|t| !t.endless() && !t.assist && t.difficulty >= least && t.cleared as usize == t.songs.split(',').count())
+        self.tours.iter().any(|t| t.difficulty >= least && t.whole())
     }
 
     /// Modifier medals earned over every song and difficulty.

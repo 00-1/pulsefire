@@ -14,7 +14,7 @@ pub fn plausible_day(day: u32) -> u32 {
 }
 
 /// SplitMix64 finaliser: neighbouring days give unrelated picks.
-fn mix(day: u32) -> u64 {
+pub(super) fn mix(day: u32) -> u64 {
     let mut z = u64::from(day).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -137,7 +137,9 @@ impl FrontEnd {
             return;
         }
         self.dirty |= (self.host_day == Some(0)) != (day == 0);
+        let week = self.week();
         self.host_day = Some(day);
+        self.weekly_dated(week);
         if day == 0 {
             return;
         }

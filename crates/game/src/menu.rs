@@ -55,6 +55,7 @@ pub use routes::route_label;
 pub use rewards::RewardPreview;
 pub mod tour;
 pub use tour::TourRun;
+pub mod weekly;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -161,6 +162,8 @@ pub enum Act {
     Equip(Key, u8),
     /// Title: song select on the day's song and modifier.
     Daily,
+    /// Title: the week's tour.
+    Weekly,
     /// Title: open the player slots.
     Players,
     /// Players: hand over to slot `n`.
@@ -1570,7 +1573,8 @@ impl FrontEnd {
             Act::Equip(k, i) => self.equip(k, i, cmds),
             Act::Record(song, d) => self.open_record(song, d, cmds),
             Act::Daily => self.open_daily(cmds),
-            Act::PrevTour => self.step_tour(tour::count(&self.songs), cmds),
+            Act::Weekly => self.open_weekly(cmds),
+            Act::PrevTour => self.step_tour(self.tour_pages() - 1, cmds),
             Act::NextTour => self.step_tour(1, cmds),
             Act::OneHandRuns => {
                 self.one_hand_runs ^= true;
@@ -1664,6 +1668,13 @@ impl FrontEnd {
             for (i, &(act, icon, text, on, look)) in todo.iter().enumerate() {
                 let cell = if todo.len() == 1 { wide } else { both[i] };
                 l.chip(act, cell, icon, text, on, look);
+            }
+        }
+        // Where nothing is left to do, its row is WEEKLY's.
+        if let Some((text, done)) = self.weekly_title().filter(|_| todo.is_empty() && !early) {
+            l.chip(Act::Weekly, next(), Icon::Tour, text, true, if done { ButtonLook::Normal } else { ButtonLook::Selected });
+            if done {
+                l.buttons.last_mut().expect("just pushed").accent = ui::GOLD;
             }
         }
         let mut settings = next();

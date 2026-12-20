@@ -490,6 +490,17 @@ TOUR on the title plays a fixed set of songs back to back on one difficulty (`ga
 * The tour screen shows songs, stars and bests; after a tour it shows each song's grade and score with the total.
 * Once MINT is open, the page names HELIX with Hard's bars until a Hard or Expert tour is cleared. Before that it names MINT.
 
+### Weekly
+
+WEEKLY is the page of the TOUR screen before ENDLESS (`game/src/menu/weekly.rs`): a tour of four songs with a modifier that changes every Monday.
+
+* Songs and modifier follow from the date alone, so every player slot and every headset has the same week. The setlist is shuffled and dealt out: with twelve songs each comes up once in three weeks. MIRROR and FADE take turns. Not 1 LIFE, where one miss in four songs would end it.
+* The rules are a tour's: one try per song, no No-Fail, any difficulty, and locked songs show the stars they need. **1 HAND** takes the modifier's place and keeps its own bests.
+* The title shows WEEKLY with the number of weeks cleared, lit until this week's tour is, then gold with a tick. It waits until all four songs are open and nothing is left to set up; the page is there before that. An assisted clear does not count.
+* Clearing one counts as a whole tour for MINT and HELIX, and its songs earn modifier medals as usual. Players' bests for the week are ranked on the page, but add nothing to the crowns counted in PLAYER.
+* Without a date (DAILY, below) there is no page. A tour still running at midnight on Sunday counts for the week it began in.
+* Profile line: a tour's, with `weekly:<week>:` before the song ids (after `1hand:`), weeks since 1970.
+
 ### Endless
 
 ENDLESS is the last page of the TOUR screen (`game/src/menu/endless.rs`): drops of the unlocked songs back to back until the life bar is empty.
