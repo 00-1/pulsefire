@@ -19,7 +19,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 15] = ["set", "untaught", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career"];
+const KNOWN_LINES: [&str; 16] = ["set", "untaught", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career", "weekly"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -554,6 +554,22 @@ pub struct Daily {
     pub best: u32,
 }
 
+/// One week's WEEKLY (`menu::weekly`): a tour with a modifier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Weekly {
+    /// Monday-based weeks since 1970 (`menu::weekly::week_of`).
+    pub week: u32,
+    /// The tour's song ids, as in `TourBest::songs` (no 1 HAND prefix).
+    pub songs: String,
+    /// A newer build's modifier is kept as its bit and never offered.
+    pub modifier: Modifier,
+    pub unknown_modifier: Option<u32>,
+    pub done: bool,
+    /// Weeks completed in a row (`week` included once `done`).
+    pub streak: u32,
+    pub best: u32,
+}
+
 /// `TourBest::songs` of ENDLESS bests (`menu::endless`): not a song id.
 pub const ENDLESS_KEY: &str = "endless";
 /// The same for runs with 1 HAND.
@@ -627,6 +643,9 @@ pub struct Profile {
     pub daily: Option<Daily>,
     /// Earlier songs in this DAILY rotation. The current pick lives in daily.
     pub drawn: std::collections::BTreeSet<String>,
+    /// The latest WEEKLY pick and streak (`menu::weekly`). Older builds
+    /// keep the line as an unknown one.
+    pub weekly: Option<Weekly>,
     pub career: Career,
     /// Lines this build does not understand (a newer build's line kinds and
     /// settings, offsets for unknown audio routes), kept verbatim and
@@ -695,6 +714,7 @@ fn layout(kind: &str) -> (usize, usize) {
         "medal" | "mission" => (4, 3),
         "tour" => (6, 3),
         "daily" => (7, 4),
+        "weekly" => (7, 2),
         "career" => (4, 1),
         _ => (2, 1), // header, tutorial, calibrated
     }
@@ -709,6 +729,9 @@ fn row_key(f: &[&str]) -> String {
     let number = |s: &str| s.parse::<u32>().expect("validated profile number");
     if let ["daily", day, song, bit, ..] = f {
         return format!("daily {} {song} {}", number(day), number(bit));
+    }
+    if let ["weekly", week, ..] = f {
+        return format!("weekly {}", number(week));
     }
     if let ["practice", song, diff, start, _, _, bars, ..] = f {
         return practice_key(song, diff, number(start), number(bars));
@@ -1050,6 +1073,10 @@ impl Profile {
         for id in &self.drawn {
             let _ = writeln!(s, "drawn {id}");
         }
+        if let Some(w) = &self.weekly {
+            let bit = w.unknown_modifier.unwrap_or_else(|| u32::from(w.modifier.medal_bit()));
+            let _ = writeln!(s, "weekly {} {} {bit} {} {} {}", w.week, w.songs, u8::from(w.done), w.streak, w.best);
+        }
         if self.career != Career::default() || self.tails.contains_key("career") {
             let _ = writeln!(s, "career {} {} {}", self.career.hits, self.career.combo, self.career.secs);
         }
@@ -1304,6 +1331,21 @@ impl Profile {
                         best: streak.max(best),
                     });
                 }
+                ["weekly", week, songs, modifier, _, streak, best, ..] => {
+                    let streak: u32 = streak.parse().map_err(|_| err())?;
+                    let best: u32 = best.parse().map_err(|_| err())?;
+                    let bit: u32 = modifier.parse().map_err(|_| err())?;
+                    let known = Modifier::ALL.into_iter().find(|m| u32::from(m.medal_bit()) == bit);
+                    p.weekly = Some(Weekly {
+                        week: week.parse().map_err(|_| err())?,
+                        songs: (*songs).to_string(),
+                        modifier: known.unwrap_or_default(),
+                        unknown_modifier: known.is_none().then_some(bit),
+                        done: flag(&f, 4, &mut held),
+                        streak,
+                        best: streak.max(best),
+                    });
+                }
                 ["career", hits, combo, rest @ ..] => {
                     let secs = rest.first().map_or(Ok(0), |s| s.parse()).map_err(|_| err())?;
                     p.career = Career { hits: hits.parse().map_err(|_| err())?, combo: combo.parse().map_err(|_| err())?, secs };
@@ -1317,7 +1359,7 @@ impl Profile {
             // replaces the earlier one: so it does its trailing fields.
             if p.extra.len() == extras {
                 match f[0] {
-                    "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "career" => {
+                    "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "weekly" | "career" => {
                         p.tails.retain(|k, _| k.split(' ').next() != Some(f[0]));
                         p.flags.retain(|k, _| k.split(' ').next() != Some(f[0]));
                     }
@@ -1676,6 +1718,23 @@ mod tests {
         let old = Profile::parse("pulsefire-profile 1\ndaily 20805 glasswork 0 1 4\n").unwrap();
         assert_eq!(old.daily.unwrap().best, 4);
         assert!(Profile::parse("pulsefire-profile 1\ndaily x glasswork 0 0 1\n").is_err());
+    }
+
+    #[test]
+    fn weekly_round_trips_and_keeps_a_newer_modifier_and_fields() {
+        let mut p = Profile::default();
+        for modifier in Modifier::ALL {
+            p.weekly = Some(Weekly { week: 2_971, songs: "glasswork,ember-relay".into(), modifier, unknown_modifier: None, done: modifier == Modifier::Fade, streak: 3, best: 5 });
+            assert_eq!(Profile::parse(&p.to_text()).unwrap(), p);
+        }
+        let newer = "pulsefire-profile 1\nweekly 2971 a,b 64 2 1 1 goal\n";
+        let p = Profile::parse(newer).unwrap();
+        let w = p.weekly.as_ref().unwrap();
+        assert_eq!((w.unknown_modifier, w.done, w.streak), (Some(64), true, 1));
+        assert!(p.to_text().ends_with("weekly 2971 a,b 64 2 1 1 goal\n"), "{}", p.to_text());
+        assert!(Profile::parse("pulsefire-profile 1\nweekly x a 2 0 1 1\n").is_err());
+        assert!(Profile::parse("pulsefire-profile 1\nweekly 5 a 2 0 1\n").is_err());
+        assert!(Profile::default().to_text().lines().all(|l| !l.starts_with("weekly")));
     }
 
     #[test]

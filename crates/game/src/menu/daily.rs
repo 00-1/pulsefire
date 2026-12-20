@@ -14,7 +14,7 @@ pub fn plausible_day(day: u32) -> u32 {
 }
 
 /// SplitMix64 finaliser: neighbouring days give unrelated picks.
-fn mix(day: u32) -> u64 {
+pub(super) fn mix(day: u32) -> u64 {
     let mut z = u64::from(day).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -141,6 +141,7 @@ impl FrontEnd {
         if day == 0 {
             return;
         }
+        self.set_week(day);
         let old = self.profile.daily.as_ref();
         let eligible = |s: &SongInfo| !s.tutorial && progress::song_unlocked(&self.profile, s);
         // A flight west keeps the newer day. Replace an unavailable song
@@ -243,12 +244,14 @@ impl FrontEnd {
     /// Title: DAILY beside TOUR, with the streak: lit until the day is done,
     /// then gold with a tick.
     pub(super) fn daily_title(&self, l: &mut Layout<Act>, row: Rect) {
+        // TOUR is lit while the WEEKLY tour is still to do.
+        let tour = if self.weekly_open() { ButtonLook::Selected } else { ButtonLook::Normal };
         let Some(d) = self.active_daily() else {
-            l.chip(Act::Tour, row, Icon::Tour, "TOUR", true, ButtonLook::Normal);
+            l.chip(Act::Tour, row, Icon::Tour, "TOUR", true, tour);
             return;
         };
         let [left, right] = title_cells(row);
-        l.chip(Act::Tour, left, Icon::Tour, "TOUR", true, ButtonLook::Normal);
+        l.chip(Act::Tour, left, Icon::Tour, "TOUR", true, tour);
         let text = match (d.done, d.streak) {
             (true, n) => format!("DAILY \u{2713}{n}"),
             (false, 0) => "DAILY".into(),

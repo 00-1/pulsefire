@@ -54,6 +54,7 @@ pub use held::HOLD_SECS;
 pub use routes::route_label;
 pub use rewards::RewardPreview;
 pub mod tour;
+pub mod weekly;
 pub use tour::TourRun;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,6 +173,8 @@ pub enum Act {
     StartTour,
     /// TOUR and ENDLESS for one hand, on or off.
     OneHandRuns,
+    /// Tour screen: the WEEKLY modifier on the week's tour, on or off.
+    WeeklyMod,
     /// Results inside a tour: play its next song.
     NextTourSong,
     /// Results inside a tour: end it (or leave a finished one) for its totals.
@@ -385,6 +388,8 @@ pub struct FrontEnd {
     endless: Option<endless::EndlessRun>,
     /// The next tour or ENDLESS run is for one hand (until the app closes, as MOD).
     one_hand_runs: bool,
+    /// The week's tour is played with its modifier (on each visit to TOUR).
+    weekly_armed: bool,
     /// Play time not yet a whole second in the career totals.
     play_secs: f64,
     pose: PanelPose,
@@ -626,6 +631,7 @@ impl FrontEnd {
             tour_run: None,
             endless: None,
             one_hand_runs: one_hand,
+            weekly_armed: true,
             play_secs: 0.0,
             pose: PanelPose { centre: Vec3::ZERO, yaw: 0.0 },
             anchor: true,
@@ -1539,7 +1545,8 @@ impl FrontEnd {
             Act::Tour => {
                 self.tour_run = None;
                 self.endless = None;
-                self.select_tour(self.tour);
+                self.weekly_armed = true;
+                self.select_tour(self.weekly_page().unwrap_or(self.tour));
                 self.go(Screen::Tour, cmds);
             }
             Act::Records => {
@@ -1574,6 +1581,10 @@ impl FrontEnd {
             Act::NextTour => self.step_tour(1, cmds),
             Act::OneHandRuns => {
                 self.one_hand_runs ^= true;
+                self.dirty = true;
+            }
+            Act::WeeklyMod => {
+                self.weekly_armed ^= true;
                 self.dirty = true;
             }
             Act::StartTour if self.endless_page() => self.start_endless(cmds),

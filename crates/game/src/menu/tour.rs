@@ -61,6 +61,10 @@ pub struct TourRun {
     pub difficulty: Difficulty,
     /// Every song for the dominant hand alone; its bests are kept apart.
     pub one_hand: bool,
+    /// Every song's modifier: 1 HAND, the WEEKLY one or none.
+    pub modifier: Modifier,
+    /// Some song was played with aim assist.
+    pub flagged: bool,
     pub songs: Vec<usize>,
     /// Grade and score of each song played so far.
     pub played: Vec<(Grade, u64)>,
@@ -94,7 +98,7 @@ impl FrontEnd {
         pos.map_or(String::new(), |(i, n)| format!("{}/{n}  ", i + 1))
     }
 
-    fn tour_open(&self, list: &[usize], d: Difficulty) -> bool {
+    pub(super) fn tour_open(&self, list: &[usize], d: Difficulty) -> bool {
         list.iter().all(|&s| progress::song_unlocked(&self.profile, &self.songs[s]) && progress::difficulty_unlocked(&self.profile, &self.songs[s], d))
     }
 
@@ -126,7 +130,7 @@ impl FrontEnd {
         if !self.tour_open(&songs, self.difficulty) {
             return;
         }
-        self.tour_run = Some(TourRun { tour: self.tour, difficulty: self.difficulty, one_hand: self.one_hand_runs, songs, played: Vec::new(), new_best: false, over: false });
+        self.tour_run = Some(TourRun { tour: self.tour, difficulty: self.difficulty, one_hand: self.one_hand_runs, modifier: self.tour_modifier(), flagged: false, songs, played: Vec::new(), new_best: false, over: false });
         self.next_tour_song(cmds);
     }
 
@@ -134,11 +138,11 @@ impl FrontEnd {
     pub(super) fn next_tour_song(&mut self, cmds: &mut Vec<Command>) {
         let Some(run) = self.tour_run.as_ref().filter(|r| !r.over) else { return };
         let Some(&song) = run.songs.get(run.played.len()) else { return };
-        let (d, one_hand) = (run.difficulty, run.one_hand);
+        let (d, modifier) = (run.difficulty, run.modifier);
         self.song = song;
         self.section = 0;
         self.start(song, d, false, 100, None, cmds);
-        self.current_modifier = if one_hand { Modifier::OneHand } else { Modifier::None };
+        self.current_modifier = modifier;
     }
 
     /// Fold a finished song into the tour. The best is stored after every
@@ -146,12 +150,16 @@ impl FrontEnd {
     pub(super) fn tour_song_finished(&mut self, r: &RunResult) {
         let Some(run) = self.tour_run.as_mut().filter(|t| !t.over && t.songs.get(t.played.len()) == Some(&r.song)) else { return };
         run.played.push((r.grade, r.score));
+        run.flagged |= r.flagged();
         run.over = !r.cleared() || run.played.len() == run.songs.len();
         let (difficulty, one_hand, cleared, score) = (run.difficulty, run.one_hand, run.cleared(), run.score());
         let best = TourBest { songs: tour_key(&self.songs, &run.songs, one_hand), difficulty, cleared, score, assist: r.assist };
         let better = !self.estimated_run && cleared > 0 && self.profile.record_tour(best);
         if let Some(run) = &mut self.tour_run {
             run.new_best |= better;
+        }
+        if let Some(run) = self.tour_run.clone().filter(|r| r.over) {
+            self.weekly_tour_finished(&run);
         }
     }
 
@@ -216,6 +224,7 @@ impl FrontEnd {
         if let Some((icon, what)) = goal.filter(|_| run.is_none()) {
             goal_line(&mut l, "@", icon, &what, GOAL_RIGHT - goal_width("@", &what), GOAL_Y);
         }
+        self.weekly_chip(&mut l);
         let key = tour_key(&self.songs, list, self.one_hand_runs);
         self.tour_header(&mut l, run.is_some(), &key);
         for (i, d) in Difficulty::ALL.into_iter().enumerate() {
