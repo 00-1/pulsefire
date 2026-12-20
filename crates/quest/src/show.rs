@@ -18,6 +18,7 @@ use pulsefire_audio::song::{Section, Song};
 use crate::game::Scene;
 use crate::mesh::MeshId;
 use crate::scenery::beam;
+use crate::wave_tone;
 
 const BEATS_PER_BAR: f64 = 4.0;
 const EYE: [f32; 3] = [0.0, 1.6, 0.0];
@@ -173,17 +174,19 @@ fn far_beam(scene: &mut Scene, a: [f32; 3], b: [f32; 3], half: f32, colour: [f32
     }
 }
 
-/// A thin circle of `SEG` strips; `at` maps an angle to a point.
-fn circle(scene: &mut Scene, at: impl Fn(f32) -> [f32; 3], half: f32, colour: [f32; 3], level: f32) {
+/// A thin circle of `SEG` strips; `at` maps an angle to a point and `level`
+/// a strip's number to its light (`wave_tone`).
+fn circle(scene: &mut Scene, at: impl Fn(f32) -> [f32; 3], half: f32, colour: [f32; 3], level: impl Fn(u32) -> f32) {
     const SEG: u32 = 32;
-    if level <= 0.01 {
-        return;
-    }
     // Overlap hides the strips' soft ends.
     let step = std::f32::consts::TAU / SEG as f32;
     for k in 0..SEG {
+        let l = level(k);
+        if l <= 0.01 {
+            continue;
+        }
         let a = k as f32 * step;
-        far_beam(scene, at(a - 0.04 * step), at(a + 1.04 * step), half, colour, level);
+        far_beam(scene, at(a - 0.04 * step), at(a + 1.04 * step), half, colour, l);
     }
 }
 
@@ -254,7 +257,7 @@ pub fn draw(scene: &mut Scene, show: &Show, beat: f64, heat: f32, pulse: f32, co
     if let Some(since) = show.drop.filter(|&s| s < WAVE_BEATS) {
         let u = since / WAVE_BEATS;
         let r = 2.0 + 34.0 * u;
-        circle(scene, |a| [r * a.cos(), crate::terrain::FLOOR + 2.0, r * a.sin()], 0.25 + 0.5 * u, colour, 0.8 * (1.0 - u) * (1.0 - u) * gain);
+        circle(scene, |a| [r * a.cos(), crate::terrain::FLOOR + 2.0, r * a.sin()], 0.25 + 0.5 * u, colour, |k| 0.8 * gain * wave_tone::drop(k, u));
     }
 }
 
@@ -271,7 +274,7 @@ const ZONE_BEAMS: f32 = 1.0;
 pub fn floor_wave(scene: &mut Scene, u: f32, level: f32) {
     // Just under the platform, so that it clears the land and is in view at once.
     let r = 3.0 + 37.0 * u;
-    circle(scene, |a| [r * a.cos(), -0.4, r * a.sin()], 0.12 + 0.5 * u, GOLD, level * (1.0 - u));
+    circle(scene, |a| [r * a.cos(), -0.4, r * a.sin()], 0.12 + 0.5 * u, GOLD, |k| level * wave_tone::overdrive(k, u));
 }
 
 /// Beats the floor wave runs for.
@@ -287,6 +290,45 @@ mod tests {
     fn track() -> ShowTrack {
         let bars = [(Intro, 4), (Build, 4), (Drop, 8), (Break, 4), (Drop, 8), (Outro, 4)];
         ShowTrack::new(&bars.iter().flat_map(|&(s, n)| vec![s; n]).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn both_floor_waves_go_out_in_a_checker_of_flat_tone_steps() {
+        // (draw a wave at u, its peak light, the old smooth fade)
+        let drop_wave = |s: &mut Scene, u: f32| draw(s, &Show { drop: Some(u * WAVE_BEATS), ..Show::default() }, 0.0, 0.0, 0.0, [1.0; 3], 0.5);
+        let gold_wave = |s: &mut Scene, u: f32| floor_wave(s, u, 0.8);
+        let waves: [(&dyn Fn(&mut Scene, f32), f32, fn(f32) -> f32); 2] = [(&drop_wave, 0.4, |u| (1.0 - u) * (1.0 - u)), (&gold_wave, 0.8, |u| 1.0 - u)];
+        for (wave, peak, old) in waves {
+            let (mut checker, mut last) = (0, f32::MAX);
+            for i in 0..1000 {
+                let u = i as f32 / 1000.0;
+                let mut s = Scene::default();
+                wave(&mut s, u);
+                let lit: Vec<f32> = s.lists[MeshId::Beam as usize].iter().map(|b| b.color[3] / peak).collect();
+                let (lo, hi) = lit.iter().fold((f32::MAX, 0.0f32), |(lo, hi), &l| (lo.min(l), hi.max(l)));
+                for l in &lit {
+                    assert!([0.25, 0.5, 0.75, 1.0].iter().any(|t| (l - t).abs() < 1e-5), "{u}: {l} is a flat share");
+                    assert!((l - old(u)).abs() <= 0.19 + 1e-5, "{u}: {l} near the old fade {}", old(u));
+                }
+                if lit.is_empty() {
+                    assert!(old(u) < 0.19, "{u}: dark only near the end");
+                    last = 0.0;
+                    continue;
+                }
+                assert!(hi - lo <= 0.25 + 1e-5, "{u}: one tone apart");
+                assert!(hi <= last, "{u}: never brightens");
+                if hi != lo {
+                    let dim = lit.iter().filter(|&&l| l == lo).count();
+                    assert_eq!(dim, 16, "{u}: every other strip");
+                }
+                // Two tones side by side, or every other strip already dark.
+                if hi != lo || lit.len() == 16 {
+                    checker += 1;
+                }
+                last = hi;
+            }
+            assert!((300..700).contains(&checker), "a checker for about half the wave, not {checker}");
+        }
     }
 
     #[test]
