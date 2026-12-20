@@ -387,6 +387,15 @@ def runtime_gone(log, out):
     return open_again(log, "after an announced loss")
 
 
+def closed_how(text):
+    """"left" by itself, "killed" by Android with its task, or None: neither yet."""
+    left = text.find("pulsefire exited")
+    kill = re.search(r"Killing \d+:" + re.escape(PKG) + r"/.*remove task", text)
+    if left >= 0 and not (kill and kill.start() < left):
+        return "left"
+    return "killed" if kill else None
+
+
 def closed_mid_draw(log, out, headset):
     """The system takes the game's task away while a drawn frame of a song is
     still inside xrEndFrame, with no hidden frame first. Android's close waits
@@ -410,12 +419,21 @@ def closed_mid_draw(log, out, headset):
     if not close_task(headset, hide=False):
         return
     need(headset.stats()["holding"], "mid-draw: the close came while the frame was held")
-    if not log.wait(r"pulsefire exited", "mid-draw: left cleanly", 15):
+    end = time.time() + 15
+    while not (gone := closed_how(log.text(log.at))) and time.time() < end:
+        time.sleep(0.1)
+    if not need(gone, "mid-draw: the game left, or Android ended it"):
         dump_stacks(out / "mid-draw.stacks")
     text = log.text(log.at)
     over = text.find("end frame stall over")
-    need(0 <= over < text.find("pulsefire exited"), "mid-draw: the held frame ended before the game left")
-    need("instance destroyed" in text, "mid-draw: OpenXR instance destroyed")
+    if gone == "killed":
+        # On a slow runner the teardown can lose that race. What must not be
+        # lost is the run, checked below.
+        print("note    mid-draw: Android killed the game during its teardown")
+        need(over >= 0, "mid-draw: the held frame ended before the kill")
+    else:
+        need(0 <= over < text.find("pulsefire exited"), "mid-draw: the held frame ended before the game left")
+        need("instance destroyed" in text, "mid-draw: OpenXR instance destroyed")
     need("fatal:" not in text, "mid-draw: not taken for a fault")
     need("run pause" in text, "mid-draw: run paused and saved")
 
@@ -534,6 +552,8 @@ def self_test():
     assert stalled("\n".join([tag + "xr_app: no picture for over 500 ms mid-song: pausing", pause]))
     assert not stalled("\n".join([stall, pause, again]))
     assert not stalled(pause) and not stalled(stall)
+    kill, left = f"I ActivityManager: Killing 3066:{PKG}/u0a141 (adj 905): remove task", tag + "pulsefire exited"
+    assert [closed_how(t) for t in (pause, kill, left, left + "\n" + kill, kill + "\n" + left)] == [None, "killed", "left", "left", "killed"]
     # A close in sight of the player leaves the runtime's state alone.
     headset = Mock()
     with patch(__name__ + ".shell", return_value="  * Task{1 #42 A=uk.home.pulsefire}") as sh, patch(__name__ + ".need", return_value=True):

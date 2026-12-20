@@ -111,9 +111,11 @@ pub struct State {
     /// space have no valid bits, as before tracking starts or when it is
     /// lost outright, not just dead-reckoned.
     pub located: bool,
-    /// The last views located had no valid pose: a layer drawn from them
-    /// would show undefined poses.
+    /// No views located for this frame had a valid pose: a layer drawn from
+    /// them would show undefined poses.
     pub blind: bool,
+    /// Views with a valid pose were located since the last frame ended.
+    pub sighted: bool,
     pub hands: [Posef; 2],
     pub local: Posef,
 
@@ -193,6 +195,7 @@ impl State {
             tracked: true,
             located: true,
             blind: false,
+            sighted: false,
             hands: [math::pose([-0.2, 1.3, -0.3], 0.0, 0.0), math::pose([0.2, 1.3, -0.3], 0.0, 0.0)],
             local: math::pose([0.0, 1.6, 0.0], 0.0, 0.0),
             shot: None,

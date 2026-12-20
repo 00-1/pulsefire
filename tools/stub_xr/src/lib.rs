@@ -472,6 +472,7 @@ unsafe extern "system" fn end_frame(_: sys::Session, info: *const sys::FrameEndI
     if (*info).layer_count > 0 && s.blind {
         s.wrong("layer drawn from views without a valid pose");
     }
+    s.sighted = false;
     for i in 0..(*info).layer_count as usize {
         let layer = *(*info).layers.add(i);
         if (*layer).ty != sys::CompositionLayerProjection::TYPE {
@@ -554,7 +555,10 @@ unsafe extern "system" fn locate_views(_: sys::Session, info: *const sys::ViewLo
         return R::ERROR_HANDLE_INVALID;
     };
     let (head, tracked, located) = (math::compose(math::inverse(base), s.head), s.tracked, s.located);
-    s.blind = !located;
+    // A second, later look in the same frame may find the head gone: the game
+    // then rightly draws with the valid views it already has.
+    s.sighted |= located;
+    s.blind = !s.sighted;
     drop(s);
     for (i, side) in [-0.032f32, 0.032].into_iter().enumerate() {
         let v = views.add(i);
