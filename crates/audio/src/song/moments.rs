@@ -208,7 +208,7 @@ impl Moment {
     /// middle of Easy's rows, so a hand reaches each tap in time.
     fn easy(&self, t0: u64) -> Vec<Note> {
         // (16th, column, row, cue) of every shot.
-        let shots: Vec<(u8, f32, f32, usize)> = self
+        let mut shots: Vec<(u8, f32, f32, usize)> = self
             .cues
             .iter()
             .enumerate()
@@ -224,6 +224,8 @@ impl Moment {
                 (0..=more).map(move |k| (c.at + k * step, col + f32::from(k) * dc, row + f32::from(k) * dr, i))
             })
             .collect();
+        // A run can still be going when the next cue starts.
+        shots.sort_by_key(|s| s.0);
         let mut taps: Vec<(u8, f32, f32, usize)> = Vec::new();
         for &(at, col, row, i) in &shots {
             if taps.last().is_none_or(|t| at >= t.0 + EASY_GAP) && u64::from(at + EASY_GAP) * S16 <= SPAN {
@@ -254,7 +256,10 @@ impl Moment {
 /// One of Easy's taps, at 16th `at` of the moment, for a shot at `col`, `row`.
 fn easy(at: u8, col: f32, row: f32, t0: u64) -> Note {
     let mid = (EASY_ROWS.0 + EASY_ROWS.1) / 2.0;
-    let col = (3.0 + (col - 3.0) / 2.0).round().clamp(0.0, 6.0) as u8;
+    // The way from the middle is rounded, not the column: `round` takes halves
+    // up, which pulled the left side in and left the right one wide. A column
+    // either side is as far as one hand gets across the figure in two beats.
+    let col = (3.0 + ((col - 3.0) / 2.0).round()).clamp(2.0, 4.0) as u8;
     let row = (((mid + (row - 2.5) / 2.0) * 2.0).round() / 2.0).clamp(EASY_ROWS.0, EASY_ROWS.1);
     Note::tap(0, t0 + u64::from(at) * S16, NoteKind::Any, col, row)
 }
@@ -393,11 +398,31 @@ mod tests {
         assert_eq!(taps(TWIN), [(4, 3, 3.0)]);
         // A run's pips two beats apart; nothing in the last two beats.
         assert_eq!(taps(RUN), [(0, 2, 1.5), (8, 4, 3.0)]);
-        assert_eq!(taps(TAPS), [(0, 5, 2.5), (8, 2, 2.5)]);
+        assert_eq!(taps(TAPS), [(0, 4, 2.5), (8, 2, 2.5)]);
         // A shot a beat after the last tap is its second hit.
         let n = RUN.easy(0)[1];
         assert_eq!(n.shape, Shape::Armour { n: 1, step: BEAT });
         assert_eq!(TAPS.easy(0)[1].shape, Shape::Tap);
+    }
+
+    #[test]
+    fn easy_reaches_as_far_left_as_right() {
+        let col = |c: u8| easy(0, f32::from(c), 2.5, 0).col;
+        assert_eq!((0..=6).map(col).collect::<Vec<_>>(), [2, 2, 2, 3, 4, 4, 4]);
+        for c in 0..=12u8 {
+            let c = f32::from(c) / 2.0;
+            assert_eq!(easy(0, c, 2.5, 0).col, 6 - easy(0, 6.0 - c, 2.5, 0).col, "column {c} and its mirror");
+        }
+    }
+
+    /// A shot that comes while a run is still going is taken in its turn.
+    #[test]
+    fn easy_takes_overlapping_cues_in_order_of_time() {
+        const OVER: Moment = solo(&[run(0, (3, 2.5), 12, 1, (0.0, 0.0)), l(5, 0, 2.5)]);
+        let at: Vec<u64> = OVER.easy(0).iter().map(|n| n.tick / S16).collect();
+        assert_eq!(at, [0, 8]);
+        const LATE: Moment = solo(&[run(2, (3, 2.5), 8, 2, (0.0, 0.0)), l(1, 0, 2.5)]);
+        assert_eq!(LATE.easy(0)[0].tick / S16, 1, "the first shot opens the figure");
     }
 
     /// A run Easy shoots once is shot where it ends: Static Bloom's four

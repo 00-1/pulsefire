@@ -2472,16 +2472,17 @@ impl Play {
             let bright = bright * live;
             let mut prev = a(self.judge.hold_point(h, from_u));
             for k in 1..=STEPS {
-                let u = from_u + (1.0 - from_u) * k as f32 / STEPS as f32;
+                let along = |k: f32| from_u + (1.0 - from_u) * k / STEPS as f32;
+                let u = along(k as f32);
                 let p = a(self.judge.hold_point(h, u));
                 line(scene, prev, p, 0.05 * live, [colour[0], colour[1], colour[2], bright]);
                 // A body in joints, thinner and darker towards the tail.
                 let w = self.judge.radius * (0.62 - 0.3 * u) * live;
                 let mid = [0, 1, 2].map(|i| (prev[i] + p[i]) / 2.0);
-                scene.sightlines.trail(mid, w * 0.7);
                 let shade = crate::hold_tone::shade(k, STEPS);
                 // Waiting, the body breathes on the beat; held, it keeps still.
-                let across = w * slither::swell(beat.filter(|_| matches!(h.state, HoldState::Waiting)), u);
+                let across = w * slither::swell(beat.filter(|_| matches!(h.state, HoldState::Waiting)), along(k as f32 - 0.5));
+                scene.sightlines.trail(mid, across * 0.7);
                 scene.push(MeshId::Cube, mid, [across, across, w * 0.6], joint_rot(prev, p, head, mid), [colour[0] * shade, colour[1] * shade, colour[2] * shade, bright]);
                 prev = p;
             }
@@ -2587,6 +2588,11 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
     let (p, size, id) = (st.pos, st.size, st.id as f32);
     let t = st.beat.map_or(0.0, |b| (b / 64.0).rem_euclid(1.0) as f32 * 64.0);
     let c = [st.body[0], st.body[1], st.body[2], st.glow * 0.8];
+    // What stands over its head tilts with it.
+    let over = |at: [f32; 3]| {
+        let o = math::quat_rotate(st.face, at);
+        [p[0] + o[0], p[1] + o[1], p[2] + o[2]]
+    };
     match shell {
         // HALO: a thin ring lying around it, its lean going round.
         1 => lying_ring(scene, p, size, t * std::f32::consts::PI * 0.25 + id * 0.7, HALO_TILT, c),
@@ -2594,14 +2600,13 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
         2 => {
             for k in 0..4 {
                 let (sin, cos) = (t * std::f32::consts::PI * 0.25 + k as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
-                let at = math::quat_rotate(st.face, [0.62 * size * cos, 1.2 * size, 0.62 * size * sin]);
-                scene.push(MeshId::Cube, [p[0] + at[0], p[1] + at[1], p[2] + at[2]], [size * 0.24; 3], st.face, c);
+                scene.push(MeshId::Cube, over([0.62 * size * cos, 1.2 * size, 0.62 * size * sin]), [size * 0.24; 3], st.face, c);
             }
         }
         // DIAMOND: a tall crystal turning over its head.
         3 => {
             let turn = math::quat_axis_angle([0.0, 1.0, 0.0], t * std::f32::consts::PI * 0.25 + id);
-            scene.push(MeshId::Spike, [p[0], p[1] + size * 1.45, p[2]], [size * 0.32, size * 0.5, size * 0.32], turn, c);
+            scene.push(MeshId::Spike, over([0.0, size * 1.45, 0.0]), [size * 0.32, size * 0.5, size * 0.32], math::quat_mul(st.face, turn), c);
         }
         // ORBIT: two moons on one tilted path, always across from each other.
         4 => {
@@ -2617,7 +2622,7 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
             for (k, (y, s)) in [(1.2, 0.42), (1.53, 0.3), (1.77, 0.2)].into_iter().enumerate() {
                 let way = if k % 2 == 0 { 1.0 } else { -1.0 };
                 let turn = math::quat_axis_angle([0.0, 1.0, 0.0], way * t * std::f32::consts::PI * 0.25 + id);
-                scene.push(MeshId::Cube, [p[0], p[1] + size * y, p[2]], [size * s; 3], turn, c);
+                scene.push(MeshId::Cube, over([0.0, size * y, 0.0]), [size * s; 3], math::quat_mul(st.face, turn), c);
             }
         }
         // ATOM: two thin rings crossing, like tilted orbits.
@@ -2633,8 +2638,7 @@ pub fn shell_scene(scene: &mut Scene, shell: u8, species: Species, st: &Stance, 
             let spin = t * std::f32::consts::PI * 0.125 + id;
             for k in 0..CROWN_POINTS {
                 let (sin, cos) = (spin + k as f32 * std::f32::consts::TAU / CROWN_POINTS as f32).sin_cos();
-                let at = [p[0] + 0.5 * size * cos, p[1] + 1.3 * size, p[2] + 0.5 * size * sin];
-                scene.push(MeshId::Spike, at, [size * 0.13, size * 0.3, size * 0.13], QUAT_ID, c);
+                scene.push(MeshId::Spike, over([0.5 * size * cos, 1.3 * size, 0.5 * size * sin]), [size * 0.13, size * 0.3, size * 0.13], st.face, c);
             }
         }
         _ => {}
@@ -3891,6 +3895,30 @@ mod tests {
             }
         }
         assert_eq!(p.judge.radius, play().judge.radius, "hit volume unchanged");
+    }
+
+    #[test]
+    fn what_a_shell_carries_over_the_head_tilts_with_the_creature() {
+        let pos = [0.4, 1.8, -6.0];
+        let lean = math::quat_axis_angle([0.6, 0.0, 0.8], 0.45);
+        let near = |x: [f32; 3], y: [f32; 3]| (0..3).all(|k| (x[k] - y[k]).abs() < 1e-5);
+        for (shell, mesh) in [(2, MeshId::Cube), (3, MeshId::Spike), (5, MeshId::Cube), (7, MeshId::Spike)] {
+            let draw = |face: Quat| {
+                let mut sc = Scene::default();
+                let st = Stance { pos, face, size: 0.2, body: [1.0; 3], trim: [1.0; 3], glow: 1.0, beat: Some(3.3), id: 4 };
+                shell_scene(&mut sc, shell, enemies::common(0, 0), &st, 5.0);
+                std::mem::take(&mut sc.lists[mesh as usize])
+            };
+            let (upright, leant) = (draw(QUAT_ID), draw(lean));
+            assert!(!upright.is_empty() && upright.len() == leant.len(), "shell {shell}");
+            for (u, l) in upright.iter().zip(&leant) {
+                let from = [0, 1, 2].map(|k| u.pos[k] - pos[k]);
+                let to = [0, 1, 2].map(|k| l.pos[k] - pos[k]);
+                assert!(near(to, math::quat_rotate(lean, from)), "shell {shell}: stays over the head");
+                let up = math::quat_rotate(u.rot, [0.0, 1.0, 0.0]);
+                assert!(near(math::quat_rotate(l.rot, [0.0, 1.0, 0.0]), math::quat_rotate(lean, up)), "shell {shell}: and leans as it does");
+            }
+        }
     }
 
     #[test]
