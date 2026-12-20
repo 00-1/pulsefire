@@ -20,6 +20,7 @@ mod twins;
 mod stage;
 mod carousel;
 mod courier;
+mod lantern;
 mod wind;
 pub(crate) mod figures;
 
@@ -1497,6 +1498,13 @@ impl Song {
                                 0.35
                             };
                             push(t0 + st * S16, arp_voice, spec.scale.note(lead_root, d), vel, S16, sec, sal);
+                        }
+                    }
+                    if spec.id == "lantern-drift" && bar_in_sec >= 4 && !(lift && bar_in_sec >= 8) {
+                        // Until the last drop's arp takes over.
+                        for &(st, k, len, vel) in lantern::descant(bar_in_sec) {
+                            let d = chord[k].rem_euclid(7) + 7;
+                            push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d), vel, u64::from(len) * S16, sec, 0);
                         }
                     }
                 }
