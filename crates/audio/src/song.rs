@@ -19,6 +19,7 @@ mod ramp;
 mod runs;
 mod twins;
 mod hand_off;
+mod melody;
 mod stage;
 mod carousel;
 mod courier;
@@ -931,7 +932,7 @@ const MUSIC_TRIM_DB: [(&str, f32); 13] = [
 const BUSY_LAST: [&str; 2] = ["glasswork", "lantern-drift"];
 /// Songs whose last drop is too still with the next figures in their order,
 /// and how many further on it starts.
-const LAST_FIGURE: [(&str, usize); 4] = [("glasswork", 1), ("parallax-engine", 1), ("salt-radio", 4), ("night-courier", 1)];
+const LAST_FIGURE: [(&str, usize); 4] = [("glasswork", 1), ("parallax-engine", 1), ("salt-radio", 4), ("night-courier", 3)];
 /// [`SongSpec::early_share`] of each song from Easy to Expert: the most that
 /// leaves the last drop 5% harder than the others by the chart rating.
 /// Measure again after changing a song or the charter:
@@ -939,15 +940,15 @@ const LAST_FIGURE: [(&str, usize); 4] = [("glasswork", 1), ("parallax-engine", 1
 const EARLY_SHARE: [(&str, [usize; 4]); 11] = [
     ("glasswork", [100, 100, 100, 100]),
     ("ember-relay", [85, 100, 100, 100]),
-    ("static-bloom", [95, 100, 65, 95]),
-    ("copper-circuit", [95, 100, 95, 95]),
+    ("static-bloom", [85, 100, 55, 95]),
+    ("copper-circuit", [95, 90, 95, 95]),
     ("undertow", [85, 75, 100, 75]),
     ("parallax-engine", [100, 90, 95, 90]),
-    ("moth-parade", [75, 90, 65, 100]),
-    ("salt-radio", [100, 100, 100, 100]),
+    ("moth-parade", [85, 75, 80, 100]),
+    ("salt-radio", [95, 100, 100, 100]),
     ("second-wind", [100, 100, 100, 100]),
-    ("night-courier", [100, 90, 95, 80]),
-    ("tin-carousel", [95, 90, 85, 100]),
+    ("night-courier", [85, 90, 95, 80]),
+    ("tin-carousel", [85, 75, 85, 100]),
 ];
 
 /// Level of every drop before the last, which plays in full (-0.9 dB).
@@ -1596,7 +1597,9 @@ impl Song {
                 for &(st, up, len) in style.rest {
                     // Breaks rest the hands: half bars for Normal, beats and
                     // syncopated notes for Hard, all of it for Expert.
-                    let leans = len >= 3 || (st % 2 == 1 && !triple);
+                    // Easy has no hand colours and few columns to lean over; on Expert
+            // the figures are too quick for it to show.
+            let leans = len >= 3 || (st % 2 == 1 && !triple);
                     let sal = if st % 8 == 0 { 2 } else { u8::from(st % 4 == 0 || leans) };
                     push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, degree + up), 0.8, u64::from(len) * S16, sec, sal);
                 }
@@ -1819,6 +1822,12 @@ impl Song {
         tune_at
     }
 
+    /// The four-bar phrase a tick is in, and whether it mirrors the one before.
+    pub(crate) fn phrase_at(&self, tick: u64) -> (u32, bool) {
+        let p = self.places()[((tick / BAR) as usize).min(self.bars as usize)];
+        (p.phrase, p.answer)
+    }
+
     /// The auto-charter (GAME_DESIGN §5): a deterministic function of the
     /// song seed and difficulty that thins the one event schedule.
     pub fn chart(&self, diff: Difficulty) -> Chart {
@@ -1922,12 +1931,9 @@ impl Song {
         // 4. Hands and lanes, a four-bar phrase at a time. Hands take
         // turns, snares go to their own hand when there is time, and answers
         // mirror calls. Where they go is the phrase's figure (`figures`).
-        let tune = |i: Instr| matches!(i, Instr::Lead | Instr::Bell | Instr::Pluck | Instr::Pulse);
-        let range = |lead: bool| {
-            let of = self.events.iter().filter(|e| if lead { e.instr == self.spec.lead && e.salience >= 1 } else { tune(e.instr) }).map(|e| e.note);
-            (of.clone().min().unwrap_or(60), of.max().unwrap_or(72))
-        };
-        let (lead_range, pluck_range) = (range(true), range(false));
+        // With time between shots, one hand has the tune and the other the drums.
+        let tune = melody::sings;
+        let ranges = melody::Ranges::of(self, |bar| places[bar.min(places.len() - 1)].kind());
         let dance = figures::dance(self.spec.id);
         let mut notes: Vec<Note> = Vec::new();
         let mut srcs: Vec<Src> = Vec::new();
@@ -1956,6 +1962,7 @@ impl Song {
             } else {
                 match (ev.instr, last) {
                     (Instr::Snare | Instr::Clap, _) if !quick => drum ^ usize::from(mirror),
+                    (i, _) if !quick && tune(i) => usize::from(mirror),
                     (_, Some((_, h))) => 1 - h,
                     _ => usize::from(mirror),
                 }
@@ -1964,14 +1971,14 @@ impl Song {
             // from its own height; the tune's rows follow its pitch.
             let fig_off = u64::from(place.bar % 2) * BAR + tick % BAR;
             let (across, up, crossed) = figures::place(place.fig, diff, fig_off, hand, mirror);
-            let (across, up) = (across * dance.width, up + if diff == Difficulty::Easy { 0.0 } else { dance.lift });
+            let leans = if tune(ev.instr) && matches!(diff, Difficulty::Normal | Difficulty::Hard) { melody::lean(ranges.at(place.kind(), ev.instr == self.spec.lead, ev.note), mirror) } else { 0.0 };
+            let (across, up) = (across * dance.width + leans, up + if diff == Difficulty::Easy { 0.0 } else { dance.lift });
             let row = match ev.instr {
                 Instr::Kick => 1.5 + up,
                 Instr::Snare | Instr::Clap => 2.25 + up,
                 Instr::Bass | Instr::Reese => 1.75 + up,
                 i if tune(i) => {
-                    let (lo, hi) = if i == self.spec.lead { lead_range } else { pluck_range };
-                    let pitch = f32::from(ev.note.saturating_sub(lo)) / f32::from((hi - lo).max(1));
+                    let pitch = ranges.at(place.kind(), i == self.spec.lead, ev.note);
                     // Low songs keep it low, and the last drop moves it. All
                     // of the tune's range stays on the grid.
                     let low = dance.lift < 0.0;
@@ -2710,7 +2717,7 @@ pub(crate) fn leaves(n: &Note, hand: usize) -> impl Iterator<Item = (usize, u64,
 }
 
 /// Shots closer than this are a run: hands alternate, seconds.
-const RUN_SECS: f64 = 0.42;
+pub(crate) const RUN_SECS: f64 = 0.42;
 /// Fastest the free hand is asked to shoot alone during a hold, seconds.
 const SOLO_SECS: f64 = 0.2;
 
@@ -2782,6 +2789,13 @@ struct Place {
     finale: bool,
     /// How the hands move in these two bars.
     fig: figures::Figure,
+}
+
+impl Place {
+    /// The same for every phrase of one kind of section.
+    fn kind(&self) -> u64 {
+        self.key / (4 * BAR)
+    }
 }
 
 /// What a charted note came from.

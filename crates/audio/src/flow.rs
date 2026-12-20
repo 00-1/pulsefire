@@ -195,6 +195,72 @@ pub fn dance(chart: &Chart) -> Dance {
     out
 }
 
+/// How closely a chart sings its tune (GAME_DESIGN §5, Choreography), over
+/// the targets that fall on the tune's own notes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Sung {
+    /// How many there are.
+    pub notes: usize,
+    /// Correlation of pitch and height within each four-bar phrase.
+    pub rise: f32,
+    /// The same of pitch and column, each hand for itself, in a mirrored phrase
+    /// from the other side.
+    pub lean: f32,
+    /// Of two in a row with time between them, the share for one hand.
+    pub carried: f32,
+}
+
+pub fn sung(song: &Song, chart: &Chart) -> Sung {
+    let tune = song.lead_notes();
+    let at: Vec<(&Note, f32, (u32, bool))> = chart
+        .notes
+        .iter()
+        .filter(|n| n.kind != NoteKind::Mine && !matches!(n.shape, Shape::Twin { .. }))
+        .filter_map(|n| Some((n, f32::from(tune.get(&n.tick)?.note), song.phrase_at(n.tick))))
+        .collect();
+    let mut out = Sung { notes: at.len(), ..Sung::default() };
+    // Pooled over the phrases, each about its own means, and across for each
+    // hand about its own.
+    let mut sums = [0.0f32; 6];
+    for p in at.chunk_by(|a, b| a.2 .0 == b.2 .0) {
+        let way = if p[0].2 .1 { -1.0 } else { 1.0 };
+        let mut add = |of: Vec<(f32, f32)>, at: [usize; 3]| {
+            let n = of.len().max(1) as f32;
+            let (x0, y0) = (of.iter().map(|a| a.0).sum::<f32>() / n, of.iter().map(|a| a.1).sum::<f32>() / n);
+            for (x, y) in of {
+                sums[at[0]] += (x - x0) * (x - x0);
+                sums[at[1]] += (y - y0) * (y - y0);
+                sums[at[2]] += (x - x0) * (y - y0);
+            }
+        };
+        add(p.iter().map(|a| (a.1, a.0.row)).collect(), [0, 1, 2]);
+        for h in [0, 1] {
+            add(p.iter().filter(|a| side(a.0) == Some(h)).map(|a| (a.1, way * f32::from(a.0.col))).collect(), [3, 4, 5]);
+        }
+    }
+    let fit = |s: &[f32]| s[2] / (s[0] * s[1]).sqrt().max(1e-6);
+    (out.rise, out.lean) = (fit(&sums[..3]), fit(&sums[3..]));
+    let secs = |n: &Note| chart.tempo.tick_to_seconds(n.tick);
+    let (mut same, mut pairs) = (0, 0);
+    for w in at.windows(2).filter(|w| w[0].2 == w[1].2 && secs(w[1].0) - secs(w[0].0) >= crate::song::RUN_SECS) {
+        if let (Some(a), Some(b)) = (side(w[0].0), side(w[1].0)) {
+            pairs += 1;
+            same += usize::from(a == b);
+        }
+    }
+    out.carried = same as f32 / pairs.max(1) as f32;
+    out
+}
+
+/// Title and head of the tune table, for [`sung_row`]s.
+pub const SUNG_HEADER: &str = "\n## The tune in the targets\n\nRise: how closely height follows pitch inside a phrase (1 is exactly). Lean: the same across, hand by hand. Carried: of two notes of the tune with time between them, the share for one hand.\n\n| song | difficulty | on the tune | rise | lean | carried |\n|---|---|---:|---:|---:|---:|\n";
+
+/// One chart's line of the tune table.
+pub fn sung_row(song: &Song, c: &Chart) -> String {
+    let s = sung(song, c);
+    format!("| {} | {} | {} | {:.2} | {:.2} | {:.0}% |\n", c.song, c.difficulty.name(), s.notes, s.rise, s.lean, s.carried * 100.0)
+}
+
 /// How alike the places two charts use are: 1 for the same cells equally often.
 pub fn alike(a: &Chart, b: &Chart) -> f32 {
     let cells = |c: &Chart| {
@@ -413,6 +479,24 @@ mod tests {
                 // Targets stand on a grid: a hair over is the next cell.
                 assert!(m.top_speed.0 <= 1.05 * crate::song::top_dps(d), "{tag}");
             }
+        }
+    }
+
+    /// Height follows pitch, one hand carries a tune that leaves it time, and
+    /// columns lean with the tune where the figure lets them.
+    #[test]
+    fn targets_sing_the_tune() {
+        for (d, carried, lean) in [(Difficulty::Normal, 0.7, 0.2), (Difficulty::Hard, 0.6, 0.1), (Difficulty::Expert, 0.45, 0.0)] {
+            let of: Vec<Sung> = all(d)
+                .iter()
+                .map(|(song, c)| {
+                    let s = sung(song, c);
+                    assert!(s.notes >= 40 && s.rise >= 0.8, "{} {d:?}: {s:?}", c.song);
+                    s
+                })
+                .collect();
+            let mean = |f: fn(&Sung) -> f32| of.iter().map(f).sum::<f32>() / of.len() as f32;
+            assert!(mean(|s| s.carried) >= carried && mean(|s| s.lean) >= lean, "{d:?}: {of:#?}");
         }
     }
 
