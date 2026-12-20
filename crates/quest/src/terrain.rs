@@ -891,7 +891,13 @@ mod tests {
     fn biomes_fit_the_vertex_budget_and_differ() {
         let (v, p) = built();
         assert_eq!(p.len(), 2 * THEMES * PIECES + usize::from(MOVING));
-        let mut seen = Vec::new();
+        // Wheels, ships, sails and moths are drawn whole, beside the land.
+        let moving = |theme, beat| {
+            let mut n = 0;
+            movers(theme, beat, |m| n += p[usize::from(m.piece)].all);
+            n
+        };
+        let (mut seen, mut sizes) = (Vec::new(), Vec::new());
         for theme in 0..THEMES {
             let [most, lit] = [false, true].map(|drop| (0..320).map(|i| {
                 laid(theme as u8, f64::from(i) * 0.1).map(|l| {
@@ -899,12 +905,20 @@ mod tests {
                     if l.behind { q.all } else { q.ahead }
                 }).sum::<u32>()
             }).max().unwrap());
-            println!("biome {theme}: {most} vertices in view, {lit} in a drop");
-            assert!((5_000..=45_000).contains(&most), "theme {theme}: {most} vertices in view");
-            assert!((most + 1..=50_000).contains(&lit), "theme {theme}: {lit} vertices in a drop");
+            let movers = (0..320).map(|i| moving(theme as u8, f64::from(i) * 0.1)).max().unwrap();
+            println!("biome {theme}: {most} vertices in view, {lit} in a drop, {movers} more that move");
+            sizes.push((theme, most, lit, movers));
             let s: Vec<u32> = p[theme * PIECES..(theme + 1) * PIECES].iter().map(|q| q.all).collect();
             assert!(!seen.contains(&s));
             seen.push(s);
+        }
+        // Judged last, so that a failure shows every biome above.
+        for (theme, most, lit, movers) in sizes {
+            assert!((5_000..=45_000).contains(&most), "theme {theme}: {most} vertices in view");
+            assert!((most + 1..=45_000).contains(&lit), "theme {theme}: {lit} vertices in a drop");
+            // Second Wind's sails are the most. What is culled of all this
+            // before it reaches the GPU is `gpu_budget`'s to measure.
+            assert!(lit + movers <= 56_000, "theme {theme}: {lit} vertices in a drop and {movers} that move");
         }
         println!("{} vertices, {} MB", v.len(), v.len() * 24 >> 20);
     }

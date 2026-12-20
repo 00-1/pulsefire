@@ -424,6 +424,7 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
 - 2026-12-20 · Claude worker 7 (lw7) — **The task list can be read again, and charts are checked for overlapping targets.** Nothing in the game changed.
   - **Hand order** (the [core-tests report](docs/cloud/core-tests-20261220-0045.md)): no rules change. None of the 556 pairs of targets due together in the setlist overlap, even at AIM ASSIST's double size, so no good shot can go to the wrong target. The sim now fails if a new chart breaks that.
   - **TASKS.md.** Of 240 lines from cloud agents, 112 were done or claimed and are gone, each checked by a search of the code or docs. 39 questions moved to [headset-checks](docs/headset-checks.md). The rest is split into what the owner decides and what any worker can do. GAME_DESIGN took 14 sentences that were waiting there.
+  - **Vertex budget.** The test let a drop go 5,000 over the limit and left out what moves. Both are checked now. The land fits in every biome, but with its windmill sails Second Wind draws 55,600 vertices, not 41,900, and Tin Carousel 50,700. If the headset's GPU time is highest in those two, look at the moving pieces first.
   - **Emulator.** The CI step now stops 15 s after the script's own limit, not 5 s, which leaves time to clean up.
   - **Verified:** the new check passes on every chart (`cargo test -p pulsefire-sim --test assist`, on the PC), and the [sim and core tests](https://github.com/00-1/pulsefire/actions/runs/50565651322) passed on a GitHub runner.
 
