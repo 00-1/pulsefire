@@ -1,5 +1,6 @@
 //! RECORDS (GAME_DESIGN §7): the whole setlist on one panel, a row per song
 //! and a cell per difficulty with its best grade. A press opens that chart.
+//! The stick also stops on locked cells, and the footer says what opens them.
 
 use super::*;
 use crate::missions::{goals, Goal, PER_CHART};
@@ -149,8 +150,13 @@ impl FrontEnd {
                 };
                 let look = if accent.is_some() { ButtonLook::Selected } else { ButtonLook::Normal };
                 l.button(Act::Record(si, d), Rect::new(cell_x(i), y, CELL_PITCH - 0.01, pitch - 0.008), text, open, look);
+                let cell = l.buttons.last_mut().unwrap();
+                // The stick stops on a locked chart too, so the footer can
+                // say what opens it, as the laser already could. A press
+                // there is still refused.
+                cell.previewable = true;
                 if let Some(colour) = accent {
-                    l.buttons.last_mut().unwrap().accent = colour;
+                    cell.accent = colour;
                 }
             }
             let (text, col) = if !open {

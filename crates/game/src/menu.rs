@@ -2388,6 +2388,7 @@ mod tests {
     mod routes;
     mod run_goals;
     mod reach;
+    mod records_locked;
 
     use crate::progress::tests::{run, songs};
     use pulsefire_core::geom::v3;
