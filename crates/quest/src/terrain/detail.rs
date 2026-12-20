@@ -8,7 +8,7 @@
 //! rail lengths, fallen cogs, valve wheels and coal heaps on the engine's plates, dry scrub, cable drums, lightning rods,
 //! fallen insulators, cable runs, junction boxes and copper ore on the
 //! mesas, rice shoots, sheaves, stepping stones, baskets, bamboo and stone
-//! lanterns in the paddies, daisies in the
+//! lanterns in the paddies, daisies, clover, molehills, stepping stones and bee skeps in the
 //! meadow, cinders, basalt stubs, iron ingots, lengths of chain, tipped
 //! crucibles, ash heaps, lava ropes and fumaroles by the lava, glass clusters, chips, split
 //! geodes, broken panes, scree, cracks and glass veins on the canyon floor, shells, urchins, anemones, sand
@@ -192,6 +192,14 @@ enum Bit {
     Amphora,
     /// A low head of brain coral in two steps, a dark groove over its crown.
     Brain,
+    /// Clover flat in the grass: three round leaves and a dark gap, only their tops.
+    Clover,
+    /// A molehill: dark earth heaped in two steps.
+    Molehill,
+    /// Two stepping stones along the way, flat in the grass, only their tops.
+    Flags,
+    /// A straw bee skep in three tiers, its dark door to the player.
+    Skep,
 }
 
 /// What lies around in a biome, by weight, and the share of level columns that
@@ -226,7 +234,9 @@ fn kit(theme: usize) -> (&'static [(Bit, f32)], f32) {
         // Nothing new is lit: no more light in a drop before C17.
         4 => (&[(Shoots, 3.5), (Sheaf, 1.5), (Steps, 1.5), (Tuft, 1.2), (Bamboo, 1.2), (Basket, 1.0), (Stone, 1.0), (Lantern, 1.0)], PADDY_SHARE),
         // Static Bloom: a meadow, light, as its garden already fills the view.
-        3 => (&[(Daisy, 3.0), (Mound, 1.5), (Stone, 1.0)], 0.03),
+        // Clover and the stepping stones are single faces; the skeps are for
+        // the bees that fly here. Nothing new is lit (C17), nothing new pale.
+        3 => (&[(Daisy, 2.5), (Clover, 2.0), (Flags, 1.5), (Molehill, 1.2), (Mound, 1.2), (Skep, 0.6), (Stone, 0.8)], MEADOW_SHARE),
         // Ember Relay: cooled slag and broken columns on the black rock.
         // Nothing new is lit: no more light in a drop before C17. The lava's
         // own shapes, ropes and fumaroles, are dark: no more pale by the field.
@@ -263,7 +273,8 @@ const SNOW_SHARE: f32 = 0.042;
 /// toadstools, tufts, logs and stones on 3% of its columns, and room in the
 /// budget: 40.6k vertices in view before the stumps, ferns, roots and leaves,
 /// 43.0k after (43.6k in a drop), under Undertow's 43.05k, so the most any
-/// biome draws does not rise. At 0.035 it drew 46k.
+/// biome draws does not rise. At 0.035 it drew 46k. With the leaves and twig
+/// drawn as tops only it draws 43.9k in view and 44.3k in a drop (was 44.9k).
 const WOOD_SHARE: f32 = 0.03;
 
 /// Share of Undertow's level columns that get something. The sea bed had
@@ -273,6 +284,11 @@ const WOOD_SHARE: f32 = 0.03;
 /// the busier set draws less: 42.8k in view and 44.55k in a drop. At 0.05 it
 /// drew 45.6k in a drop, over the busiest biome's 44.9k.
 const SEA_SHARE: f32 = 0.045;
+
+/// Share of Static Bloom's level columns that get something. The meadow had
+/// daisies, mounds and stones on 3% of its columns and drew 42.0k vertices in
+/// view, 42.8k in a drop. CHECKME
+const MEADOW_SHARE: f32 = 0.043;
 
 /// Share of Night Courier's level columns that get something. Its streets
 /// were the sparsest ground of all (23k vertices in view), so they take more.
@@ -461,6 +477,10 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         Bit::Casts => [0.32, 0.32],
         Bit::Amphora => [0.16, 0.37],
         Bit::Brain => [0.28, 0.26],
+        Bit::Clover => [0.26, 0.24],
+        Bit::Molehill => [0.24, 0.22],
+        Bit::Flags => [0.22, 0.36],
+        Bit::Skep => [0.22, 0.24],
         _ => [0.45, 0.45],
     };
     let (x, z) = (x + jig(1, size[0]), z + jig(2, size[1]));
@@ -986,11 +1006,13 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
         }
         Bit::Litter => {
             // Flat, so the leaves stay part of the floor and never stand out.
+            // Only their tops are drawn: no one sees a leaf's edge.
             for (k, (dx, dz)) in [(-0.2f32, 0.1f32), (0.05, -0.18), (0.2, 0.14)].into_iter().enumerate() {
-                let w = 0.14 + 0.08 * r(3 + k as i32);
-                f.block([x + dx, y + 0.01, z + dz], [w, 0.02, w * 0.7], if k % 2 == 0 { Mat::Leaf } else { Mat::Dark });
+                let w = 0.07 + 0.04 * r(3 + k as i32);
+                f.level([x + dx - w, x + dx + w], y + 0.02, [z + dz - 0.7 * w, z + dz + 0.7 * w], 1.0, if k % 2 == 0 { Mat::Leaf } else { Mat::Dark });
             }
-            f.block([x - 0.02, y + 0.03, z - 0.02], [0.5, 0.04, 0.04], Mat::Dark);
+            // The twig, a hair over the leaves it lies across.
+            f.level([x - 0.27, x + 0.23], y + 0.03, [z - 0.04, z], 1.0, Mat::Dark);
         }
         Bit::Hole => {
             // The rim a hair above the snow; the water a face on it.
@@ -1053,6 +1075,34 @@ fn put(f: &mut Faces, theme: usize, piece: usize, n: usize, bit: Bit, [x, y, z]:
             f.block([x, y + 0.26, z], [w * 0.7, 0.12, w * 0.6], Mat::Rock);
             // The groove that makes it a brain and not a stone.
             f.level([x - w * 0.3, x + w * 0.3], y + 0.321, [z - 0.025, z + 0.025], 1.0, Mat::Dark);
+        }
+        Bit::Clover => {
+            // Three round leaves about a dark gap in the grass, never a shape.
+            f.level([x - 0.06, x + 0.06], y + 0.01, [z - 0.06, z + 0.06], 1.0, Mat::Dark);
+            let w = 0.08 + 0.03 * r(3);
+            for (dx, dz) in [(-0.13f32, 0.06f32), (0.13, 0.06), (0.0, -0.13)] {
+                f.level([x + dx - w, x + dx + w], y + 0.02, [z + dz - w, z + dz + w], 1.0, Mat::Leaf);
+            }
+        }
+        Bit::Molehill => {
+            let w = 0.38 + 0.08 * r(3);
+            f.block([x, y + 0.07, z], [w, 0.14, w * 0.9], Mat::Dark);
+            f.block([x + 0.04 * (r(4) - 0.5), y + 0.19, z], [w * 0.55, 0.1, w * 0.5], Mat::Dark);
+        }
+        Bit::Flags => {
+            // Two stones on the path to the garden, the nearer a little aside.
+            let s = if r(3) < 0.5 { -1.0 } else { 1.0 };
+            for (dx, dz) in [(0.0f32, -0.22f32), (0.06 * s, 0.22)] {
+                f.level([x + dx - 0.16, x + dx + 0.16], y + 0.01, [z + dz - 0.13, z + dz + 0.13], 1.0, Mat::Rock);
+            }
+        }
+        Bit::Skep => {
+            // Straw coiled into a dome, in three tiers narrowing up.
+            f.block([x, y + 0.11, z], [0.42, 0.22, 0.42], Mat::Rock);
+            f.block([x, y + 0.3, z], [0.3, 0.16, 0.3], Mat::Rock);
+            f.block([x, y + 0.42, z], [0.14, 0.08, 0.14], Mat::Rock);
+            // The door at its foot, a dark face on the side to the player.
+            f.across([x - 0.05, x + 0.05], [y, y + 0.08], z + 0.211, 1.0, Mat::Dark);
         }
         Bit::Mound => unreachable!(),
     }
@@ -1134,6 +1184,20 @@ mod tests {
             assert!(f.back.is_empty());
             assert_eq!(f.front.len(), quads * 6, "{kind:?}");
             assert!(f.front.iter().all(|v| v.pos[1] > at[1] && v.pos[1] <= at[1] + 0.02 && v.nrm[1] > 0.0), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn litter_clover_and_stepping_stones_are_only_their_tops() {
+        for (theme, kind, quads) in [(8, Bit::Litter, 4), (3, Bit::Clover, 4), (3, Bit::Flags, 2)] {
+            let (piece, n, (bit, at, cover)) = (0..PIECES)
+                .find_map(|piece| bits(theme, piece, &grid(theme, piece)).into_iter().enumerate().find(|b| b.1 .0 == kind).map(|(n, b)| (piece, n, b)))
+                .expect("somewhere along the way");
+            let mut f = Faces::default();
+            put(&mut f, theme, piece, n, bit, at, cover);
+            assert!(f.back.is_empty(), "{kind:?}");
+            assert_eq!(f.front.len(), quads * 6, "{kind:?}");
+            assert!(f.front.iter().all(|v| v.pos[1] > at[1] && v.pos[1] <= at[1] + 0.03 && v.nrm[1] > 0.0), "{kind:?}");
         }
     }
 
