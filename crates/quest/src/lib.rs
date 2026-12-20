@@ -85,6 +85,8 @@ mod slots;
 mod steady_alloc;
 #[cfg(test)]
 mod monkey;
+#[cfg(test)]
+mod gpu_budget;
 #[cfg(any(target_os = "android", feature = "desktop"))]
 pub mod render;
 #[cfg(any(target_os = "android", feature = "xr-desktop"))]

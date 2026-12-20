@@ -18,6 +18,7 @@ use crate::mesh::Vertex;
 
 mod structures;
 mod detail;
+mod near_first;
 mod sealed;
 
 pub const THEMES: usize = 13;
@@ -700,6 +701,7 @@ pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
                 f.props(theme, piece);
                 detail::scatter(&mut f, theme, piece, &g);
                 f.seal(Some(&g));
+                near_first::order(&mut f.front);
                 f
             });
             add(plain);
