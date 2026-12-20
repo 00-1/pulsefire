@@ -52,7 +52,7 @@ fn daily_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
             return d;
         }
         // Every proven chart is maxed: step up from a mastered top onto
-        // a level of this song not yet tried, never onto a failed one.
+        // the next level of this song unless it was failed there.
         return match highest {
             Some((d, true)) => step_up(p, song, d).unwrap_or(d),
             Some((d, false)) => d,
@@ -79,13 +79,15 @@ fn open_fail(r: &Record) -> bool {
 }
 
 /// On an unfamiliar song leave one level of headroom below a level only
-/// cleared, none below a level mastered. A level with an open fail on
-/// any chart counts as only cleared until that chart is beaten.
+/// cleared, none below a level mastered. A level is mastered while its
+/// S charts outnumber its open fails, so one stuck chart does not hold
+/// every new song back, but a fail beside a lone S does.
 fn fresh_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     for (i, d) in Difficulty::ALL.into_iter().enumerate().rev() {
         let mut at_d = p.records.iter().map(|(_, r)| r).filter(|r| r.difficulty == d);
-        let mastered = at_d.clone().any(|r| proven(r, m) && r.grade >= Grade::S) && !at_d.clone().any(open_fail);
-        if mastered && progress::difficulty_unlocked(p, song, d) {
+        let masteries = at_d.clone().filter(|r| proven(r, m) && r.grade >= Grade::S).count();
+        let fails = at_d.clone().filter(|r| open_fail(r)).count();
+        if masteries > fails && progress::difficulty_unlocked(p, song, d) {
             return d;
         }
         if i > 0 && at_d.any(|r| proven(r, m)) {
@@ -95,11 +97,14 @@ fn fresh_level(p: &Profile, song: &SongInfo, m: Modifier) -> Difficulty {
     Difficulty::Easy
 }
 
-/// The level above `d` on this song, if it is open and has no record yet.
+/// The level above `d` on this song, if it is open and not failed there.
+/// A clear below B (or an assisted one) is still a clear: offer it again
+/// rather than parking DAILY on the maxed level for good. Any F, even
+/// under No-Fail, keeps the offer down until that chart is cleared.
 fn step_up(p: &Profile, song: &SongInfo, d: Difficulty) -> Option<Difficulty> {
     let i = Difficulty::ALL.iter().position(|&x| x == d)?;
     let up = *Difficulty::ALL.get(i + 1)?;
-    (progress::difficulty_unlocked(p, song, up) && p.record(song.id, up).is_none()).then_some(up)
+    (progress::difficulty_unlocked(p, song, up) && p.record(song.id, up).is_none_or(|r| r.grade != Grade::F)).then_some(up)
 }
 
 fn missing_medals<'a>(p: &'a Profile, song: &'a SongInfo) -> impl Iterator<Item = Modifier> + Clone + 'a {
@@ -581,6 +586,35 @@ mod tests {
         assert_eq!(daily_level(&at("best ID hard 0 500 7000 B 0 0 2 1\n"), third, Modifier::None), Difficulty::Hard);
         // An assisted or No-Fail fail is not held against the player.
         assert_eq!(daily_level(&at("best ID hard 0 100 3000 F 0 1 1 0\n"), third, Modifier::None), Difficulty::Hard);
+    }
+
+    #[test]
+    fn one_stuck_chart_does_not_hold_back_every_fresh_song() {
+        let d = Driver::new();
+        let ids: Vec<_> = d.fe.songs.iter().filter(|s| !s.tutorial).map(|s| s.id).collect();
+        let fresh = d.fe.songs.iter().find(|s| s.id == ids[3]).unwrap();
+        let at = |rows: &[(&str, &str)]| {
+            let rows: String = rows.iter().map(|(id, row)| format!("best {id} hard {row}\n")).collect();
+            Profile::parse(&format!("pulsefire-profile 1\n{rows}")).unwrap()
+        };
+        let (s, f) = ("0 990 9800 S 0 0 1 3", "0 100 3000 F 0 0 1 0");
+        // Two Hard masteries outweigh one Hard fail on another song.
+        assert_eq!(daily_level(&at(&[(ids[0], s), (ids[1], s), (ids[2], f)]), fresh, Modifier::None), Difficulty::Hard);
+        // As many fails as masteries: the level is only cleared.
+        assert_eq!(daily_level(&at(&[(ids[0], s), (ids[1], f)]), fresh, Modifier::None), Difficulty::Normal);
+    }
+
+    #[test]
+    fn a_weak_clear_above_a_maxed_chart_is_offered_again() {
+        let d = Driver::new();
+        let song = &d.fe.songs[1];
+        let at = |rows: &str| Profile::parse(&format!("pulsefire-profile 1\nbest ID easy 0 990 9800 S 0 0 1 3\n{rows}").replace("ID", song.id)).unwrap();
+        // A C on Normal is no proof, but it is a clear: Normal again, not Easy for good.
+        assert_eq!(daily_level(&at("best ID normal 0 600 5000 C 0 0 1 0\n"), song, Modifier::None), Difficulty::Normal);
+        // So is an assisted B.
+        assert_eq!(daily_level(&at("best ID normal 0 900 8000 B 0 1 1 1\n"), song, Modifier::None), Difficulty::Normal);
+        // An assisted F there still keeps DAILY on Easy.
+        assert_eq!(daily_level(&at("best ID normal 0 100 3000 F 0 1 1 0\n"), song, Modifier::None), Difficulty::Easy);
     }
 
     #[test]
