@@ -530,6 +530,16 @@ fn app_screens(cam: &mut Camera, out: &Path) {
     d.press(Act::CalStart);
     d.idle(S * 4);
     cam.app(&d, out, "app-calibrate-taps", Screen::Calibrate);
+    // Step 2: the ring half way to its click.
+    for click in d.app.tap_step().expect("taps run").0 {
+        d.app.fe.calibration_tap(click);
+    }
+    while d.app.fe.calibration_running() {
+        d.idle(S / 4);
+    }
+    d.press(Act::CalAccept);
+    d.idle(S * 5 / 2);
+    cam.app(&d, out, "app-calibrate-ring", Screen::Calibrate);
 }
 
 struct Gpu {

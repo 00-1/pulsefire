@@ -33,7 +33,7 @@ pub(super) const SONG_EVERY: f64 = 0.30;
 
 /// A - or +, or a song arrow, that a held trigger or A/X keeps pressing.
 pub(super) fn steps(act: Act) -> bool {
-    matches!(act, Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..) | Act::PrevSong | Act::NextSong)
+    matches!(act, Act::Dec(_) | Act::Inc(_) | Act::LabTurn(..) | Act::PrevSong | Act::NextSong | Act::CalNudge(_))
 }
 
 /// When a repeat that was due at `next` comes again. After a hitch it is

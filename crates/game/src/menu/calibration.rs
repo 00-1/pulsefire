@@ -2,7 +2,6 @@
 
 use super::{Act, CalCommand, Command, FrontEnd, Screen, Step};
 use crate::calib::VerifyResult;
-use pulsefire_core::calibration::Stimulus;
 
 impl FrontEnd {
     fn calibration_step(&self) -> Option<&Step> {
@@ -45,7 +44,7 @@ impl FrontEnd {
         matches!(self.calibration_step(), Some(Step::Running(_)))
     }
 
-    /// Song frames of the clicks or flashes of the running step (tools).
+    /// Song frames of the running step's clicks (tools).
     pub fn calibration_stimuli(&self) -> Vec<i64> {
         match self.calibration_step() {
             Some(Step::Running(s)) => s.stimuli().collect(),
@@ -53,11 +52,10 @@ impl FrontEnd {
         }
     }
 
-    /// Song frames of the running step's clicks. The flashes are silent, and
-    /// a pulse on them would give their beat away.
+    /// Song frames of the running step's clicks.
     pub fn calibration_clicks(&self) -> impl Iterator<Item = i64> + '_ {
         let session = match self.calibration_step() {
-            Some(Step::Running(s)) if s.stimulus == Stimulus::Click => Some(s),
+            Some(Step::Running(s)) => Some(s),
             _ => None,
         };
         session.into_iter().flat_map(|s| s.stimuli())
@@ -70,6 +68,7 @@ impl FrontEnd {
             self.stop_calibration_stream(cmds);
             self.plan_steady_taps();
         }
+        self.keep_syncing(cmds);
     }
 
     /// Host: a trigger edge at song frame `frame` during a running step.
@@ -84,6 +83,10 @@ impl FrontEnd {
     pub fn interrupt_calibration(&mut self, cmds: &mut Vec<Command>) {
         if self.calibration_running() {
             self.activate_quiet(Act::Back, cmds);
+        } else if self.syncing() {
+            // The taps are accepted already: offer step 2 again.
+            self.pause_sync();
+            self.stop_calibration_stream(cmds);
         } else if self.verifying() {
             // Offsets from steps 1-2 are already live; offer step 3 again.
             if let Some(c) = &mut self.cal {

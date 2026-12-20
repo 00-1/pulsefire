@@ -34,66 +34,56 @@ const KINDS: [InputKind; 8] = [
     InputKind::Overdrive,
 ];
 
-fn sessions(rate: u32, first: i64) -> [TapSession; 2] {
-    [TapSession::audio(rate, first), TapSession::visual(rate, first)]
-}
-
 #[test]
 fn a_tap_at_the_ends_of_time_counts_only_when_it_is_on_a_stimulus() {
     for rate in [1, 2, 3, 44_100, RATE, 192_000, u32::MAX] {
         for &first in &WILD {
-            for mut s in sessions(rate, first) {
-                let period = s.period_frames();
-                let stimuli: Vec<i64> = s.stimuli().collect();
-                assert!(stimuli.windows(2).all(|w| w[0] <= w[1]), "rate {rate} first {first}");
-                for &f in &WILD {
-                    if let Some(i) = s.tap(f) {
-                        let err = i128::from(f) - i128::from(stimuli[i]);
-                        assert!(err.abs() * 2 < i128::from(period), "rate {rate} first {first} tap {f} -> {i}");
-                    }
+            let mut s = TapSession::audio(rate, first);
+            let period = s.period_frames();
+            let stimuli: Vec<i64> = s.stimuli().collect();
+            assert!(stimuli.windows(2).all(|w| w[0] <= w[1]), "rate {rate} first {first}");
+            for &f in &WILD {
+                if let Some(i) = s.tap(f) {
+                    let err = i128::from(f) - i128::from(stimuli[i]);
+                    assert!(err.abs() * 2 < i128::from(period), "rate {rate} first {first} tap {f} -> {i}");
                 }
-                // Ordered in time, and the latest moment is past every window.
-                let done: Vec<bool> = WILD.iter().map(|&n| s.finished(n)).collect();
-                assert!(done.windows(2).all(|w| w[0] <= w[1]), "rate {rate} first {first}: {done:?}");
-                assert!(!s.finished(i64::MIN));
-                let _ = s.result();
             }
+            // Ordered in time, and the latest moment is past every window.
+            let done: Vec<bool> = WILD.iter().map(|&n| s.finished(n)).collect();
+            assert!(done.windows(2).all(|w| w[0] <= w[1]), "rate {rate} first {first}: {done:?}");
+            assert!(!s.finished(i64::MIN));
+            let _ = s.result();
         }
     }
 }
 
 #[test]
 fn a_rate_too_low_for_a_frame_per_stimulus_counts_nothing() {
-    for mut s in sessions(1, 0) {
-        assert_eq!(s.period_frames(), 0);
-        assert!((-5..5).all(|f| s.tap(f).is_none()));
-        assert!(matches!(s.result(), Err(TapError::TooFewTaps { got: 0, .. })));
-    }
+    let mut s = TapSession::audio(1, 0);
+    assert_eq!(s.period_frames(), 0);
+    assert!((-5..5).all(|f| s.tap(f).is_none()));
+    assert!(matches!(s.result(), Err(TapError::TooFewTaps { got: 0, .. })));
 }
 
 #[test]
 fn wild_taps_among_steady_ones_leave_the_offset_unchanged() {
     let first = RATE as i64 * 3 / 2;
-    for [mut clean, mut noisy] in [
-        [TapSession::audio(RATE, first), TapSession::audio(RATE, first)],
-        [TapSession::visual(RATE, first), TapSession::visual(RATE, first)],
-    ] {
-        let stimuli: Vec<i64> = clean.stimuli().collect();
-        for (k, &at) in stimuli.iter().enumerate() {
-            let late = 30 * 48 + (k as i64 % 3 - 1) * 96;
-            for &w in &WILD[..3] {
-                assert_eq!(noisy.tap(w), None);
-            }
-            assert_eq!(clean.tap(at + late), Some(k));
-            assert_eq!(noisy.tap(at + late), Some(k));
-            for &w in &WILD[8..] {
-                assert_eq!(noisy.tap(w), None);
-            }
+    let (mut clean, mut noisy) = (TapSession::audio(RATE, first), TapSession::audio(RATE, first));
+    let stimuli: Vec<i64> = clean.stimuli().collect();
+    for (k, &at) in stimuli.iter().enumerate() {
+        let late = 30 * 48 + (k as i64 % 3 - 1) * 96;
+        for &w in &WILD[..3] {
+            assert_eq!(noisy.tap(w), None);
         }
-        let r = noisy.result().expect("steady");
-        assert_eq!(r, clean.result().unwrap());
-        assert_eq!(r.median_ms, 30.0);
+        assert_eq!(clean.tap(at + late), Some(k));
+        assert_eq!(noisy.tap(at + late), Some(k));
+        for &w in &WILD[8..] {
+            assert_eq!(noisy.tap(w), None);
+        }
     }
+    let r = noisy.result().expect("steady");
+    assert_eq!(r, clean.result().unwrap());
+    assert_eq!(r.median_ms, 30.0);
 }
 
 fn input(kind: InputKind, frame: i64, hand: Hand) -> Input {

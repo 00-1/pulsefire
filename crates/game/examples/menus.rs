@@ -181,7 +181,7 @@ fn main() {
     let page = s.fe.settings_page_of(pulsefire_game::Key::Arena).expect("ARENA row");
     s.click(Act::Page(page as u8));
     s.shot("04b-settings-last-page", Some(Act::Inc(pulsefire_game::Key::Arena)));
-    for (name, k) in [("04c-settings-comfort", pulsefire_game::Key::Seated), ("04d-settings-audio", pulsefire_game::Key::MusicVolume)] {
+    for (name, k) in [("04c-settings-comfort", pulsefire_game::Key::Seated), ("04d-settings-audio", pulsefire_game::Key::MusicVolume), ("04e-settings-system", pulsefire_game::Key::RefreshRate)] {
         let page = s.fe.settings_page_of(k).expect("row");
         s.click(Act::Page(page as u8));
         s.shot(name, None);
@@ -242,7 +242,7 @@ fn main() {
     s.fe.song_finished(fail, &mut s.cmds);
     s.shot("07-results-failed", None);
 
-    // Calibration: intro, a running visual step mid-flash, and a review.
+    // Calibration: intro, a review, and the ring half way in.
     s.click(Act::ToSongSelect);
     s.click(Act::Back);
     s.fe.set_calibration_enabled(true, 48_000);
@@ -268,21 +268,17 @@ fn main() {
     s.fe.calibration_frame(Some(end), Some(end), &mut s.cmds);
     s.shot("10-calibrate-review", Some(Act::CalAccept));
     s.click(Act::CalAccept);
-    s.click(Act::CalStart);
     s.frame(MenuInput::default());
-    let f = first + 3 * (48_000 * 600 / 1000) + 100;
+    let f = first + 3 * period + period / 2;
     s.fe.calibration_frame(Some(f), Some(f), &mut s.cmds);
-    s.fe.calibration_tap(f);
     let mut quads = Vec::new();
     s.fe.build(&mut quads);
     let l = s.fe.layout();
     let img = snapshot::rasterise(&s.fe.pose(), &quads, l.w + 0.2, l.h + 0.2, 700.0);
-    std::fs::write(s.out.join("11-calibrate-flash.png"), snapshot::png(&img)).expect("write png");
+    std::fs::write(s.out.join("11-calibrate-ring.png"), snapshot::png(&img)).expect("write png");
 
     // Step 3 (check): intro and a review with a late cluster; the gameplay
     // run itself is the Quest host's (see the quest-screenshots artifact).
-    let end = first + 16 * (48_000 * 600 / 1000);
-    s.fe.calibration_frame(Some(end), Some(end), &mut s.cmds);
     s.click(Act::CalSkip);
     s.shot("12-calibrate-check", Some(Act::CalStart));
     s.click(Act::CalStart);

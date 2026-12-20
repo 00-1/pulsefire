@@ -2,7 +2,8 @@
 //! maths in `pulsefire_core::calibration`:
 //!
 //! 1. audio tap-along (24 clicks at 100 BPM) -> input offset;
-//! 2. silent flashes (16 at 600 ms) -> visual offset;
+//! 2. a ring that closes on every click; the player moves the picture in
+//!    2 ms steps until the two meet -> visual offset (`menu/sync.rs`);
 //! 3. check: eight Pulse targets (`calibration::verify_chart`) over a click
 //!    track, judged by the host's real gameplay with the new offsets; the
 //!    mean error can be applied and the input offset nudged in 2 ms steps.
@@ -13,19 +14,19 @@
 //! (converted exactly like shots, but without the input offset).
 
 use pulsefire_core::calibration::{TapError, TapResult, TapSession};
-pub use pulsefire_core::calibration::{Stimulus, HIST_BINS};
+pub use pulsefire_core::calibration::HIST_BINS;
+use pulsefire_core::calibration::{click_period, drawn_frame, ms_to_frames};
 
 /// Seconds between the stream starting and the first stimulus.
 pub const LEAD_SECS: f64 = 1.5;
-/// How long a visual flash stays lit.
+/// How long the square stays lit after a beat.
 pub const FLASH_SECS: f64 = 0.1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalCommand {
     /// Start a stream: song frame 0 at stream start; stimuli at
-    /// `first + i * period` for `i < count`. Clicks are audible (accent
-    /// every 4th); flashes need only the clock (play silence).
-    Start { stimulus: Stimulus, first: i64, period: i64, count: usize },
+    /// `first + i * period` for `i < count`, accent every 4th.
+    Start { first: i64, period: i64, count: usize },
     /// Step 3: play `calibration::verify_chart()` from song frame 0 with
     /// clicks at `i * period` for `i < count` (accent every 4th), judged like
     /// a song with the current offsets; report with `verify_finished`.
@@ -34,6 +35,8 @@ pub enum CalCommand {
     Stop,
 }
 
+/// Step 2 clicks, two minutes; the stream starts over after the last.
+pub const SYNC_CLICKS: usize = 200;
 /// Step 3 clicks: the two-bar count-in and one per target.
 pub const VERIFY_CLICKS: usize = 16;
 /// Step 3 is judged only with this many hits or more.
@@ -63,9 +66,13 @@ impl VerifyResult {
 
 #[derive(Clone, Debug)]
 pub enum Step {
-    Intro(Stimulus),
+    /// Step 1 waiting for START.
+    Intro,
     Running(TapSession),
-    Review(Stimulus, Result<TapResult, TapError>),
+    Review(Result<TapResult, TapError>),
+    /// Step 2: `visual` is the offset tried now, ms, and only ACCEPT puts it
+    /// in the settings. Not `playing` after an interruption (START again).
+    Sync { visual: i32, playing: bool },
     /// Step 3 waiting for START.
     VerifyIntro,
     /// Step 3 targets in flight (host gameplay; no panel drawn).
@@ -89,21 +96,18 @@ pub struct Calibration {
 
 impl Calibration {
     pub fn new(rate: u32) -> Self {
-        Calibration { step: Step::Intro(Stimulus::Click), rate, now: None, display: None, taps: 0, last_tap_t: f64::MIN }
+        Calibration { step: Step::Intro, rate, now: None, display: None, taps: 0, last_tap_t: f64::MIN }
     }
 
     pub fn first_frame(&self) -> i64 {
         (LEAD_SECS * f64::from(self.rate)) as i64
     }
 
-    /// Begins a step; returns the host command.
-    pub fn start(&mut self, stimulus: Stimulus) -> CalCommand {
+    /// Begins step 1; returns the host command.
+    pub fn start(&mut self) -> CalCommand {
         let first = self.first_frame();
-        let session = match stimulus {
-            Stimulus::Click => TapSession::audio(self.rate, first),
-            Stimulus::Flash => TapSession::visual(self.rate, first),
-        };
-        let cmd = CalCommand::Start { stimulus, first, period: session.period_frames(), count: session.stimuli().count() };
+        let session = TapSession::audio(self.rate, first);
+        let cmd = CalCommand::Start { first, period: session.period_frames(), count: session.stimuli().count() };
         self.step = Step::Running(session);
         self.now = None;
         self.display = None;
@@ -111,12 +115,41 @@ impl Calibration {
         cmd
     }
 
+    /// Begins step 2 at this visual offset; returns the host command.
+    pub fn start_sync(&mut self, visual: i32) -> CalCommand {
+        self.step = Step::Sync { visual, playing: true };
+        self.now = None;
+        self.display = None;
+        CalCommand::Start { first: self.first_frame(), period: click_period(self.rate), count: SYNC_CLICKS }
+    }
+
+    /// The last click of step 2 is over: start the stream again.
+    pub fn sync_over(&self) -> bool {
+        let end = self.first_frame() + SYNC_CLICKS as i64 * click_period(self.rate);
+        matches!(self.step, Step::Sync { playing: true, .. }) && self.now.is_some_and(|n| n >= end)
+    }
+
+    /// Step 2's picture now, moved by the offset being tried: how far the
+    /// ring has closed (1 = on the click) and whether the square is lit.
+    pub fn ring(&self) -> Option<(f32, bool)> {
+        let Step::Sync { visual, playing: true } = self.step else { return None };
+        let period = click_period(self.rate);
+        let since = drawn_frame(self.display?, ms_to_frames(visual as f32, self.rate)) - self.first_frame();
+        // One ring before the first click, none after the last.
+        if since < -period || since >= SYNC_CLICKS as i64 * period {
+            return None;
+        }
+        let into = since.rem_euclid(period);
+        let lit = since >= 0 && into < (FLASH_SECS * f64::from(self.rate)) as i64;
+        Some((into as f32 / period as f32, lit))
+    }
+
     /// Begins step 3; returns the host command.
     pub fn start_verify(&mut self) -> CalCommand {
         self.step = Step::Verifying;
         self.now = None;
         self.display = None;
-        CalCommand::Verify { period: i64::from(self.rate) * 60 / i64::from(pulsefire_core::calibration::TAP_BPM), count: VERIFY_CLICKS }
+        CalCommand::Verify { period: click_period(self.rate), count: VERIFY_CLICKS }
     }
 
     /// Returns true when the running step just finished.
@@ -129,7 +162,7 @@ impl Calibration {
             return false;
         }
         let r = s.result();
-        self.step = Step::Review(s.stimulus, r);
+        self.step = Step::Review(r);
         true
     }
 
@@ -151,17 +184,6 @@ impl Calibration {
         let i = ((n - self.first_frame()) as f64 / s.period_frames() as f64).floor() + 1.0;
         Some((i.clamp(0.0, total as f64) as usize, total))
     }
-
-    /// True while a visual flash should be lit at the current display frame.
-    pub fn flash_lit(&self) -> bool {
-        let Step::Running(s) = &self.step else { return false };
-        if s.stimulus != Stimulus::Flash {
-            return false;
-        }
-        let Some(d) = self.display else { return false };
-        let lit = (FLASH_SECS * f64::from(self.rate)) as i64;
-        s.stimuli().any(|f| d >= f && d < f + lit)
-    }
 }
 
 pub fn error_text(e: &TapError) -> (String, String) {
@@ -181,8 +203,8 @@ mod tests {
     #[test]
     fn audio_step_runs_to_a_review_with_the_tapped_offset() {
         let mut c = Calibration::new(RATE);
-        let CalCommand::Start { first, period, count, stimulus } = c.start(Stimulus::Click) else { panic!() };
-        assert_eq!((stimulus, count, first), (Stimulus::Click, 24, 72_000));
+        let CalCommand::Start { first, period, count } = c.start() else { panic!() };
+        assert_eq!((count, first), (24, 72_000));
         let late = 20 * 48;
         for i in 0..count as i64 {
             let jitter = [0, 96, -96, 48][(i % 4) as usize];
@@ -191,7 +213,7 @@ mod tests {
         }
         assert_eq!(c.progress(), Some((24, 24)));
         assert!(c.frame(Some(first + count as i64 * period), None));
-        let Step::Review(Stimulus::Click, Ok(r)) = &c.step else { panic!("{:?}", c.step) };
+        let Step::Review(Ok(r)) = &c.step else { panic!("{:?}", c.step) };
         assert!((r.median_ms - 20.0).abs() <= 1.0, "{}", r.median_ms);
         assert_eq!(r.histogram.iter().map(|&n| n as usize).sum::<usize>(), 20);
     }
@@ -213,14 +235,33 @@ mod tests {
     }
 
     #[test]
-    fn flashes_light_on_schedule_only() {
-        let mut c = Calibration::new(RATE);
-        let CalCommand::Start { first, period, .. } = c.start(Stimulus::Flash) else { panic!() };
-        c.frame(Some(0), Some(first + 10));
-        assert!(c.flash_lit());
-        c.frame(Some(0), Some(first + period / 2));
-        assert!(!c.flash_lit());
-        c.frame(Some(0), Some(first - 1));
-        assert!(!c.flash_lit());
+    fn the_ring_meets_the_click_the_player_hears() {
+        let ms = |v: i64| v * i64::from(RATE) / 1000;
+        // Sound `a` and picture `d` later than the clocks say.
+        for (a, d) in [(0, 0), (180, 12), (4, 60)] {
+            let mut c = Calibration::new(RATE);
+            let CalCommand::Start { first, period, count } = c.start_sync((d - a) as i32) else { panic!() };
+            assert_eq!((period, count), (28_800, SYNC_CLICKS));
+            // Seen at the moment click `i` is heard: the picture was shown
+            // `d` earlier, the click was due `a` earlier.
+            for i in [0, 1, 7, 199] {
+                let mut at = |off: i64| {
+                    c.frame(Some(0), Some(first + i * period + ms(a) - ms(d) + off));
+                    c.ring()
+                };
+                assert_eq!(at(0), Some((0.0, true)), "audio {a}, display {d}");
+                let (close, lit) = at(-48).expect("closing");
+                assert!(close > 0.99 && !lit, "{close}");
+                assert!(at(ms(101)).is_some_and(|r| !r.1), "the light goes out");
+            }
+            let mut at = |f: i64| {
+                c.frame(Some(0), Some(f));
+                c.ring()
+            };
+            assert_eq!(at(first - 2 * period), None);
+            assert_eq!(at(first + 201 * period), None);
+            c.frame(Some(first + 200 * period), None);
+            assert!(c.sync_over() && c.ring().is_none());
+        }
     }
 }

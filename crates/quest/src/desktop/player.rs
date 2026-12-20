@@ -88,8 +88,10 @@ pub struct Observed {
     /// Per hand: the active hold's cursor over the next frames.
     holds: [Vec<(i64, [f32; 3])>; 2],
     buttons: Vec<(Act, [f32; 3])>,
-    /// Clicks or flashes of a calibration step in progress, song frames.
+    /// Clicks of the calibration taps in progress, song frames.
     stimuli: Vec<i64>,
+    /// How far the picture is moved in calibration step 2, ms.
+    moved: Option<i32>,
     /// The first tutorial handed over an Overdrive charge, and waits for A.
     spend: bool,
     /// The tutorial's first target, untimed.
@@ -162,6 +164,7 @@ impl Observed {
         o.profile = (fe.player(), fe.profile.tutorial_done, fe.profile.settings.get(pulsefire_game::Key::AimAngle));
         o.song = fe.songs[fe.selected_song()].id.to_string();
         o.grade = fe.result().map(|(r, _)| r.grade);
+        o.moved = fe.sync_offset();
         o.start_target = app.start_target().map(|p| space.to_root(p));
         if let Some((stimuli, gen)) = app.tap_step().filter(|s| clock.is_some_and(|c| c.1 == s.1)) {
             (o.stimuli, o.running) = (stimuli, gen != 0);
@@ -499,7 +502,7 @@ impl Player {
         self.shot.last().is_some_and(|k| seen.marks.iter().any(|m| m.key == *k))
     }
 
-    /// Pulls `late` after each click or flash of a calibration step.
+    /// Pulls `late` after each click of the calibration taps.
     fn tap_along(&mut self, late: i64) -> Result<(), String> {
         let t0 = Instant::now();
         let (mut next, mut started) = (0, false);
@@ -526,10 +529,29 @@ impl Player {
         }
     }
 
+    /// Holds the stick towards the click until the ring meets it, which it
+    /// does for this player with the picture moved by `want` ms.
+    fn slide_ring(&mut self, want: i32) -> Result<(), String> {
+        let t0 = Instant::now();
+        loop {
+            let at = self.app.seen().moved.ok_or("the ring is not running")?;
+            if (want - at).abs() <= 2 {
+                self.packet.hands[1].stick = [0.0; 2];
+                return self.wait(200);
+            }
+            if t0.elapsed() > Duration::from_secs(30) {
+                return Err(format!("the ring stopped at {at} ms, not {want}"));
+            }
+            self.packet.hands[1].stick = [(want - at).signum() as f32, 0.0];
+            self.send()?;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// A first launch: CALIBRATE by a player who hears `input_ms` late and
-    /// sees `flash_ms` late, FIRE = GRIP, PULL = 70%, the TUTORIAL, then a whole song on
+    /// sees the picture `picture_ms` later than that, FIRE = GRIP, PULL = 70%, the TUTORIAL, then a whole song on
     /// Normal to its results.
-    pub fn first_session(&mut self, input_ms: i64, flash_ms: i64) -> Result<FirstReport, String> {
+    pub fn first_session(&mut self, input_ms: i64, picture_ms: i32) -> Result<FirstReport, String> {
         let mut r = FirstReport::default();
         self.tilt = 0.0;
         // The guide: into its timing step and back, then on to the title for
@@ -545,8 +567,8 @@ impl Player {
         self.press(Screen::Calibrate, Act::CalStart)?;
         self.tap_along(input_ms * MS)?;
         self.press(Screen::Calibrate, Act::CalAccept)?;
-        self.press(Screen::Calibrate, Act::CalStart)?;
-        self.tap_along(flash_ms * MS)?;
+        self.wait(300)?;
+        self.slide_ring(picture_ms)?;
         self.press(Screen::Calibrate, Act::CalAccept)?;
         self.lag = input_ms * MS;
         self.press(Screen::Calibrate, Act::CalStart)?;

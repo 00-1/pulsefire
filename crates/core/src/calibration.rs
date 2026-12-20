@@ -2,8 +2,9 @@
 //!
 //! 1. Audio/input tap-along: 24 clicks at 100 BPM, first 4 discarded.
 //!    Input offset = median signed error; retry if MAD > 25 ms.
-//! 2. Visual flash: 16 flashes every 600 ms with audio muted. Visual offset =
-//!    median(visual taps) - input offset; it applies to rendering only.
+//! 2. Picture on sound: a ring closes on every click, and the player moves
+//!    the picture in 2 ms steps until the two meet. That is the visual offset
+//!    itself ([`drawn_frame`]); it applies to rendering only.
 //! 3. Verify: 8 Pulse targets with both offsets; fine-tune in 2 ms steps.
 //!
 //! All tap times are song frames on the audio clock, exactly like shots.
@@ -14,9 +15,6 @@ use crate::tempo::{TempoMap, PPQ};
 pub const TAP_CLICKS: usize = 24;
 pub const TAP_DISCARD: usize = 4;
 pub const TAP_BPM: u32 = 100;
-pub const FLASHES: usize = 16;
-pub const FLASH_DISCARD: usize = 2;
-pub const FLASH_PERIOD_MS: u32 = 600;
 pub const MAX_MAD_MS: f64 = 25.0;
 pub const FINE_STEP_MS: f32 = 2.0;
 /// Offsets beyond this are treated as input errors.
@@ -29,17 +27,8 @@ pub fn ms_to_frames(ms: f32, rate: u32) -> i64 {
     (f64::from(ms) * f64::from(rate) / 1000.0).round() as i64
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stimulus {
-    /// Audible click (step 1).
-    Click,
-    /// Silent flash (step 2).
-    Flash,
-}
-
 #[derive(Clone, Debug)]
 pub struct TapSession {
-    pub stimulus: Stimulus,
     rate: u32,
     first: i64,
     period: i64,
@@ -70,21 +59,10 @@ pub enum TapError {
 impl TapSession {
     /// Click track starting at song frame `first`.
     pub fn audio(rate: u32, first: i64) -> Self {
-        let period = i64::from(rate) * 60 / i64::from(TAP_BPM);
-        Self::new(Stimulus::Click, rate, first, period, TAP_CLICKS, TAP_DISCARD)
+        TapSession { rate, first, period: click_period(rate), count: TAP_CLICKS, discard: TAP_DISCARD, taps: vec![None; TAP_CLICKS] }
     }
 
-    /// Silent flashes starting at song frame `first`.
-    pub fn visual(rate: u32, first: i64) -> Self {
-        let period = i64::from(rate) * i64::from(FLASH_PERIOD_MS) / 1000;
-        Self::new(Stimulus::Flash, rate, first, period, FLASHES, FLASH_DISCARD)
-    }
-
-    fn new(stimulus: Stimulus, rate: u32, first: i64, period: i64, count: usize, discard: usize) -> Self {
-        TapSession { stimulus, rate, first, period, count, discard, taps: vec![None; count] }
-    }
-
-    /// Song frames of every stimulus (schedule clicks or flashes on these).
+    /// Song frames of every stimulus (schedule clicks on these).
     pub fn stimuli(&self) -> impl Iterator<Item = i64> + '_ {
         (0..self.count as i64).map(move |i| self.first.saturating_add(i * self.period))
     }
@@ -148,7 +126,7 @@ impl TapSession {
         if r.median_ms.abs() > MAX_OFFSET_MS {
             return Err(TapError::OutOfRange { median_ms: r.median_ms });
         }
-        if self.stimulus == Stimulus::Click && f64::from(r.mad_ms) > MAX_MAD_MS {
+        if f64::from(r.mad_ms) > MAX_MAD_MS {
             return Err(TapError::Unsteady { mad_ms: r.mad_ms });
         }
         Ok(r)
@@ -168,19 +146,16 @@ fn median(v: &mut [i64]) -> i64 {
     }
 }
 
-/// Visual offset from the flash session's median and the accepted input offset.
-///
-/// With `a` and `d` the delays the audio and display clocks do not report and
-/// `h` the player's own lag, clicks are tapped `a + h` late and flashes `d + h`
-/// late, so this is `d - a`: how much later than the song a picture arrives.
-/// Negative on Bluetooth, whose sound comes late. See [`drawn_frame`].
-pub fn visual_offset_ms(visual_median_ms: f32, input_offset_ms: f32) -> f32 {
-    visual_median_ms - input_offset_ms
+/// Frames between the clicks of steps 1 and 2.
+pub fn click_period(rate: u32) -> i64 {
+    i64::from(rate) * 60 / i64::from(TAP_BPM)
 }
 
 /// Song frame to draw in a picture whose display time is at song frame
-/// `display`: the picture is seen `d` late, when the song heard is `a` behind
-/// the clock, so it must show `display + d - a`.
+/// `display`. With `a` and `d` the delays the audio and display clocks do not
+/// report, the picture is seen `d` late, when the song heard is `a` behind
+/// the clock, so it must show `display + d - a`: the offset is `d - a`.
+/// Negative on Bluetooth, whose sound comes late.
 pub fn drawn_frame(display: i64, visual_offset: i64) -> i64 {
     display + visual_offset
 }
@@ -306,23 +281,22 @@ mod tests {
         for rate in [44_100, 48_000, 88_200, 96_000] {
             for sign in [-1, 1] {
                 for extra in [0, 1] {
-                    for mut session in [TapSession::audio(rate, 0), TapSession::visual(rate, 0)] {
-                        let offset = sign * (i64::from(rate) / 4 + extra);
-                        // Symmetric pairs keep the median exact, including after warmup.
-                        for i in (0..session.count).step_by(2) {
-                            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                            let jitter = i64::from(seed % 400);
-                            for (k, delta) in [(i, jitter), (i + 1, -jitter)] {
-                                let f = k as i64 * session.period + offset + delta;
-                                assert_eq!(session.tap(f), Some(k));
-                                assert_eq!(session.tap(f + 1), None);
-                            }
+                    let mut session = TapSession::audio(rate, 0);
+                    let offset = sign * (i64::from(rate) / 4 + extra);
+                    // Symmetric pairs keep the median exact, including after warmup.
+                    for i in (0..session.count).step_by(2) {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let jitter = i64::from(seed % 400);
+                        for (k, delta) in [(i, jitter), (i + 1, -jitter)] {
+                            let f = k as i64 * session.period + offset + delta;
+                            assert_eq!(session.tap(f), Some(k));
+                            assert_eq!(session.tap(f + 1), None);
                         }
-                        if extra == 0 {
-                            assert_eq!(session.result().unwrap().median_ms, sign as f32 * 250.0);
-                        } else {
-                            assert!(matches!(session.result(), Err(TapError::OutOfRange { .. })));
-                        }
+                    }
+                    if extra == 0 {
+                        assert_eq!(session.result().unwrap().median_ms, sign as f32 * 250.0);
+                    } else {
+                        assert!(matches!(session.result(), Err(TapError::OutOfRange { .. })));
                     }
                 }
             }
@@ -379,10 +353,10 @@ mod tests {
 
     #[test]
     fn taps_snap_to_nearest_stimulus_once() {
-        let mut s = TapSession::visual(RATE, 0);
+        let mut s = TapSession::audio(RATE, 0);
         let p = s.period_frames();
         assert_eq!(s.tap(p - 100), Some(1));
-        assert_eq!(s.tap(p + 100), None, "second tap for the same flash");
+        assert_eq!(s.tap(p + 100), None, "second tap for the same click");
         assert_eq!(s.tap(-p), None);
         assert_eq!(s.tap(100 * p), None);
         assert_eq!(s.tap(2 * p + p / 2), None, "exactly between stimuli");
@@ -395,7 +369,7 @@ mod tests {
     fn calibrated_offsets_line_up_sight_sound_and_shots() {
         let ms = |v: i64| v * i64::from(RATE) / 1000;
         // (audio delay, display delay, player lag): speakers, Bluetooth, a slow display.
-        for (a, d, h) in [(0, 0, 20), (200, 10, 30), (5, 60, -10)] {
+        for (a, d, h) in [(0, 0, 20), (200, 10, 30), (6, 60, -10)] {
             let measure = |mut s: TapSession, late: i64| {
                 for f in s.stimuli().collect::<Vec<_>>() {
                     s.tap(f + ms(late));
@@ -403,11 +377,18 @@ mod tests {
                 s.result().unwrap().median_ms
             };
             let input = measure(TapSession::audio(RATE, 72_000), a + h);
-            let visual = visual_offset_ms(measure(TapSession::visual(RATE, 72_000), d + h), input);
-            let (input, visual) = (ms_to_frames(input, RATE), ms_to_frames(visual, RATE));
+            let input = ms_to_frames(input, RATE);
             let display = 1_000_000;
-            let drawn = drawn_frame(display, visual);
             let heard = display + ms(d) - ms(a);
+            // Step 2: the picture is moved until it shows what is heard.
+            let (mut ms_off, mut steps) = (0.0, 0);
+            while drawn_frame(display, ms_to_frames(ms_off, RATE)) != heard {
+                let early = drawn_frame(display, ms_to_frames(ms_off, RATE)) < heard;
+                ms_off = nudge(ms_off, if early { 1 } else { -1 });
+                steps += 1;
+                assert!(steps < 200, "never met");
+            }
+            let drawn = drawn_frame(display, ms_to_frames(ms_off, RATE));
             assert_eq!(drawn, heard, "audio {a} ms, display {d} ms late");
             // Pulling on the target as seen, or on the beat as heard.
             assert_eq!(display + ms(d + h) - input, drawn, "by eye");
@@ -417,7 +398,6 @@ mod tests {
 
     #[test]
     fn visual_offset_nudge_and_routes() {
-        assert_eq!(visual_offset_ms(42.0, 30.0), 12.0);
         assert_eq!(nudge(10.0, -3), 4.0);
         assert_eq!(nudge(249.0, 5), MAX_OFFSET_MS);
         let mut r = RouteOffsets::default();

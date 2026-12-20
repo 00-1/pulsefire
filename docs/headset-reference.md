@@ -33,7 +33,7 @@ Decides: whether 120 Hz becomes the default, whether the frame thread or the aud
    - Is the stage pacing right, and do the 75% / 60% pass rules feel fair?
    - Wrong-hand demo: is the ghost shot 0.45 s before the hit readable, or too late to notice?
    - Is the hold bead clear against its tube?
-4. **SETTINGS > COMFORT > PERFORMANCE HUD ON.** Play one Normal song at the default 90 Hz. Then set REFRESH 120 and play the same song again.
+4. **SETTINGS > SYSTEM > PERFORMANCE HUD ON.** Play one Normal song at the default 90 Hz. Then set REFRESH 120 and play the same song again.
    - Include `requesting display refresh`, `display refresh rate now` and any later `display refresh changed` lines. Use the latest reported rate for each song. The HUD Hz predicts app cadence and can differ from the display rate.
    - Send both songs' `perf` lines (frame/cpu/gpu p50/p99, missed, edge->display, `edge->sync`, `cb p99/max/over`).
    - Did 120 feel smoother or more responsive? Did anything stutter?
@@ -71,7 +71,7 @@ Try USB-C, then Bluetooth if available. Start each test on speakers.
 
 Decides: the open tuning calls (Expert pip radius, TUBE_RADIUS 0.30 m, HOLD_ONSET_MS 200, assist reach, Easy lean) and HUD placement.
 
-1. **SETTINGS > COMFORT > JUDGE OVERLAY ON.** Play a Normal song, then an Expert song.
+1. **SETTINGS > SYSTEM > JUDGE OVERLAY ON.** Play a Normal song, then an Expert song.
    - Do the rings around targets match where shots count, and do near misses land just outside them?
    - Is the strip under the life bar readable? Can you see early and late presses against the note bars? (Option if too small: double its height, or move it beside the score.)
    - How small do Expert burst pips feel? (The steady-human bot misses 3-5% of them. Keep, or enlarge?)

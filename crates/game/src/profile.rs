@@ -76,6 +76,9 @@ pub enum Key {
     /// Walls and beams to dodge, index into [`OBSTACLES`].
     Obstacles,
     LargeMenu,
+    /// Speed of the land in a song, % of the music's (GAME_DESIGN §7
+    /// Comfort). Drawing only: targets and obstacles keep their times.
+    RideSpeed,
 }
 
 /// OBSTACLES choices, in setting order.
@@ -93,7 +96,7 @@ impl Key {
         value.clamp(lo, hi)
     }
 
-    pub const ALL: [Key; 30] = [
+    pub const ALL: [Key; 31] = [
         Key::InputOffset,
         Key::VisualOffset,
         Key::Haptics,
@@ -111,6 +114,7 @@ impl Key {
         Key::AimAngle,
         Key::Seated,
         Key::ReduceMotion,
+        Key::RideSpeed,
         Key::FloorGrid,
         Key::RecentreOnStart,
         Key::PerfHud,
@@ -157,6 +161,7 @@ impl Key {
             Key::JudgeOverlay => "judge_overlay",
             Key::Obstacles => "obstacles",
             Key::LargeMenu => "large_menu",
+            Key::RideSpeed => "ride_speed",
         }
     }
     pub fn label(self) -> &'static str {
@@ -191,6 +196,7 @@ impl Key {
             Key::JudgeOverlay => "JUDGE OVERLAY",
             Key::Obstacles => "OBSTACLES",
             Key::LargeMenu => "LARGE MENU",
+            Key::RideSpeed => "RIDE SPEED",
         }
     }
     /// Leads the row in SETTINGS; no two rows share one.
@@ -226,6 +232,7 @@ impl Key {
             Key::JudgeOverlay => Icon::Rings,
             Key::Obstacles => Icon::Wall,
             Key::LargeMenu => Icon::Zoom,
+            Key::RideSpeed => Icon::Ride,
         }
     }
     /// (min, max, step, default). Booleans are 0/1; the hand is 0 left, 1 right.
@@ -238,6 +245,7 @@ impl Key {
             Key::Haptics => (0, 100, 10, 70),
             Key::MusicVolume | Key::SfxVolume => (0, 100, 10, 80),
             Key::ApproachSpeed => (80, 130, 5, 100),
+            Key::RideSpeed => (50, 100, 25, 100),
             Key::Brightness => (70, 130, 10, 100),
             Key::DominantHand => (0, 1, 1, 1),
             Key::LargeMenu | Key::OneHand | Key::Seated | Key::ReduceMotion | Key::PerfHud | Key::Assist | Key::RecentreOnStart | Key::JudgeOverlay => (0, 1, 1, 0),
@@ -403,7 +411,7 @@ impl Settings {
             Key::AimAngle if v == 0 => "0".into(),
             Key::AimAngle => format!("{v:+}"),
             Key::HitVolume | Key::WorldVolume if v == 0 => "OFF".into(),
-            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Brightness => format!("{v}%"),
+            Key::Haptics | Key::MusicVolume | Key::SfxVolume | Key::HitVolume | Key::WorldVolume | Key::Brightness | Key::RideSpeed => format!("{v}%"),
             Key::ApproachSpeed => format!("X{}.{:02}", v / 100, v % 100),
             Key::DominantHand => (if v == 0 { "LEFT" } else { "RIGHT" }).into(),
             Key::TracerColour => TRACER_COLOURS[v as usize].0.into(),

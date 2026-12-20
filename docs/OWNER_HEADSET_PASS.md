@@ -29,7 +29,7 @@ At the title? Press **NO AUDIO** if shown, then PLAYER → unused **+**.
 Title → CALIBRATE, or SETTINGS → AUDIO → CALIBRATE once the first launch has set it. NO AUDIO? RETRY. Still silent? Send log.
 
 1. AUDIO → START → tap clicks → ACCEPT.
-2. VISUAL → START → tap flashes → ACCEPT. No ACCEPT? RETRY once. Note error.
+2. VISUAL: the ring starts by itself. Stick left or right until it meets its frame on the click → ACCEPT. Note the number, and whether it was easy to tell.
 3. CHECK → START → shoot eight. Under four hits? AGAIN. Note HITS and AVG before SHIFT. Shifted? AGAIN.
 4. DONE → record INPUT and VISUAL → DONE.
 
@@ -39,7 +39,7 @@ SETTINGS → INPUT. Confirm DOMINANT HAND and 1 HAND.
 
 ## A4 · Compare rates
 
-1. SETTINGS → COMFORT → PERFORMANCE HUD on, REFRESH 90.
+1. SETTINGS → SYSTEM → PERFORMANCE HUD on, REFRESH 90.
 2. PLAY → Ember Relay → NORMAL. Solo? Check 1 HAND. Low targets clear? Flash, sound and vibration together?
 3. REFRESH 120. Play Ember Relay Normal again. Smoother? Restore 90.
 

@@ -12,11 +12,8 @@ fn calibration_flow_sets_input_then_visual_offset() {
     run_step(&mut d, 30, 4);
     d.click(Act::CalAccept);
     assert_eq!(d.fe.profile.settings.get(Key::InputOffset), 30);
-    // Visual: taps 42 ms after the flash -> visual offset 42 - 30 = 12.
-    d.click(Act::CalStart);
-    run_step(&mut d, 42, 2);
-    let mut out = Vec::new();
-    d.fe.build(&mut out);
+    // Visual: the ring already runs; the player moves it onto the click.
+    assert_eq!(nudge_to(&mut d, 12), 12);
     d.click(Act::CalAccept);
     assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), 12);
     assert!(d.fe.profile.calibrated);

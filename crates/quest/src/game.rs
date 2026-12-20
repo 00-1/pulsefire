@@ -614,6 +614,8 @@ pub struct View {
     pub blaster: u8,
     /// Beat lines on the ground (SETTINGS > BEAT LINES).
     pub grid: bool,
+    /// Speed of the land over the music's (SETTINGS > RIDE SPEED).
+    pub ride: f32,
     /// Judgement overlay (SETTINGS > JUDGE OVERLAY, GAME_DESIGN §10): judged
     /// hit volumes as rings and the windows as a timeline strip.
     pub overlay: bool,
@@ -635,6 +637,7 @@ impl Default for View {
             shell: 0,
             blaster: 0,
             grid: true,
+            ride: 1.0,
             overlay: false,
         }
     }
@@ -2772,8 +2775,9 @@ fn arena(scene: &mut Scene, view: &View, beat: f64, ride: Option<f64>, music: Ar
     let show = &track.map_or_else(Show::default, |t| t.at(beat));
     // Menus show the plain land: its pieces lie at no beat of the preview.
     let drops = track.filter(|_| ride.is_none());
-    // In a song the land may lag the music (the RIDE knob): comfort first.
-    let pace = if ride.is_none() { f64::from(knobs::get(Knob::Ride)) } else { 1.0 };
+    // In a song the land may lag the music (RIDE SPEED, and the LAB's knob):
+    // comfort first.
+    let pace = if ride.is_none() { f64::from(knobs::get(Knob::Ride) * view.ride) } else { 1.0 };
     let ride = ride.unwrap_or(beat * pace);
     // Each light takes the brighter cue. Never add a hit to a downbeat.
     let kick = music.kick.max(0.5 * hit);
@@ -5814,6 +5818,26 @@ mod tests {
             let play = slowest / 60.0 * terrain::RIDE_M_PER_BEAT;
             assert!(menu <= 0.3 * play + 1e-3, "{}: {menu} m/s against {play}", spec.id);
         }
+    }
+
+    /// RIDE SPEED slows the land of a song only: the pieces lie where half
+    /// the beats would put them, and what is judged does not move.
+    #[test]
+    fn ride_speed_slows_the_land_and_nothing_else() {
+        let scene = |ride: f32, beat: f64| {
+            let mut p = play();
+            p.view.ride = ride;
+            let mut sc = Scene::default();
+            let frame = (beat * 24_000.0) as i64;
+            p.build_scene_with(frame, 0.0, beat, None, false, &[HandPose::default(); 2], &mut sc);
+            (sc.ground.iter().map(|g| g.inst.pos).collect::<Vec<_>>(), crate::enemies::bodies(&sc).map(|b| b.pos).collect::<Vec<_>>())
+        };
+        let (full, targets) = scene(1.0, 6.0);
+        let (half, same) = scene(0.5, 6.0);
+        assert_ne!(full, half);
+        assert_eq!(half, scene(1.0, 3.0).0);
+        assert!(!targets.is_empty());
+        assert_eq!(targets, same);
     }
 
     #[test]

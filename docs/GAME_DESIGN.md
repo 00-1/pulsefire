@@ -540,12 +540,12 @@ Each slot saves settings, output offsets, progress and records in `profile.txt`.
 | Input | Dominant hand (affects menu pointer default and Easy lane bias: on Easy every lock point and hold path turns 6° toward the chosen side, recorded in replays); trigger or grip fires; pull (how deep the button is when it fires: AUTO = the runtime's own point, or 20/35/50/70%, released at 60% of that; the crossing time is interpolated between syncs, `quest/src/trigger.rs`); aim angle −30…+30° (tilts both blasters, their shots and the menu pointer; + is up); input offset ms (−150…+250, 1 ms steps) |
 | Visual | Visual offset ms (−250…+150); approach speed ×0.8–1.3; early/late ms numbers on/off; target brightness 70–130% |
 | Haptics | Strength 0–100% (default 70); off |
-| Comfort | Seated mode (lowers and compresses grid, recentres forward); obstacles off, low or full; arena motion reduce (disables background pulse scaling); beat lines on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
+| Comfort | Seated mode (lowers and compresses grid, recentres forward); obstacles off, low or full; arena motion reduce (disables background pulse scaling); ride speed 100, 75 or 50% (how fast the land passes in a song; targets and obstacles keep their times); beat lines on/off; recentre on start (off by default; when on, a song start from song select re-faces the arena where the player looks, waiting at most 0.3 s for the runtime) |
 | Accessibility | Colourblind palette: Default (cyan/amber), Deuteranopia/Protanopia (blue/orange-yellow), Tritanopia (magenta/green), Mono + shape only; aim assist (run flagged) |
 | Audio | Music, SFX, hit-sound and world (soundscape) volumes; 0 is off |
-| Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off |
+| Display | Refresh rate 90 / 120 Hz (offered only if the runtime advertises it); performance HUD on/off; judge overlay on/off |
 
-As built, the screen folds these groups into four tabs: INPUT (offsets, hand, 1 HAND, fire, pull, aim angle, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell, LARGE MENU), COMFORT (seated, recentre, motion, floor grid, refresh rate, performance HUD) and AUDIO (volumes, haptics). LARGE MENU brings panels from 2.30 m to 1.84 m for larger text and buttons. Pause moves up to clear the score. Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. PULL shows the left hand above the right. Each bar tracks the trigger, the grip (trigger if grip is inactive), or the deeper of the two for BOTH. The selected manual threshold is gold. AUTO leaves all four marks dim because the runtime chooses the threshold. A thin strip under each other stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
+As built, the screen folds these groups into five tabs: INPUT (offsets, hand, 1 HAND, fire, pull, aim angle, aim assist), VISUAL (approach speed, ms numbers, brightness, colour sets, arena, shell, LARGE MENU), COMFORT (seated, obstacles, recentre, motion, ride speed, beat lines), AUDIO (volumes, haptics) and SYSTEM (refresh rate, performance HUD, judge overlay). LARGE MENU brings panels from 2.30 m to 1.84 m for larger text and buttons. Pause moves up to clear the score. Each tab holds at most 8 rows. A row is led by its icon with a label of at most two words. PULL shows the left hand above the right. Each bar tracks the trigger, the grip (trigger if grip is inactive), or the deeper of the two for BOTH. The selected manual threshold is gold. AUTO leaves all four marks dim because the runtime chooses the threshold. A thin strip under each other stepped value shows its level from the neutral point, which choice is on, or the colours themselves.
 
 ### First launch
 
@@ -565,12 +565,12 @@ For NO AUDIO, press the title warning or RETRY in Audio settings or calibration.
 
 **1. AUDIO.** Tap to 24 clicks at 100 BPM. The game discards the first four. ACCEPT sets INPUT to the median tap error. In the first launch, taps within 15 ms of each other (median deviation) and 60 ms of the beat are taken without a press, and no numbers are shown.
 
-**2. VISUAL.** Tap to 16 silent flashes 600 ms apart. The game discards the first two. ACCEPT sets VISUAL to the median flash error minus INPUT. On a new output with prior calibration, the audio step first subtracts the change in INPUT from VISUAL. SKIP keeps that estimate.
+**2. VISUAL.** A ring closes on every click, and starts by itself. Stick left or right (or − and +) moves the picture in 2 ms steps until the ring meets its frame on the click. ACCEPT sets VISUAL to that. The ring starts from an estimate, which SKIP keeps: on a new output with prior calibration, VISUAL less the change in INPUT; on a first calibration with VISUAL still at zero, −INPUT if INPUT is over 60 ms. B/Y leaves VISUAL at the estimate. (`game/src/menu/sync.rs`. It replaced tapping to silent flashes, which measured the player's anticipation.)
 
-[RETRY](../crates/core/src/calibration.rs) repeats the current test. The review shows why a result cannot be accepted.
+[RETRY](../crates/core/src/calibration.rs) repeats the taps. The review shows why a result cannot be accepted.
 
-* TAPS needs 15 of the last 20 clicks or 10 of the last 14 flashes.
-* UNEVEN means the median absolute deviation exceeds 25 ms (audio only).
+* TAPS needs 15 of the last 20 clicks.
+* UNEVEN means the median absolute deviation exceeds 25 ms.
 * OFFSET means the median falls outside ±250 ms. Accepted values still clamp to the settings ranges above.
 
 **3. CHECK.** Shoot eight targets with both offsets applied. Four hits unlock AVG. SHIFT adds the mean error to INPUT once, rounded to 2 ms. Use +/− for individual 2 ms steps. AGAIN tests the new value. DONE shows both offsets.
