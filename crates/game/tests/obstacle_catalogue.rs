@@ -91,6 +91,10 @@ fn charts() -> Vec<(String, Chart)> {
         .collect()
 }
 
+/// OBSTACLES LOW (the default, `profile.rs`) and FULL: each plans its own
+/// walls and beams, so each must keep the rules.
+const LEVELS: [Level; 2] = [Level::Low, Level::Full];
+
 /// One way a player meets a chart: the chart the run plays (MIRROR and
 /// 1 HAND replace it) and the settings that move its targets.
 struct Way {
@@ -103,8 +107,8 @@ struct Way {
 }
 
 impl Way {
-    fn arena(&self, seated: bool) -> Arena {
-        Arena { obstacles: Level::Full, seated, speed_pct: self.speed_pct, lean: self.lean, ..Arena::default() }
+    fn arena(&self, level: Level, seated: bool) -> Arena {
+        Arena { obstacles: level, seated, speed_pct: self.speed_pct, lean: self.lean, ..Arena::default() }
     }
 }
 
@@ -176,8 +180,8 @@ fn every_chart_gets_obstacles_on_the_beat_and_spaced_out() {
 #[test]
 fn a_person_shaped_dodge_passes_every_obstacle_and_costs_no_shot() {
     for w in ways().into_iter().filter(|w| w.speed_pct == 100) {
-        for seated in [false, true] {
-            dodge_passes(&w.chart, w.arena(seated), &format!("{} seated {seated}", w.what));
+        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            dodge_passes(&w.chart, w.arena(level, seated), &format!("{} {level:?} seated {seated}", w.what));
         }
     }
 }
@@ -205,19 +209,19 @@ fn dodge_passes(c: &Chart, arena: Arena, name: &str) {
 fn short_early_or_wrong_way_dodges_hit_every_obstacle() {
     // Every song once, its hardest chart: the paths do not depend on notes.
     for (name, c) in charts().into_iter().filter(|(_, c)| c.difficulty == Difficulty::Expert) {
-        for seated in [false, true] {
-            let arena = Arena { obstacles: Level::Full, seated, ..Arena::default() };
+        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            let arena = Arena { obstacles: level, seated, ..Arena::default() };
             let j = Judge::new(&c, RATE, arena);
             let n = j.obstacles().list().len();
             let cases: [(&str, Path, f32, f32); 3] = [("two centimetres short", lean, -0.02, 1.0), ("back too soon", back_too_soon, 0.06, 1.0), ("the wrong way", lean, 0.06, -1.0)];
             for (what, path, spare, sign) in cases {
                 let out = play(&mut Judge::new(&c, RATE, arena), heads(&j, path, |o| o.clear + spare, sign));
                 let want: Vec<_> = j.obstacles().list().iter().map(|o| if o.is_slug() && sign < 0.0 { Judgement::MinePassed } else { Judgement::MineHit }).collect();
-                assert_eq!((dodges(&out), want.len()), (want, n), "{name} seated {seated}: {what}");
+                assert_eq!((dodges(&out), want.len()), (want, n), "{name} {level:?} seated {seated}: {what}");
             }
             // Standing still, head tracked.
             let still = play(&mut Judge::new(&c, RATE, arena), heads(&j, lean, |_| 0.0, 1.0));
-            assert_eq!(dodges(&still), vec![Judgement::MineHit; n], "{name} seated {seated}: still");
+            assert_eq!(dodges(&still), vec![Judgement::MineHit; n], "{name} {level:?} seated {seated}: still");
         }
     }
 }
@@ -264,8 +268,8 @@ fn in_sight(o: &Obstacle, to: Vec3, ahead: f32) -> bool {
 fn targets_shards_and_hold_cursors_stay_in_sight_where_they_really_are() {
     let (mut shards, mut cursors) = (0, 0);
     for w in ways() {
-        for seated in [false, true] {
-            let (s, c) = in_sight_everywhere(&Judge::new(&w.chart, RATE, w.arena(seated)), &format!("{} seated {seated}", w.what));
+        for (level, seated) in LEVELS.into_iter().flat_map(|l| [(l, false), (l, true)]) {
+            let (s, c) = in_sight_everywhere(&Judge::new(&w.chart, RATE, w.arena(level, seated)), &format!("{} {level:?} seated {seated}", w.what));
             (shards, cursors) = (shards + s, cursors + c);
         }
     }
@@ -389,7 +393,7 @@ fn slugs_keep_clear_of_targets_and_one_spare_shot_stops_each() {
 fn each_way_changes_some_plan_but_note_speed_none() {
     let plan = |c: &Chart, a: Arena| Judge::new(c, RATE, a).obstacles().list().iter().map(|o| (o.frame, o.kind, o.speed.to_bits(), o.clear.to_bits())).collect::<Vec<_>>();
     let differs = |a: &Way, b: &Way, lean: Option<Hand>| {
-        [false, true].into_iter().any(|seated| plan(&a.chart, a.arena(seated)) != plan(&b.chart, Arena { lean, ..b.arena(seated) }))
+        [false, true].into_iter().any(|seated| plan(&a.chart, a.arena(Level::Full, seated)) != plan(&b.chart, Arena { lean, ..b.arena(Level::Full, seated) }))
     };
     let all = ways();
     let mut changed: Vec<String> = Vec::new();

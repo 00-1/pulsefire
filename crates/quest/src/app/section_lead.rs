@@ -54,9 +54,10 @@ mod tests {
     }
 
     /// Every section of every song, at the song's tempo and the slowest
-    /// practice tempo, standing and seated, as `App` plans it: everything
-    /// the section meets comes into view after the loop starts. Before,
-    /// 171 of 1,667 popped in part of the way along.
+    /// practice tempo, standing and seated, at OBSTACLES LOW and FULL, as
+    /// `App` plans it: everything the section meets comes into view after
+    /// the loop starts. Before, 171 of 1,667 at FULL popped in part of the
+    /// way along.
     #[test]
     fn every_section_count_in_shows_its_walls_beams_and_gunships_coming_in() {
         let mut longer = 0;
@@ -65,8 +66,9 @@ mod tests {
                 let prep = Prepared::build_at(*spec, RATE, pct);
                 for d in Difficulty::ALL {
                     let chart = prep.chart(d);
-                    for seated in [false, true] {
-                        let arena = Arena { obstacles: Level::Full, seated, lean: Some(Hand::Right), ..Arena::default() };
+                    // LOW (the default) plans other walls and beams than FULL.
+                    for (level, seated) in [Level::Low, Level::Full].into_iter().flat_map(|l| [(l, false), (l, true)]) {
+                        let arena = Arena { obstacles: level, seated, lean: Some(Hand::Right), ..Arena::default() };
                         let song = Judge::new(chart, RATE, arena);
                         for s in practice::sections(spec.id) {
                             let span = prep.tempo.tick_to_frame(s.start_tick(), RATE)..prep.tempo.tick_to_frame(s.end_tick(), RATE);
@@ -77,7 +79,7 @@ mod tests {
                             let plain = SectionLoop::new(&prep, &cut, &s, approach, &[], RATE);
                             longer += usize::from(l.count_in_beats > plain.count_in_beats);
                             for o in &met {
-                                assert!(o.frame - lead(o, RATE) >= l.loop_start, "{} x{pct} {d:?} seated {seated} {}: {:?} pops in", spec.id, s.label, o.kind);
+                                assert!(o.frame - lead(o, RATE) >= l.loop_start, "{} x{pct} {d:?} {level:?} seated {seated} {}: {:?} pops in", spec.id, s.label, o.kind);
                             }
                         }
                     }
