@@ -1366,7 +1366,7 @@ impl Play {
         self.sheds.retain(|s| s.at(clock, rate).is_some());
         self.topples.retain(|s| s.at(clock, rate).is_some());
         self.torn.retain(|l| l.at(t_now).is_some());
-        self.fleeing.retain(|f| f.at(t_now).is_some());
+        self.fleeing.retain(|f| f.at(clock, rate).is_some());
         self.startles.retain(|s| s.live(t_now));
         self.dropped.retain(|d| d.live(t_now));
         self.fx.retain(|f| t_now - f.t0 < fx_secs(f.kind));
@@ -2204,7 +2204,7 @@ impl Play {
         if self.live_scale(t) > 0.0 {
             torn::torn_scene(&self.torn, t, scene);
         }
-        escape::fleeing_scene(&self.fleeing, t, scene);
+        escape::fleeing_scene(&self.fleeing, clock, self.rate, scene);
         self.dropped_scene(t, scene);
 
         self.fx_scene(t, calm, grades, scene);
