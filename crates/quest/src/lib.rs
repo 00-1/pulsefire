@@ -30,6 +30,7 @@ pub mod beat_tone;
 pub mod break_tone;
 pub mod count_tone;
 pub mod fall_tone;
+pub mod ghost_tone;
 pub mod hold_tone;
 pub mod life_tone;
 pub mod lost_tone;
