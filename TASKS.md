@@ -125,6 +125,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Owner/harvester: this patch is in the old emulator scope. Take it or drop it. lw3 and lw6 also edit `tools/android_emulator.py`, so harvest with a 3-way merge. ([report](docs/cloud/emulator-20261220-0038.md))
+- [ ] Owner or CI: `LIMIT` is now 385 s against the CI step's 390 s stop. Raise the step's limit to about 400 s. ([report](docs/cloud/emulator-20261220-0038.md))
 - [ ] progression: after only Easy DAILY clears, even S+ ones, `daily_level` (`game/src/menu/daily.rs`) offers Easy forever. Consider stepping up one level after an S on an unfamiliar song. ([report](docs/cloud/sim-20261220-0045.md))
 - [ ] Owner: DAILY ONE LIFE is nearly unwinnable for a player at about 90 % (8 of 9 lost on Easy), so it breaks a streak about every 5 days. Is that intended (GAME_DESIGN §7)? ([report](docs/cloud/sim-20261220-0045.md))
 - [ ] docs lane: add the two GAME_DESIGN.md lines above (§7 blasters, Tour). ([report](docs/cloud/progression-20261220-0023.md))
