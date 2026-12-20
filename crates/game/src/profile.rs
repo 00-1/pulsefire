@@ -648,7 +648,8 @@ pub struct Profile {
     /// unchanged (plays may grow), so going back to the newer build finds its grade.
     pub grades: std::collections::BTreeMap<String, (Record, String)>,
     /// On/off fields a newer build stored above 1 (an FC tier, an assist
-    /// level, a second tutorial pass): row key -> our row as it read at
+    /// level, a second tutorial pass), and a `best` row's stars above 3 (a
+    /// newer star tier, playing as 3): row key -> our row as it read at
     /// load, and each such field's index and stored value. The flag plays
     /// as set; the stored values are written back while the row reads the
     /// same (a best's plays may grow), so going back to the newer build
@@ -1188,7 +1189,13 @@ impl Profile {
                     let (full_combo, no_fail) = (flag(&f, 7, &mut held), flag(&f, 8, &mut held));
                     let r = (|| {
                         let acc_bp = acc.parse::<u32>().ok()?.min(10_000);
-                        let stars = stars.parse::<u8>().ok()?.min(3);
+                        // A newer build's star tier above our 3 plays as 3
+                        // and is held like a level, so our save keeps it.
+                        let level = stars.parse::<u32>().ok()?;
+                        if level > 3 {
+                            held.push((10, stars.to_string()));
+                        }
+                        let stars = level.min(3) as u8;
                         Some(Record {
                             difficulty: Difficulty::from_name(diff)?,
                             chart_hash: u64::from_str_radix(hash, 16).ok()?,
@@ -1971,6 +1978,8 @@ mod grades;
 mod flags;
 #[cfg(test)]
 mod lessons;
+#[cfg(test)]
+mod stars;
 #[cfg(test)]
 mod wide_bits;
 
