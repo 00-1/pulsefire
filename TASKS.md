@@ -123,6 +123,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] Redo cloud patch "ARCHITECTURE: clock, buttons, poses and controller loss describe the code" (lane docs, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in docs/ARCHITECTURE.md Patch failed at 0001 Docs: ARCHITECTURE's clock, buttons, poses and controller loss describ). `git fetch origin refs/cloud-failed/docs-jmnXz3eb && git cherry-pick bf7fa265d7..FETCH_HEAD`
 - [ ] lw3 also holds `tools/android_emulator.py` (hitch). This patch adds three functions or constants after `closed_mid_draw`, one call after "controller lost" in `play_debug`, the `LIMIT` line and self-test rows. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261220-0030.md))
 - [ ] Owner or CI: raise the android-emulator step's 390 s limit to about 400 s, so the script's 383 s limit keeps room for cleanup. ([report](docs/cloud/emulator-20261220-0030.md))
 - [ ] After the first CI run: if "presses do not reach it" or "run paused" fails, look at `Lifecycle::pause` and `frame(foreground)` in `xr_app.rs`. That is a game change. ([report](docs/cloud/emulator-20261220-0030.md))
