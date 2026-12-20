@@ -1489,6 +1489,8 @@ impl Song {
                                 courier::pulse(bar_in_sec, st)
                             } else if spec.id == "tin-carousel" {
                                 carousel::whirl(bar_in_sec, st)
+                            } else if spec.id == "second-wind" {
+                                wind::gust(bar_in_sec, st)
                             } else if i % round == 0 {
                                 0.5
                             } else {
