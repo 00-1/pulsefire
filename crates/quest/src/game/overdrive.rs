@@ -83,8 +83,9 @@ impl Play {
         if lit == 0 {
             return;
         }
-        // Full, it beats with the song.
-        let level = if full && !self.view.reduce_motion { 1.0 - 0.45 * beat.rem_euclid(1.0) as f32 } else { 0.9 };
+        // Full, it beats with the song in flat tones, odd blocks a dither ahead.
+        let beating = full && !self.view.reduce_motion;
+        let level = |tap: u32| if beating { crate::charge_tone::level(tap, beat) } else { 0.9 };
         for (h, hp) in hands.iter().enumerate().filter(|(_, hp)| hp.valid) {
             let side = if h == 0 { -1.0 } else { 1.0 };
             let at = |local: [f32; 3]| {
@@ -94,11 +95,11 @@ impl Play {
             scene.in_hand(h, hp, |scene| {
                 for k in 0..lit {
                     let z = 0.08 - (k as f32 + 0.5) * BLOCK_M * 1.4;
-                    scene.push(MeshId::Cube, at([side * 0.034, 0.02, z]), [BLOCK_M; 3], hp.rot, [GOLD[0], GOLD[1], GOLD[2], level]);
+                    scene.push(MeshId::Cube, at([side * 0.034, 0.02, z]), [BLOCK_M; 3], hp.rot, [GOLD[0], GOLD[1], GOLD[2], level(k)]);
                 }
                 if full && self.can_overdrive {
                     let p = [hp.pos[0], hp.pos[1] + LETTER_UP, hp.pos[2]];
-                    text(scene, if h == 0 { "X" } else { "A" }, p, self.face_head(p), LETTER_PX, [GOLD[0], GOLD[1], GOLD[2], level]);
+                    text(scene, if h == 0 { "X" } else { "A" }, p, self.face_head(p), LETTER_PX, [GOLD[0], GOLD[1], GOLD[2], level(0)]);
                 }
             });
         }
@@ -296,5 +297,50 @@ mod tests {
             gold(&q, 0)
         };
         assert!(letters(false) > 0 && letters(true) > letters(false));
+    }
+
+    /// A full charge beats in the flat lights of `charge_tone`: odd blocks a
+    /// dither ahead of even ones and the letter, so the row shows two
+    /// neighbouring tones for half the beat. Reduce Motion holds it steady.
+    #[test]
+    fn a_full_charge_beats_in_flat_dithered_tones() {
+        let (mut p, mut cues) = (Play::new(&chart(140), RATE, HEAD), Vec::new());
+        hit(&mut p, 0..FULL, &mut cues);
+        assert!(p.score.charged() && p.can_overdrive);
+        let hand = HandPose { pos: [0.2, 1.2, -0.3], rot: QUAT_ID, valid: true };
+        let lights = |p: &Play, beat: f64| {
+            let mut s = Scene::default();
+            p.overdrive_scene(0, beat, &[hand; 2], &mut s);
+            let gold: Vec<Instance> = s.lists.iter().flatten().filter(|i| i.color[..3] == GOLD).copied().collect();
+            let blocks: Vec<f32> = gold.iter().filter(|i| i.scale[0] == BLOCK_M).map(|i| i.color[3]).collect();
+            let letter: Vec<f32> = gold.iter().filter(|i| i.scale[0] != BLOCK_M).map(|i| i.color[3]).collect();
+            assert_eq!(blocks.len(), 2 * BLOCKS as usize);
+            assert!(!letter.is_empty());
+            (blocks, letter)
+        };
+        let (mut seen, mut mixed) = (Vec::new(), 0);
+        for ms in 0..1000 {
+            let beat = 12.0 + f64::from(ms) / 1000.0;
+            let (blocks, letter) = lights(&p, beat);
+            for (k, l) in blocks.iter().enumerate() {
+                assert_eq!(*l, crate::charge_tone::level(k as u32, beat), "block {k} at {beat}");
+                assert!((l - (1.0 - 0.45 * (beat - 12.0) as f32)).abs() <= 0.12, "near the old sawtooth");
+            }
+            assert!(letter.iter().all(|l| *l == blocks[0]), "the letter goes with the even blocks");
+            if blocks.iter().any(|l| *l != blocks[0]) {
+                mixed += 1;
+                assert!(blocks.chunks(2).all(|c| c[1] < c[0]), "odd blocks step first, as a checker");
+            }
+            if seen.last() != Some(&blocks[0]) {
+                seen.push(blocks[0]);
+            }
+        }
+        assert_eq!(seen, [1.0, 0.85, 0.7, 0.55], "each light once in a beat, in order");
+        assert!(mixed > 400, "two tones side by side for half the beat, not {mixed} ms");
+        p.view.reduce_motion = true;
+        for beat in [0.0, 0.3, 0.9] {
+            let (blocks, letter) = lights(&p, beat);
+            assert!(blocks.iter().chain(&letter).all(|l| *l == 0.9), "Reduce Motion holds a steady light");
+        }
     }
 }
