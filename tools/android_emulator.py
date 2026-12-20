@@ -529,8 +529,9 @@ def self_test():
         dump.assert_called_once_with(out / "close.stacks")
         check_exit(log, out, silent=True)
         dump.assert_called_with(out / "silent-close.stacks")
-    stall, pause, again = tag + "app: " + STALLED + " 1.5 s after start", tag + "app: run pause", tag + "app: run resume"
+    stall, pause, again = tag + "app: " + STALLED[0] + " 1.5 s after start", tag + "app: run pause", tag + "app: run resume"
     assert stalled("\n".join([stall, pause, tag + "perf"]))
+    assert stalled("\n".join([tag + "xr_app: no picture for over 500 ms mid-song: pausing", pause]))
     assert not stalled("\n".join([stall, pause, again]))
     assert not stalled(pause) and not stalled(stall)
     # A close in sight of the player leaves the runtime's state alone.
@@ -568,25 +569,27 @@ def resume(log, headset, why):
     time.sleep(3)
 
 
-STALLED = "audio never anchored"
+# The sound never started, or the picture stood still (a screenshot here can take a
+# second, and the game pauses a song after 0.5 s without a picture).
+STALLED = ("audio never anchored", "mid-song: pausing")
 
 
 def stalled(text):
-    """Whether the run stands paused because the emulator's audio stopped. The
+    """Whether the run stands paused because the emulator's audio or picture stopped. The
     game is right to pause; any other pause is left for the checks to find."""
     paused = text.rfind("app: run pause")
     if paused < 0 or text.rfind("app: run resume") > paused:
         return False
     before = text[:paused].rstrip().splitlines()[-4:]
-    return any(STALLED in line for line in before)
+    return any(s in line for line in before for s in STALLED)
 
 
 def after_stall(log, headset, start):
-    """Back into a run that the emulator's audio paused, so that what comes
+    """Back into a run that the emulator's slowness paused, so that what comes
     next meets a run that plays."""
     if stalled(log.text(start)):
-        print("note    the emulator's audio stalled and paused the run")
-        resume(log, headset, "audio stall")
+        print("note    the emulator stalled and paused the run")
+        resume(log, headset, "emulator stall")
 
 
 def begin_session(log):
