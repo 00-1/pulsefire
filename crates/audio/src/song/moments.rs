@@ -4,8 +4,10 @@
 //! its shots on the beats (a run's pips as taps where they are), Easy one
 //! shot every two beats or more as plain taps.
 
-use super::{BAR, BEAT, HOLD_TICK, S16};
+use super::{cell_sweep_deg, BAR, BEAT, HOLD_TICK, S16};
 use pulsefire_core::chart::{Difficulty, Note, NoteKind, Shape, MAX_PATH};
+use pulsefire_core::tempo::TempoMap;
+use std::collections::BTreeSet;
 
 /// Length of a moment, ticks. It ends where the last drop starts.
 pub(crate) const SPAN: u64 = 2 * BAR;
@@ -268,6 +270,90 @@ pub(crate) fn place(notes: &mut Vec<Note>, new: &[Note], t0: u64) {
     notes.sort_by_key(|n| n.tick);
 }
 
+/// Seconds a hand needs from one shot to the next in a moment: what the
+/// moment's own figures are written for.
+const HAND_SECS: f64 = 0.26;
+
+/// The way in. The bar before a moment is the build's, charted without it,
+/// so its last shots can leave both hands where neither gets to the solo's
+/// first in time (Ember Relay's Normal hammer opens wide and high straight
+/// after two low taps in the middle). Its shots are taken away from the last
+/// one back, until two hands play the bar and the moment through, each move
+/// within `max_jump` degrees and `HAND_SECS`. A hand is free before that bar.
+pub(crate) fn lead_in(notes: &mut Vec<Note>, t0: u64, tempo: &TempoMap, max_jump: f32) {
+    let lead = t0.saturating_sub(BAR)..t0;
+    loop {
+        let window: Vec<&Note> = notes.iter().filter(|n| n.kind != NoteKind::Mine && (lead.start..t0 + SPAN).contains(&n.tick)).collect();
+        if two_hands_reach(&window, t0, tempo, max_jump) {
+            return;
+        }
+        let Some(last) = notes.iter().rposition(|n| n.kind != NoteKind::Mine && lead.contains(&n.tick)) else {
+            return;
+        };
+        notes.remove(last);
+    }
+}
+
+/// Whether two hands get to every shot from `t0` on. A shot before `t0` that
+/// no hand reaches is the build's own business: one hand takes it anyway.
+fn two_hands_reach(notes: &[&Note], t0: u64, tempo: &TempoMap, max_jump: f32) -> bool {
+    // (hand, first tick, first cell, last tick, last cell)
+    type Shot = (Option<usize>, u64, (f32, f32), u64, (f32, f32));
+    let mut shots: Vec<Shot> = Vec::new();
+    for n in notes {
+        let hand = match n.kind {
+            NoteKind::Left => Some(0),
+            NoteKind::Right => Some(1),
+            _ => None,
+        };
+        let at = n.pip_cell(0);
+        match n.shape {
+            Shape::Twin { col2, row2 } => {
+                let other = (f32::from(col2), row2);
+                shots.push((Some(0), n.tick, at, n.tick, at));
+                shots.push((Some(1), n.tick, other, n.tick, other));
+            }
+            Shape::Hold { path, len, .. } => shots.push((hand, n.tick, at, n.end_tick(), path[usize::from(len) - 1])),
+            _ => {
+                let (more, step) = n.pips();
+                for k in 0..=more {
+                    let (t, cell) = (n.tick + u64::from(k) * step, n.pip_cell(k));
+                    shots.push((hand, t, cell, t, cell));
+                }
+            }
+        }
+    }
+    shots.sort_by_key(|s| s.1);
+    // Every pair of last shots the hands can have had so far.
+    let mut states: BTreeSet<[Option<usize>; 2]> = BTreeSet::from([[None; 2]]);
+    for (i, shot) in shots.iter().enumerate() {
+        let hands = || [0, 1].into_iter().filter(|&h| shot.0.is_none_or(|own| own == h));
+        let move_to = |state: &[Option<usize>; 2], h: usize| {
+            let mut s = *state;
+            s[h] = Some(i);
+            s
+        };
+        let next: BTreeSet<_> = states
+            .iter()
+            .flat_map(|state| {
+                hands().filter(|&h| {
+                    state[h].is_none_or(|j| {
+                        let last = &shots[j];
+                        tempo.tick_to_seconds(shot.1) - tempo.tick_to_seconds(last.3) >= HAND_SECS && cell_sweep_deg(last.4, shot.2) <= max_jump
+                    })
+                })
+                .map(move |h| move_to(state, h))
+            })
+            .collect();
+        states = match next.is_empty() {
+            true if shot.1 >= t0 => return false,
+            true => states.iter().flat_map(|state| hands().map(move |h| move_to(state, h))).collect(),
+            false => next,
+        };
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,5 +432,58 @@ mod tests {
         // Holds and twins stay what they are.
         assert!(matches!(taps(UNDERTOW)[0].3, Shape::Hold { .. }));
         assert!(taps(EMBER_RELAY).iter().all(|t| matches!(t.3, Shape::Twin { .. })));
+    }
+
+    /// Two hands get from the bar before every moment into its first shots,
+    /// on every difficulty, and the way in keeps most of its shots.
+    #[test]
+    fn hands_get_into_every_moment() {
+        use crate::song::Rules;
+        for spec in CATALOGUE.into_iter().filter(|s| !s.tutorial) {
+            let song = Song::generate(spec);
+            let (m, t0) = song.moment().expect(spec.id);
+            for d in Difficulty::ALL {
+                let chart = song.chart(d);
+                let window: Vec<&Note> = chart.notes.iter().filter(|n| n.kind != NoteKind::Mine && (t0 - BAR..t0 + SPAN).contains(&n.tick)).collect();
+                assert!(two_hands_reach(&window, t0, &song.tempo, Rules::for_difficulty(d).max_jump), "{} {d:?}: {window:?}", spec.id);
+                let lead = window.iter().filter(|n| n.tick < t0).count();
+                // Hard and Expert open on their written figure with a shot
+                // in the bar before; Easy and Normal may rest there.
+                if d >= Difficulty::Hard {
+                    assert!(lead >= 1, "{} {d:?}", spec.id);
+                }
+                // The moment itself is never touched.
+                let written: BTreeSet<u64> = m.notes(t0, d).iter().map(|n| n.tick).collect();
+                let kept: BTreeSet<u64> = window.iter().filter(|n| n.tick >= t0).map(|n| n.tick).collect();
+                assert_eq!(kept, written, "{} {d:?}", spec.id);
+            }
+        }
+    }
+
+    #[test]
+    fn the_way_in_gives_way_to_a_wide_opening() {
+        let tempo = TempoMap::constant(120_000);
+        let tap = |tick, col, row| Note::tap(0, tick, NoteKind::Any, col, row);
+        // A hammer wide and high, two beats after two low taps in the middle.
+        let hammer = Note { shape: Shape::Twin { col2: 5, row2: 4.0 }, ..tap(BAR, 1, 4.0) };
+        let mut notes = vec![tap(0, 3, 1.0), tap(BAR / 2, 3, 1.0), hammer];
+        lead_in(&mut notes, BAR, &tempo, 36.0);
+        assert_eq!(notes, [hammer]);
+        // Taps a hand can come from stay, as do mines.
+        let mine = Note { kind: NoteKind::Mine, ..tap(BAR / 2 + BEAT, 3, 1.0) };
+        let mut notes = vec![tap(0, 1, 3.0), tap(BAR / 2, 5, 3.0), mine, hammer];
+        let kept = notes.clone();
+        lead_in(&mut notes, BAR, &tempo, 36.0);
+        assert_eq!(notes, kept);
+        // Only the last goes when that is enough.
+        let mut notes = vec![tap(0, 1, 3.0), tap(BAR / 2, 3, 1.0), hammer];
+        lead_in(&mut notes, BAR, &tempo, 36.0);
+        assert_eq!(notes, [tap(0, 1, 3.0), hammer]);
+        // A build that trips over itself is not the moment's to mend.
+        let clash = [Note { kind: NoteKind::Left, ..tap(0, 6, 1.0) }, Note { kind: NoteKind::Left, ..tap(S16, 1, 3.0) }];
+        let mut notes = [clash.as_slice(), &[tap(BAR / 2, 5, 3.0), hammer]].concat();
+        let kept = notes.clone();
+        lead_in(&mut notes, BAR, &tempo, 36.0);
+        assert_eq!(notes, kept);
     }
 }

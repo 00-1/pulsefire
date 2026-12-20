@@ -2018,6 +2018,9 @@ impl Song {
         bursts::steer(&mut notes);
         notes.extend(solo);
         notes.sort_by_key(|n| (n.tick, kind_order(n.kind)));
+        if let Some((_, t0)) = self.moment() {
+            moments::lead_in(&mut notes, t0, &self.tempo, Rules::for_difficulty(diff).max_jump);
+        }
         for (i, n) in notes.iter_mut().enumerate() {
             n.id = i as u32 + 1;
         }
