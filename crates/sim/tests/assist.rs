@@ -7,7 +7,7 @@
 //! result goes through `progress::record_result` as the app sends it.
 
 use pulsefire_audio::song::{Song, CATALOGUE};
-use pulsefire_core::chart::{Chart, Difficulty};
+use pulsefire_core::chart::{Chart, Difficulty, NoteKind};
 use pulsefire_core::judge::{Arena, Judge};
 use pulsefire_core::replay::Replay;
 use pulsefire_core::score::{max_score_for, Grade, ScoreState};
@@ -46,6 +46,24 @@ fn result(song: usize, d: Difficulty, s: &ScoreState, assist: bool) -> RunResult
     RunResult { assist, ..RunResult::from_score(song, d, 0, s, RATE) }
 }
 
+/// Targets due at the same moment never overlap, not even at assist's double
+/// size. The judge gives a shot the lowest id of two it can reach at once, so
+/// a pulse under a coloured one could go to the wrong hand and turn the
+/// other hand's good shot into a stray.
+fn one_target_per_shot(chart: &Chart, id: &str) {
+    let judge = Judge::new(chart, RATE, assist());
+    for due in judge.targets().chunk_by(|a, b| a.frame == b.frame) {
+        for (i, a) in due.iter().enumerate() {
+            for b in due[i + 1..].iter().filter(|b| b.kind != NoteKind::Mine && a.kind != NoteKind::Mine) {
+                let d = judge.position(a, a.frame) - judge.position(b, b.frame);
+                let gap = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+                let reach = judge.hit_radius(a) + judge.hit_radius(b);
+                assert!(gap >= reach, "{id} {:?}: notes {} and {} are {gap:.2} m apart and reach {reach:.2} m", chart.difficulty, a.id, b.id);
+            }
+        }
+    }
+}
+
 /// Assist only ever helps aim: a perfect player still gets every point
 /// the assisted chart has, and less than without it, as assist gives up
 /// the bullseye bonus (GAME_DESIGN §3): it is never a way to score more. Players who
@@ -64,6 +82,7 @@ fn assist_turns_wide_shots_into_hits_and_leaves_mines_alone() {
         let plain = play(chart, Bot::PERFECT, Arena::default(), RunRules::NO_FAIL).score;
         assert!(plain.bullseyes > 0 && p.bullseyes == 0 && p.score < plain.score, "{id} {d:?}: {} bullseyes, {} vs {}", p.bullseyes, p.score, plain.score);
         assert_eq!(p.max_combo, plain.max_combo, "{id} {d:?}");
+        one_target_per_shot(chart, id);
     }
     for bot in [Bot::GOOD, Bot::NOVICE] {
         let mut sums = [[0u64; 4]; 4];
