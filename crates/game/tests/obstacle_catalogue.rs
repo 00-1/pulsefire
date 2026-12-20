@@ -512,7 +512,8 @@ fn walls_and_beams_ride_in_at_the_pace_of_the_land() {
         }
     }
     slid.sort_unstable();
-    assert_eq!(slid, ["moth-parade", "second-wind", "tin-carousel"]);
+    // No wall of today's charts passes on Second Wind's tempo step.
+    assert_eq!(slid, ["moth-parade", "tin-carousel"]);
 }
 
 /// ENDLESS plays one DROP at a time and plans its walls and beams on that

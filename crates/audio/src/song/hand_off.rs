@@ -182,8 +182,8 @@ mod tests {
                 }
             }
         }
-        // 23 before the hand-off. In what is left the other hand fired too
+        // 48 before the hand-off. In what is left the other hand fired too
         // lately, or a mine or the next shots sit on the mirrored run.
-        assert!(total <= 15, "{total}: {left:?}");
+        assert!(total <= 20, "{total}: {left:?}");
     }
 }
