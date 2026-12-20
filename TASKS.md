@@ -128,6 +128,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "A stick push moves focus only to a button within 75 degrees of where it points; otherwise it bumps the edge." ([report](docs/cloud/menus-20261220-0136.md))
+- [ ] docs lane: add the two GAME_DESIGN.md §7 Daily lines above. ([report](docs/cloud/progression-20261220-0126.md))
+- [ ] Owner/harvester: tick off S7 and S8 (progression lane) in TASKS.md once this lands. ([report](docs/cloud/progression-20261220-0126.md))
 - [ ] lw7 or owner: `Judge::dodge_sync` should use `now.saturating_sub(late_grace)` (it panics or wraps at `i64::MIN`). The same applies at `quest/src/game/dodge.rs:47`. ([report](docs/cloud/core-tests-20261220-0150.md))
 - [ ] Owner/harvester: N5 of the 01:15 review is done by this patch. Tick off the charts half of "N5 and N6" in TASKS.md (N6 is held by lw7). ([report](docs/cloud/charts-20261220-0126.md))
 - [ ] Owner on headset: lean past a wall in Ember Relay and in Undertow. Do the rush and the whoosh sound like one thing going by, and is the gritty whoosh still clean under the hits? The levels are in `wall_whoosh` in `audio/src/synth/overhead.rs`. ([report](docs/cloud/gunship-audio-20261220-0136.md))
