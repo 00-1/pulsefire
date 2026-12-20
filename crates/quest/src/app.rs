@@ -1561,6 +1561,14 @@ impl App {
                         self.perf.judgement(o.error as f32 * 1000.0 / self.rate as f32);
                     }
                 }
+                if let Some(tut) = &mut r.tutorial {
+                    // Each crossing as it is decided: the DODGE retry drills a hit one.
+                    for o in r.play.outcomes().iter().filter(|o| o.part == Part::Obstacle) {
+                        if let Some(ob) = r.play.judge.obstacles().list().iter().find(|ob| ob.frame == o.target_frame) {
+                            tut.crossed(ob.kind, o.judgement == Judgement::MineHit);
+                        }
+                    }
+                }
                 if let (Some(tut), None) = (&mut r.tutorial, r.end_t) {
                     // Attempt over one beat after its last note: judge it, then
                     // queue the next attempt on a bar the targets can reach.
@@ -2964,6 +2972,7 @@ mod tests {
     mod lessons;
     mod overdrive_lesson;
     mod tough_lesson;
+    mod dodge_lesson;
     mod mix_boss;
     mod mix_swoop;
     mod bosses;
@@ -3144,6 +3153,8 @@ mod tests {
         inferred: [bool; 2],
         /// Press A when a lesson hands over a full charge.
         spends: bool,
+        /// The head stays put instead of getting out of the way.
+        stays: bool,
     }
 
     impl Rig {
@@ -3176,6 +3187,7 @@ mod tests {
                 tracked: [true; 2],
                 inferred: [false; 2],
                 spends: true,
+                stays: false,
             }
         }
 
@@ -3288,7 +3300,7 @@ mod tests {
         /// the aim on the cursor while a hold is active.
         /// The head, out of the way of walls and beams.
         fn dodge(&self) -> [f32; 3] {
-            let w = self.app.run.as_ref().map_or(Vec3::ZERO, |r| r.play.judge.obstacles().dodge(r.last_frame, RATE));
+            let w = self.app.run.as_ref().filter(|_| !self.stays).map_or(Vec3::ZERO, |r| r.play.judge.obstacles().dodge(r.last_frame, RATE));
             [w.x, 1.6 + w.y, w.z]
         }
 

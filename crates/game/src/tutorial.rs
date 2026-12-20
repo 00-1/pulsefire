@@ -530,6 +530,11 @@ pub struct Tutorial {
     hold_drill: HoldDrill,
     stationary_twins: bool,
     isolate_dodges: bool,
+    /// The crossings the DODGE attempt being played has hit, as the host
+    /// reports them ([`Tutorial::crossed`]).
+    dodge_hits: dodge::Hits,
+    /// The DODGE retry's crossings: what the last try hit ([`dodge`]).
+    dodge_drill: Option<[Kind; 3]>,
     /// The last SLUG attempt was hit: slower slugs ([`slug`]).
     slow_slugs: bool,
     /// The last OVERDRIVE attempt kept its charge: a bar to look first,
@@ -562,6 +567,8 @@ impl Tutorial {
             hold_drill: HoldDrill::Intro,
             stationary_twins: false,
             isolate_dodges: false,
+            dodge_hits: dodge::Hits::default(),
+            dodge_drill: None,
             slow_slugs: false,
             charge_kept: false,
             reviewed: None,
@@ -767,7 +774,8 @@ impl Tutorial {
     }
 
     /// Obstacles of the attempt starting at `start_bar`, none but in the
-    /// DODGE lesson, a wall each way, then a beam (seated: a wall again),
+    /// DODGE lesson, a wall each way, then a beam (seated: a wall again), or
+    /// on a retry what the last try hit ([`dodge`]),
     /// the SLUG lesson, one from each side with time to aim, and MIX, walls
     /// among its targets ([`mix_walls`]) when DODGE was taught and a slug
     /// ([`mix_slug`]) when SLUG was.
@@ -787,8 +795,7 @@ impl Tutorial {
         if self.stage() != Stage::Dodge {
             return Vec::new();
         }
-        let last = if seated { Kind::WallLeft } else { Kind::Beam };
-        [Kind::WallLeft, Kind::WallRight, last]
+        dodge::crossings(seated, self.dodge_drill)
             .into_iter()
             .zip(1..)
             .map(|(kind, bar)| Obstacle::at(kind, (start_bar + bar) * BAR, &tempo, rate, seated))
@@ -817,6 +824,15 @@ impl Tutorial {
         }
     }
 
+    /// The judge has decided a crossing of the attempt being played: `hit`
+    /// if the head stayed in its way. Only DODGE keeps it, for its retry
+    /// ([`dodge`]). Runs once per crossing.
+    pub fn crossed(&mut self, kind: Kind, hit: bool) {
+        if hit && !self.done() && self.stage() == Stage::Dodge {
+            self.dodge_hits.add(kind);
+        }
+    }
+
     fn review_misses(&mut self, misses: tough::Misses) {
         if !self.done() && self.stage() == Stage::Tough {
             self.reviewed = Some(misses);
@@ -826,6 +842,7 @@ impl Tutorial {
     /// The attempt is over (all its notes judged). `t` is the effects clock.
     pub fn finish(&mut self, score: &ScoreState, t: f64) -> Verdict {
         let reviewed = self.reviewed.take();
+        let dodge_hits = std::mem::take(&mut self.dodge_hits);
         if self.done() {
             return Verdict::Done;
         }
@@ -851,6 +868,7 @@ impl Tutorial {
             }
             if stage == Stage::Dodge {
                 self.isolate_dodges = score.obstacles_passed < 3;
+                self.dodge_drill = dodge::drill(dodge_hits);
             }
             if stage == Stage::Slug {
                 self.slow_slugs = score.obstacles_hit > 0;
@@ -944,6 +962,8 @@ impl Tutorial {
     }
 }
 
+#[path = "tutorial/dodge.rs"]
+mod dodge;
 #[path = "tutorial/mix.rs"]
 mod mix;
 #[path = "tutorial/mix_boss.rs"]
