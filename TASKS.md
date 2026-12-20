@@ -130,6 +130,11 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] docs lane: GAME_DESIGN §2, Shielded row: add "A pause also holds a struck shield mid-swing, and a resume's count-in does not rock it again." ([report](docs/cloud/enemies2-20261220-0152.md))
+- [ ] docs lane: GAME_DESIGN §2 or §8 (wherever Tin Carousel's toys are described): "a lone horse rocks on its pole, head dipping at the bottom of the ride; the drum crouches to the oom-pah (`quest/src/enemies/tin.rs`)". ([report](docs/cloud/enemies1-20261220-0142.md))
+- [ ] Owner, at the headset: in Tin Carousel, check that the pony's rock and the drum's pah read as the waltz and never blur the beat. Tune `ROCK`, `OOM` and `PAH` in `enemies/tin.rs`. ([report](docs/cloud/enemies1-20261220-0142.md))
+- [ ] docs lane: GAME_DESIGN §2 Obstacles: "No wall or beam rides in across a tempo step (Second Wind's last drop): it would slide over the land, so it comes a full approach after the step." ([report](docs/cloud/obstacles-20261220-0215.md))
+- [ ] Owner/harvester: in headset-checks, "A steady ride" can drop "do walls stand still on it?". CI now checks it on every song and way. ([report](docs/cloud/obstacles-20261220-0215.md))
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `(32, "tank-rest"), (128, "tank-drop")` to the `"parallax-engine"` bank row in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261220-0147.md))
 - [ ] docs lane: add to GAME_DESIGN "Words fade in steps": "After a hit, the gun's sight strip goes back to rest in the flat shares of `torn_tone`, neighbouring voxels a dither apart." ([report](docs/cloud/dither-20261220-0147.md))
 - [ ] **Director rule (pass 7, all workers):** the freeze holds. M-LAND comes before any hardening unless main is red. R3 lands in parts with their own gates; lw4 posts or releases the 23:09 claim within 30 min. ([plan](docs/plans/cloud-20261220-0154.md)) ([report](docs/plans/cloud-20261220-0154.md))
