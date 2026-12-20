@@ -215,7 +215,7 @@ impl Meter {
 
 /// Feedback sounds at the gains the game uses (quest game.rs / app.rs; HIT
 /// VOLUME at its 100% default). Keep in step with those call sites.
-const FEEDBACK: [(&str, Sfx, f32); 20] = [
+const FEEDBACK: [(&str, Sfx, f32); 23] = [
     ("perfect", Sfx::HitPerfect, 0.7),
     ("perfect pip", Sfx::HitPerfect, 0.5),
     ("bullseye", Sfx::Bullseye, 0.7),
@@ -227,6 +227,9 @@ const FEEDBACK: [(&str, Sfx, f32); 20] = [
     ("whoosh", Sfx::Whoosh, 0.6),
     ("boss rise", Sfx::BossRise, 0.6),
     ("gunship swoop", Sfx::Gunship(Gunship::Swoop), 0.6),
+    ("gunship gather", Sfx::Gunship(Gunship::Gather), 0.45),
+    ("gunship leave", Sfx::Gunship(Gunship::Leave), 0.35),
+    ("obstacle rush", Sfx::Rush, 0.4),
     ("gunship boom", Sfx::Gunship(Gunship::Boom), 1.0),
     ("boss sink", Sfx::BossSink, 0.9),
     ("slug pop", Sfx::SlugPop, 0.7),
@@ -423,9 +426,9 @@ pub fn append(report: &mut String) -> Vec<String> {
     report.push_str("\n## Feedback audibility over drops\n\nPer band: loudest 20 ms of the sound alone, minus the drop's 90th-percentile 20 ms band level (music and SFX at the same volume setting, trims applied). Hits land on beats, where the drums peak, hence the 90th percentile. `best` is the band where the sound stands out most. This is a coarse proxy: four wide bands, and a tonal hit stays audible well below a broadband masker's band level, so treat values far below 0 dB as at risk, not as proof of masking. The last column compares the sound's sample peak with the drums-only bus peak over the drops of the song with the quietest drums.\n\n");
     let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) | peak vs drums dB (§8: ≤ −6) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
     report.push_str("|---|---|---|---|---|---|---|---|\n");
-    // The same whoosh, overhead: its variant tells them apart.
-    let beam = ("whoosh overhead", Sfx::Whoosh, 0.6, Sfx::whoosh_variant(true, 7));
-    let feedback = FEEDBACK.into_iter().map(|(name, sfx, gain)| (name, sfx, gain, 7)).chain([beam]);
+    // The same whoosh, overhead and at a beam's post: the variant tells them apart.
+    let beam = [("whoosh overhead", Sfx::Whoosh, 0.6, Sfx::whoosh_variant(true, 7)), ("beam post", Sfx::Whoosh, 0.4, Sfx::post_variant(7))];
+    let feedback = FEEDBACK.into_iter().map(|(name, sfx, gain)| (name, sfx, gain, 7)).chain(beam);
     let feedback = feedback.map(|(name, sfx, gain, variant)| {
         let queue = Arc::new(SfxQueue::new());
         queue.push(SfxCmd { sfx, pan: 0.0, gain, variant });

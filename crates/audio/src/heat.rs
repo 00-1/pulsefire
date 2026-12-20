@@ -8,7 +8,7 @@
 //! Verses and drops only: intros, builds and breaks keep their contrast.
 
 use crate::mixer::FrameEvent;
-use crate::song::{Section, Song, BAR, BEAT, S16};
+use crate::song::{touch::touch, Section, Song, BAR, BEAT, S16};
 use crate::synth::{midi_to_hz, Instr, Patch};
 use std::collections::BTreeSet;
 
@@ -108,7 +108,8 @@ pub fn schedule(song: &Song, rate: u32) -> Vec<FrameEvent> {
             frame: song.tempo.tick_to_frame(n.tick, rate),
             patch: Patch::Instr(n.instr),
             freq: midi_to_hz(f32::from(n.note)),
-            vel: n.vel,
+            // Hats and arps drift like the song's own.
+            vel: if n.layer == 2 || matches!(n.instr, Instr::Hat | Instr::OpenHat) { n.vel * touch(song.spec.seed, n.instr, n.tick) } else { n.vel },
             gate: (song.tempo.tick_to_seconds(n.tick + n.len) - start) as f32,
             pan: n.pan,
             var: (i * 37 % 100) as f32 / 100.0,

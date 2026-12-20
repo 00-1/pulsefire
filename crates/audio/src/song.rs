@@ -20,6 +20,7 @@ mod runs;
 mod twins;
 mod hand_off;
 mod stage;
+pub(crate) mod touch;
 mod carousel;
 mod courier;
 mod lantern;
@@ -1731,7 +1732,8 @@ impl Song {
                     } else {
                         midi_to_hz(f32::from(e.sounding() + if e.tick >= climb && e.note != 0 { self.spec.key_lift } else { 0 }))
                     },
-                    vel: match e.section {
+                    // The tune and what a chart is made from keep their level.
+                    vel: if e.salience > 0 || e.instr == self.spec.lead || self.spec.tutorial { 1.0 } else { touch::touch(self.spec.seed, e.instr, e.tick) } * match e.section {
                         Drop if e.tick < climb && !self.spec.tutorial => e.vel * HELD_BACK,
                         // Low voices step further back: the drop brings the floor.
                         Verse if matches!(e.instr, Instr::Kick | Instr::Bass | Instr::Reese) && !self.spec.tutorial => e.vel * self.spec.verse_level() * VERSE_LOW,
