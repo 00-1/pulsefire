@@ -6,8 +6,8 @@ use pulsefire_core::obstacle::{Kind, Obstacle};
 
 /// A ducked beam's posts pass at about arm's length to each side.
 const POST_PAN: f32 = 0.9;
-/// Each post under the beam's own whoosh (0.6).
-const POST_GAIN: f32 = 0.4;
+/// Each post is quieter than the beam's own whoosh at the same gain.
+const POST_GAIN: f32 = 0.6;
 
 impl Play {
     /// A lesson's own obstacles, before its first frame.

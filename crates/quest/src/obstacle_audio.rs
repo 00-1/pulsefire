@@ -59,7 +59,7 @@ fn rushes(play: &Play) -> impl Iterator<Item = FrameEvent> + '_ {
     let tone = engine_tone(play.view.theme);
     play.pending_obstacles().iter().filter(|o| !o.is_slug()).map(move |o| FrameEvent {
         patch: Patch::Sfx(Sfx::Rush),
-        vel: RUSH_GAIN,
+        vel: if o.kind == Kind::Beam { BEAM_RUSH_GAIN } else { RUSH_GAIN },
         var: Sfx::rush_var(o.kind == Kind::Beam, tone),
         ..FrameEvent::gunship(o.frame - len, crate::obstacles::pan(o))
     })
@@ -92,8 +92,11 @@ pub(crate) fn engine_tone(theme: u8) -> f32 {
 
 /// Under the engine's 0.6: it is a warning of the shot, not a feature.
 const GATHER_GAIN: f32 = 0.45;
-/// Under the whoosh's 0.6 that answers it: it says when, the chirp said where.
-const RUSH_GAIN: f32 = 0.4;
+/// Heard in a drop, but quieter than the whoosh that answers it: it says when,
+/// the chirp said where. A beam's is darker, so the music hides more of it.
+/// The sim's audibility table holds both (`sim/src/mix.rs`).
+const RUSH_GAIN: f32 = 0.7;
+const BEAM_RUSH_GAIN: f32 = 0.9;
 
 #[cfg(test)]
 mod tests {
@@ -214,10 +217,11 @@ mod tests {
                     assert!((r.frame + len - o.frame).abs() <= 1);
                     // The chirp two beats out is over before it starts.
                     assert!(warning_frame(&song, rate, o.frame) + chirp < r.frame, "{name} at {}", o.frame);
-                    // From where the whoosh comes, quieter than it, and a
+                    // From where the whoosh comes (`synth/rush.rs` checks that
+                    // it is quieter than it at these gains), and a
                     // beam's own darker sound.
                     assert_eq!(r.pan, crate::obstacles::pan(o));
-                    assert!(r.vel < 0.6);
+                    assert_eq!(r.vel, if o.kind == Kind::Beam { 0.9 } else { 0.7 });
                     assert_eq!(Sfx::rush_parts(r.var), (o.kind == Kind::Beam, engine_tone(play.view.theme)));
                     kinds[match o.kind { Kind::WallLeft => 0, Kind::WallRight => 1, _ => 2 }] = true;
                 }

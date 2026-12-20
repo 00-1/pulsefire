@@ -215,7 +215,7 @@ impl Meter {
 
 /// Feedback sounds at the gains the game uses (quest game.rs / app.rs; HIT
 /// VOLUME at its 100% default). Keep in step with those call sites.
-const FEEDBACK: [(&str, Sfx, f32); 23] = [
+const FEEDBACK: [(&str, Sfx, f32); 22] = [
     ("perfect", Sfx::HitPerfect, 0.7),
     ("perfect pip", Sfx::HitPerfect, 0.5),
     ("bullseye", Sfx::Bullseye, 0.7),
@@ -229,7 +229,6 @@ const FEEDBACK: [(&str, Sfx, f32); 23] = [
     ("gunship swoop", Sfx::Gunship(Gunship::Swoop), 0.6),
     ("gunship gather", Sfx::Gunship(Gunship::Gather), 0.45),
     ("gunship leave", Sfx::Gunship(Gunship::Leave), 0.35),
-    ("obstacle rush", Sfx::Rush, 0.4),
     ("gunship boom", Sfx::Gunship(Gunship::Boom), 1.0),
     ("boss sink", Sfx::BossSink, 0.9),
     ("slug pop", Sfx::SlugPop, 0.7),
@@ -427,7 +426,7 @@ pub fn append(report: &mut String) -> Vec<String> {
     let _ = writeln!(report, "| Sound | gain | {} | worst song (best band) | peak vs drums dB (§8: ≤ −6) |", BANDS.map(|b| format!("{b} Hz dB")).join(" | "));
     report.push_str("|---|---|---|---|---|---|---|---|\n");
     // The same whoosh, overhead and at a beam's post: the variant tells them apart.
-    let beam = [("whoosh overhead", Sfx::Whoosh, 0.6, Sfx::whoosh_variant(true, 7)), ("beam post", Sfx::Whoosh, 0.4, Sfx::post_variant(7))];
+    let beam = [("whoosh overhead", Sfx::Whoosh, 0.6, Sfx::whoosh_variant(true, 7)), ("beam post", Sfx::Whoosh, 0.6, Sfx::post_variant(7))];
     let feedback = FEEDBACK.into_iter().map(|(name, sfx, gain)| (name, sfx, gain, 7)).chain(beam);
     let feedback = feedback.map(|(name, sfx, gain, variant)| {
         let queue = Arc::new(SfxQueue::new());
@@ -437,8 +436,10 @@ pub fn append(report: &mut String) -> Vec<String> {
     // Measure the actual scheduled stereo signal. The band meter folds it
     // to mono, while the peak check still sees the louder ear.
     let warnings = [("lean left", ObstacleCue::Left), ("lean right", ObstacleCue::Right), ("duck", ObstacleCue::Duck), ("slug", ObstacleCue::Slug)];
-    let warnings = warnings.into_iter().map(|(name, cue)| {
-        let event = FrameEvent::obstacle(0, cue);
+    // `var` tells a beam closing in from a wall (quest `obstacle_audio.rs`).
+    let rush = |beam, vel| FrameEvent { patch: Patch::Sfx(Sfx::Rush), vel, var: Sfx::rush_var(beam, 0.0), ..FrameEvent::gunship(0, 0.0) };
+    let warnings = warnings.map(|(name, cue)| (name, FrameEvent::obstacle(0, cue)));
+    let warnings = warnings.into_iter().chain([("wall rush", rush(false, 0.7)), ("beam rush", rush(true, 0.9))]).map(|(name, event)| {
         let mut mixer = Mixer::new(RATE, Arc::new(SfxQueue::new()));
         mixer.load(Arc::from([event]), 0);
         mixer.set_playing(true);

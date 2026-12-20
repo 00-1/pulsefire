@@ -142,14 +142,15 @@ mod tests {
         let late = at(0.2)..at(0.27);
         assert!(crossings(&beam[late.clone()]) < 0.7 * crossings(&wall[late.clone()]));
         // A coming, not the passing itself: its peak stays under the whoosh
-        // that follows it at the same gain.
+        // that follows it, at the gains the game plays them (the whoosh's is
+        // 0.6, the rushes' are in quest `obstacle_audio.rs`).
         let whoosh = render(Sfx::Whoosh, 0.0, 0.0);
         let overhead = render(Sfx::Whoosh, 0.0, Sfx::whoosh_hz(Sfx::whoosh_variant(true, 0)));
         let peak = |s: &[f32]| s.chunks(480).map(rms).fold(0.0, f32::max);
         // Still plainly heard under it.
-        for (rush, pass) in [(&wall, &whoosh), (&beam, &overhead)] {
-            let (a, b) = (peak(rush), peak(pass));
-            assert!(a < 0.8 * b && a > 0.4 * b, "{a} vs {b}");
+        for (rush, gain, pass) in [(&wall, 0.7, &whoosh), (&beam, 0.9, &overhead)] {
+            let (a, b) = (peak(rush) * gain / 0.6, peak(pass));
+            assert!(a < 0.98 * b && a > 0.5 * b, "{a} vs {b}");
         }
     }
 
