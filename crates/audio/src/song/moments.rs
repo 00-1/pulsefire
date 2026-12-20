@@ -284,19 +284,30 @@ const HAND_SECS: f64 = 0.26;
 /// first in time (Ember Relay's Normal hammer opens wide and high straight
 /// after two low taps in the middle). Its shots are taken away from the last
 /// one back, until two hands play the bar and the moment through, each move
-/// within `max_jump` degrees and `HAND_SECS`. A hand is free before that bar.
+/// within `max_jump` degrees and `HAND_SECS`. A hand is free before that bar,
+/// unless it is still busy in it: a hold or run from before that keeps its
+/// hand from the moment is cut to its head once the bar's own shots are gone.
 pub(crate) fn lead_in(notes: &mut Vec<Note>, t0: u64, tempo: &TempoMap, max_jump: f32) {
     let lead = t0.saturating_sub(BAR)..t0;
     loop {
-        let window: Vec<&Note> = notes.iter().filter(|n| n.kind != NoteKind::Mine && (lead.start..t0 + SPAN).contains(&n.tick)).collect();
+        let window: Vec<&Note> = notes.iter().filter(|n| in_the_way_in(n, lead.start, t0)).collect();
         if two_hands_reach(&window, t0, tempo, max_jump) {
             return;
         }
-        let Some(last) = notes.iter().rposition(|n| n.kind != NoteKind::Mine && lead.contains(&n.tick)) else {
+        if let Some(last) = notes.iter().rposition(|n| n.kind != NoteKind::Mine && lead.contains(&n.tick)) {
+            notes.remove(last);
+        } else if let Some(early) = notes.iter_mut().rev().find(|n| n.tick < lead.start && in_the_way_in(n, lead.start, t0)) {
+            early.shape = Shape::Tap;
+        } else {
             return;
-        };
-        notes.remove(last);
+        }
     }
+}
+
+/// A shot a hand plays in the bar from `start` or the moment from `t0`: one
+/// in them, or a hold or run from before that reaches `start`.
+fn in_the_way_in(n: &Note, start: u64, t0: u64) -> bool {
+    n.kind != NoteKind::Mine && n.tick < t0 + SPAN && n.end_tick() >= start
 }
 
 /// Whether two hands get to every shot from `t0` on. A shot before `t0` that
@@ -469,9 +480,9 @@ mod tests {
             let (m, t0) = song.moment().expect(spec.id);
             for d in Difficulty::ALL {
                 let chart = song.chart(d);
-                let window: Vec<&Note> = chart.notes.iter().filter(|n| n.kind != NoteKind::Mine && (t0 - BAR..t0 + SPAN).contains(&n.tick)).collect();
+                let window: Vec<&Note> = chart.notes.iter().filter(|n| in_the_way_in(n, t0 - BAR, t0)).collect();
                 assert!(two_hands_reach(&window, t0, &song.tempo, Rules::for_difficulty(d).max_jump), "{} {d:?}: {window:?}", spec.id);
-                let lead = window.iter().filter(|n| n.tick < t0).count();
+                let lead = window.iter().filter(|n| (t0 - BAR..t0).contains(&n.tick)).count();
                 // Hard and Expert open on their written figure with a shot
                 // in the bar before; Easy and Normal may rest there.
                 if d >= Difficulty::Hard {
@@ -510,5 +521,34 @@ mod tests {
         let kept = notes.clone();
         lead_in(&mut notes, BAR, &tempo, 36.0);
         assert_eq!(notes, kept);
+    }
+
+    /// A hold from before the bar still holds its hand in it: drawn low to the
+    /// far right, its end leaves the left hand nowhere near the hammer. The
+    /// bar's own shots go first, then the hold is shot as a tap.
+    #[test]
+    fn a_hold_into_the_way_in_lets_go_of_its_hand() {
+        let tempo = TempoMap::constant(120_000);
+        let tap = |tick, col, row| Note::tap(0, tick, NoteKind::Any, col, row);
+        let hammer = Note { shape: Shape::Twin { col2: 5, row2: 4.0 }, ..tap(BAR, 1, 4.0) };
+        let mut path = [(0.0, 0.0); MAX_PATH];
+        path[..2].copy_from_slice(&[(1.0, 4.0), (6.0, 1.0)]);
+        let hold = Note { kind: NoteKind::Left, shape: Shape::Hold { dur: BAR / 2 + BEAT, path, len: 2 }, ..tap(BAR / 2, 1, 4.0) };
+        let t0 = 2 * BAR;
+        let hammer = Note { tick: t0, ..hammer };
+        // Its end alone is in the bar before, and was not seen before.
+        assert!(hold.tick < t0 - BAR && hold.end_tick() > t0 - BAR);
+        let right = Note { kind: NoteKind::Right, ..tap(t0 - BEAT, 5, 3.0) };
+        let mut notes = vec![hold, right, hammer];
+        lead_in(&mut notes, t0, &tempo, 36.0);
+        // The right hand's tap never was the trouble, but went first.
+        assert_eq!(notes, [Note { shape: Shape::Tap, ..hold }, hammer]);
+        // A hold that ends where the hammer's hand can come from stays.
+        let mut near = [(0.0, 0.0); MAX_PATH];
+        near[..2].copy_from_slice(&[(6.0, 1.0), (1.0, 3.5)]);
+        let back = Note { col: 6, row: 1.0, shape: Shape::Hold { dur: BAR / 2 + BEAT, path: near, len: 2 }, ..hold };
+        let mut notes = vec![back, hammer];
+        lead_in(&mut notes, t0, &tempo, 36.0);
+        assert_eq!(notes, [back, hammer]);
     }
 }
