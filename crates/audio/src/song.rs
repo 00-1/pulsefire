@@ -22,6 +22,7 @@ mod stage;
 mod carousel;
 mod courier;
 mod lantern;
+mod ember;
 mod wind;
 pub(crate) mod figures;
 
@@ -1530,6 +1531,12 @@ impl Song {
                                 0.35
                             };
                             push(t0 + st * S16, arp_voice, spec.scale.note(lead_root, d), vel, S16, sec, sal);
+                        }
+                    }
+                    if spec.id == "ember-relay" && bar_in_sec >= 4 && !(lift && bar_in_sec >= 8) {
+                        // A pluck above the hook, until the last drop's arp takes over.
+                        for (st, d, len, vel) in ember::relay(bar_in_sec, fill || last_bar_of_sec) {
+                            push(t0 + u64::from(st) * S16, Instr::Pluck, spec.scale.note(lead_root, d + 7), vel, u64::from(len) * S16, sec, 0);
                         }
                     }
                     if spec.id == "lantern-drift" && bar_in_sec >= 4 && !(lift && bar_in_sec >= 8) {
