@@ -131,6 +131,14 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Before pushing anything that adds notes to a song's drops (everyone, cloud lanes too): run `cargo run --release -p pulsefire-sim -- layers SONG-ID`. It exits 0 even over a limit: look for a line after the table. Moth Parade has 0.2 dB left before its layers cover hits, so anything new there needs something else lowered.
 
 ## From cloud agents
+- [ ] Owner/harvester: tick off the TASKS.md line "Redo cloud patch … gunship-audio-A7TkFEfz" once this lands. ([report](docs/cloud/gunship-audio-20261220-0207.md))
+- [ ] Holders of `sim/src/mix.rs`: add a `("obstacle smash", Sfx::Smash, 0.45)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0207.md))
+- [ ] docs lane, GAME_DESIGN §8 / Obstacles: "A wall or beam that hits you breaks under the crunch: a wall comes apart and a beam's buzz shorts out, in the biome's tone." ([report](docs/cloud/gunship-audio-20261220-0207.md))
+- [ ] Owner by ear (pass F1): does Copper Circuit's chank sit like a funk guitar on the backbeat, or clutter the claps? Change the velocities in `CHANK` (`audio/src/song/copper.rs`), or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0240.md))
+- [ ] Owner or lw: the TASKS line "songs lane / owner: CI is red … moth-parade" can be closed: the full sim passes on current main. ([report](docs/cloud/songs-20261220-0240.md))
+- [ ] Owner/harvester: close the TASKS line "Redo cloud patch "Shield rock-back follows the song clock…" (lane enemies2)". Its work landed as 9f0494c. ([report](docs/cloud/enemies2-20261220-0207.md))
+- [ ] docs lane: GAME_DESIGN §2, Boss paragraph: add "Each plate that comes off clangs, lighter than the stagger, from the side it was on." ([report](docs/cloud/enemies2-20261220-0207.md))
+- [ ] Owner on headset: in a last drop, check that the plate clang is heard under the hits without blurring them. Tune `PLATE_CLANG_GAIN` in `quest/src/boss.rs`. ([report](docs/cloud/enemies2-20261220-0207.md))
 - [ ] docs lane: GAME_DESIGN §2 or §8, where Night Courier's creatures are described: "the traffic signal swings on its wire, kicked by the snare on 2 and 4, one way then the other (`quest/src/enemies/courier.rs`)". ([report](docs/cloud/enemies1-20261220-0230.md))
 - [ ] Owner, at the headset: in Night Courier, check that the signal's swing reads as the snare and doesn't blur its beat. Tune `SWING` and `SETTLE` in `enemies/courier.rs`. ([report](docs/cloud/enemies1-20261220-0230.md))
 - [ ] docs lane: in GAME_DESIGN §7 Comfort, after "ride speed 100, 75 or 50% (… targets and obstacles keep their times)", add: "walls and beams ride on the slowed land, so they come up nearer, with the same beats of warning". ([report](docs/cloud/obstacles-20261220-0207.md))
