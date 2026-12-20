@@ -133,7 +133,8 @@ pub enum Sfx {
     /// A rounded whistle before the obstacle reaches the player.
     Obstacle(ObstacleCue),
     /// Air rushing by: a wall passed cleanly, or a beam overhead with its
-    /// buzz sliding away ([`Sfx::whoosh_variant`]).
+    /// buzz sliding away ([`Sfx::whoosh_variant`]), in the biome's tone
+    /// ([`Sfx::toned_whoosh`]).
     Whoosh,
     /// The boss comes up out of the valley: a growl that swells and climbs.
     BossRise,
@@ -1081,15 +1082,7 @@ impl Voice {
                 (n * 0.32 + tone) * decay(t, 0.01) * v * 0.18
             }
             Patch::Sfx(Sfx::Whoosh) if self.freq > 0.0 => self.overhead_whoosh(t, dt),
-            Patch::Sfx(Sfx::Whoosh) => {
-                // Band of noise that swells within 25 ms and sinks in pitch,
-                // as something does that has just gone by. No attack click.
-                let x = (t / self.len).min(1.0);
-                let n = self.noise.next();
-                let top = onepole(&mut self.lp, n, 3200.0 - 2300.0 * x, dt);
-                let low = onepole(&mut self.ph[0], top, 420.0, dt);
-                (top - low) * (t / 0.025).min(1.0) * (1.0 - x) * v * 0.6
-            }
+            Patch::Sfx(Sfx::Whoosh) => self.wall_whoosh(t, dt),
             Patch::Sfx(Sfx::BossRise) => {
                 // Two saws a few cents apart climb a fifth, under a low-pass
                 // that stays below the hits. A slow flutter makes it an animal.

@@ -934,6 +934,7 @@ impl Mixer {
             Sfx::Metronome => (c.variant == 1) as u8 as f32,
             Sfx::Reward(_) | Sfx::Milestone => ((c.variant >> 8) & 1) as f32,
             Sfx::Gunship(_) => Gunship::tone_of(c.variant),
+            Sfx::Whoosh => Sfx::whoosh_var(c.variant),
             _ => var,
         };
         let pan = if self.controls.placed() && space::placed(c.sfx) {

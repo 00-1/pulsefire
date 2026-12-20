@@ -65,10 +65,11 @@ fn rushes(play: &Play) -> impl Iterator<Item = FrameEvent> + '_ {
     })
 }
 
-/// How the gunship's engine and its break, and a wall or beam closing in,
-/// sound in each biome (`catalogue::theme`, as drawn): -1 airy and soft where
-/// the land is sea, snow or open downs, +1 gritty and hard over furnaces,
-/// coils and steel (`Gunship::tone_variant`, `Sfx::rush_var`). Timing and
+/// How the gunship's engine and its break, and a wall or beam closing in and
+/// going by, sound in each biome (`catalogue::theme`, as drawn): -1 airy and
+/// soft where the land is sea, snow or open downs, +1 gritty and hard over
+/// furnaces, coils and steel (`Gunship::tone_variant`, `Sfx::rush_var`,
+/// `Sfx::toned_whoosh`). Timing and
 /// level stay the same everywhere; the eye's whine is the same gunship's in
 /// every biome.
 pub(crate) fn engine_tone(theme: u8) -> f32 {

@@ -115,13 +115,15 @@ impl Play {
             return;
         }
         let (sfx, gain, amplitude, ms) = if hit { (Sfx::MineHit, 0.45, 0.8, 60) } else { (Sfx::Whoosh, 0.6, 0.4, 18) };
-        // A beam ducked under goes over and behind, buzzing as it leaves.
-        let variant = if hit { o.frame as u32 } else { Sfx::whoosh_variant(o.kind == Kind::Beam, o.frame as u32) };
+        // A beam ducked under goes over and behind, buzzing as it leaves; a
+        // wall and a beam pass in the biome's tone, as their rush came.
+        let tone = crate::obstacle_audio::engine_tone(self.view.theme);
+        let variant = if hit { o.frame as u32 } else { Sfx::toned_whoosh(Sfx::whoosh_variant(o.kind == Kind::Beam, o.frame as u32), tone) };
         cues.push(Cue::Sfx(SfxCmd { sfx, pan: obstacles::pan(&o), gain, variant }));
         if !hit && o.kind == Kind::Beam {
             // Its posts go by at both sides: a gate, not a wall.
             for (k, pan) in [-POST_PAN, POST_PAN].into_iter().enumerate() {
-                let variant = Sfx::post_variant((o.frame as u32).wrapping_mul(2).wrapping_add(k as u32));
+                let variant = Sfx::toned_whoosh(Sfx::post_variant((o.frame as u32).wrapping_mul(2).wrapping_add(k as u32)), tone);
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Whoosh, pan, gain: POST_GAIN, variant }));
             }
         }
@@ -209,6 +211,34 @@ mod tests {
                 poll(&mut play, o, shown, shown, false, &mut cues);
             }
             assert!(!cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Whoosh)), "{kind:?} whooshed when hit");
+        }
+    }
+
+    #[test]
+    fn a_wall_and_a_beam_and_its_posts_pass_in_the_biomes_tone() {
+        for id in ["undertow", "ember-relay", "salt-radio"] {
+            let theme = pulsefire_game::catalogue::theme(id);
+            let tone = crate::obstacle_audio::engine_tone(theme);
+            for kind in [Kind::WallLeft, Kind::Beam] {
+                let (_, mut play, first) = run();
+                play.view.theme = theme;
+                let o = Obstacle { kind, ..first };
+                play.set_obstacles(vec![o]);
+                let mut cues = Vec::new();
+                for shown in (-600..=600).step_by(10) {
+                    poll(&mut play, o, shown, shown, shown == 20, &mut cues);
+                }
+                let heard: Vec<&SfxCmd> = cues.iter().filter_map(|c| match c {
+                    Cue::Sfx(s) if s.sfx == Sfx::Whoosh => Some(s),
+                    _ => None,
+                }).collect();
+                assert_eq!(heard.len(), if kind == Kind::Beam { 3 } else { 1 }, "{id} {kind:?}");
+                for s in heard {
+                    // The tone, as the rush before it had, to the byte.
+                    assert!((Sfx::whoosh_tone(s.variant) - tone).abs() < 0.5 / 127.0, "{id} {kind:?}: {s:?}");
+                    assert_eq!(Sfx::whoosh_hz(s.variant) > 0.0, kind == Kind::Beam);
+                }
+            }
         }
     }
 

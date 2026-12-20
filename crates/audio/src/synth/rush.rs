@@ -46,6 +46,16 @@ impl Sfx {
 }
 
 impl Voice {
+    /// A grain's level, 0.4 to 1.6, drawn afresh `hz` times a second: gravel
+    /// in the air. Keeps its state in `ph[2]` and `ph[3]`.
+    pub(super) fn grain(&mut self, hz: f32, dt: f32) -> f32 {
+        let was = self.ph[2];
+        if super::adv(&mut self.ph[2], hz, dt) < was || self.ph[3] < 0.1 {
+            self.ph[3] = 0.4 + 1.2 * self.noise.next().abs();
+        }
+        self.ph[3]
+    }
+
     /// One sample of an obstacle coming in ([`Sfx::rush_var`]).
     pub(super) fn rush(&mut self, t: f32, dt: f32) -> f32 {
         let x = (t / self.len).min(1.0);
@@ -65,11 +75,7 @@ impl Voice {
         if grit > 0.0 && !beam {
             // Grains: a wall's air jumps in level at random, faster as it
             // comes. A beam's grit is in its buzz instead.
-            let was = self.ph[2];
-            if super::adv(&mut self.ph[2], 90.0 + 160.0 * x, dt) < was || self.ph[3] < 0.1 {
-                self.ph[3] = 0.4 + 1.2 * self.noise.next().abs();
-            }
-            air *= 1.0 + grit * (self.ph[3] - 1.0);
+            air *= 1.0 + grit * (self.grain(90.0 + 160.0 * x, dt) - 1.0);
         }
         if !beam {
             return air * self.vel * 0.4;
