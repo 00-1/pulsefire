@@ -81,6 +81,7 @@ pub mod desktop;
 mod save_order;
 #[cfg(any(target_os = "android", feature = "xr-desktop", test))]
 mod slots;
+mod spread;
 #[cfg(test)]
 mod steady_alloc;
 #[cfg(test)]

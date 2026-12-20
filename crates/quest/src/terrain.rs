@@ -681,9 +681,24 @@ fn moving(mesh: u16) -> Faces {
 }
 
 /// Append every biome to `out`; the ranges go by `theme * PIECES + piece`,
-/// then the same again for drops, then come the meshes that move.
+/// then the same again for drops, then come the meshes that move. Biomes do
+/// not depend on one another, so a few threads share them.
 pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
     let mut pieces = Vec::with_capacity(usize::from(SAILS + MOVING));
+    let both = crate::spread::map(THEMES * PIECES, |i| {
+        let (theme, piece) = (i / PIECES, i % PIECES);
+        let g = grid(theme, piece);
+        [false, true].map(|drop| {
+            let mut f = Faces { drop, ..Faces::default() };
+            f.ground(theme, &g);
+            f.props(theme, piece);
+            detail::scatter(&mut f, theme, piece, &g);
+            f.seal(Some(&g));
+            near_first::order(&mut f.front);
+            f
+        })
+    });
+    out.reserve(both.iter().flatten().map(|f| f.front.len() + f.back.len()).sum());
     let mut add = |mut f: Faces| {
         let first = out.len() as u32;
         let (ahead, back) = (f.front.len() as u32, f.back.len() as u32);
@@ -691,22 +706,10 @@ pub fn build(out: &mut Vec<Vertex>) -> Vec<Piece> {
         out.append(&mut f.back);
         pieces.push(Piece { first, ahead, all: ahead + back });
     };
-    let mut lit = Vec::with_capacity(THEMES * PIECES);
-    for theme in 0..THEMES {
-        for piece in 0..PIECES {
-            let g = grid(theme, piece);
-            let [plain, drop] = [false, true].map(|drop| {
-                let mut f = Faces { drop, ..Faces::default() };
-                f.ground(theme, &g);
-                f.props(theme, piece);
-                detail::scatter(&mut f, theme, piece, &g);
-                f.seal(Some(&g));
-                near_first::order(&mut f.front);
-                f
-            });
-            add(plain);
-            lit.push(drop);
-        }
+    let mut lit = Vec::with_capacity(both.len());
+    for [plain, drop] in both {
+        add(plain);
+        lit.push(drop);
     }
     lit.into_iter().for_each(&mut add);
     (SAILS..SAILS + MOVING).for_each(|m| {

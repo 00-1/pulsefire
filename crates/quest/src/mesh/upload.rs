@@ -9,22 +9,33 @@ pub(crate) struct Upload {
 }
 
 pub(crate) fn build(mesh: &MeshSet) -> Upload {
-    let mut vertices = vertex_buffer(&mesh.vertices);
-    let mut indices = Vec::with_capacity(mesh.vertices.len());
-    let mut add = |corners: &[Vertex]| {
-        let base = vertices.len() as i32;
-        indices.extend(
-            append(&mut vertices, corners)
-                .map(|i| u16::try_from(i).expect("mesh exceeds 16-bit window")),
-        );
-        base
+    // The static meshes, then each ride piece: every one is welded alone, so
+    // a few threads share them.
+    let part = |i: usize| match i.checked_sub(1) {
+        None => &mesh.vertices[..mesh.ground[0].first as usize],
+        Some(i) => {
+            let p = &mesh.ground[i];
+            &mesh.vertices[p.first as usize..(p.first + p.all) as usize]
+        }
     };
-    add(&mesh.vertices[..mesh.ground[0].first as usize]);
-    let bases = mesh
-        .ground
-        .iter()
-        .map(|p| add(&mesh.vertices[p.first as usize..(p.first + p.all) as usize]))
-        .collect();
+    let parts = crate::spread::map(1 + mesh.ground.len(), |i| {
+        let corners = part(i);
+        let mut vertices = vertex_buffer(corners);
+        let indices: Vec<u16> = append(&mut vertices, corners)
+            .map(|i| u16::try_from(i).expect("mesh exceeds 16-bit window"))
+            .collect();
+        (vertices, indices)
+    });
+    let mut vertices = Vec::with_capacity(parts.iter().map(|p| p.0.len()).sum());
+    let mut indices = Vec::with_capacity(mesh.vertices.len());
+    let mut bases = Vec::with_capacity(parts.len());
+    for (v, i) in parts {
+        bases.push(vertices.len() as i32);
+        vertices.extend(v);
+        indices.extend(i);
+    }
+    // The static meshes start at 0.
+    bases.remove(0);
     Upload {
         vertices,
         indices,
