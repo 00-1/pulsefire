@@ -123,6 +123,8 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "After BACK, the first stick push lands on the button that opened the screen just left; A/X with nothing in focus still presses the main button." ([report](docs/cloud/menus-20261220-0030.md))
+- [ ] Owner, or lw8 after its RULES change: decide on finding 1 (score depends on hand order) and finding 2 (shared cell gives a stray). ([report](docs/cloud/core-tests-20261220-0045.md))
 - [ ] Owner, on headset: play Static Bloom on Normal up to its last drop. Do the petals read as opening and closing? ([report](docs/cloud/charts-20261220-0023.md))
 - [ ] Owner on headset: let a slug pass without shooting it. Does the gunship's fall tell you it is leaving without covering the slug as it lands? The level is `LEAVE_GAIN` (0.35) in `quest/src/game/turn_away.rs`. ([report](docs/cloud/gunship-audio-20261220-0045.md))
 - [ ] Holders of `sim/src/mix.rs`: add a `("gunship leave", Sfx::Gunship(Gunship::Leave), 0.35)` row to FEEDBACK. ([report](docs/cloud/gunship-audio-20261220-0045.md))
