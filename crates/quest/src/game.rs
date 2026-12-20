@@ -32,6 +32,7 @@ mod scoring;
 mod shed;
 mod slither;
 mod twin_lean;
+mod surge;
 mod split;
 mod startle;
 mod cower;
@@ -2081,6 +2082,7 @@ impl Play {
                     let st = startle::flinch(&self.startles, st, head, t);
                     let st = cower::cower(st, hands, cower::feared(tg.kind), to_hit, t);
                     let st = partner_at.map_or(st, |(_, q)| twin_lean::lean(st, q, to_hit));
+                    let st = if calm { st } else { self.burst_line(i, frame).map_or(st, |d| surge::surge(st, d, tg.sub, to_hit)) };
                     match tg.form {
                         Form::Guard { side } => {
                             // The weak spot glows on the judged point; its owner
@@ -4616,6 +4618,40 @@ mod tests {
             assert!((tug[k][0] - rest[k][0]).abs() < 0.03, "straight on its beat: {:?} {:?}", rest[k], tug[k]);
         }
         // Reduce Motion holds them still whatever the beat.
+        p.view.reduce_motion = true;
+        assert_eq!(ups(&p, waiting, 4.0), ups(&p, waiting, 4.08));
+    }
+
+    #[test]
+    fn a_waiting_bursts_line_surges_from_head_to_tail_on_the_beat() {
+        let chart = Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nburst 960 1 any c2 n=2 step=240 dir=+1,0\n").unwrap();
+        let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+        // Each creature's body up, head first.
+        let ups = |p: &Play, frame: i64, beat: f64| -> [[f32; 3]; 3] {
+            let mut scene = Scene::default();
+            p.build_scene(frame, frame as f64 / RATE as f64, beat, &[HandPose::default(); 2], &mut scene);
+            [0, 1, 2].map(|i| {
+                let tg = p.judge.targets()[i];
+                let at = p.seen_at(&tg, frame);
+                let near = |c: &Instance| (0..3).map(|k| (c.pos[k] - at[k]).powi(2)).sum::<f32>();
+                let body = scene.lists[crate::mesh::BASE_MESHES + p.species(&tg) as usize].iter().min_by(|x, y| near(x).total_cmp(&near(y))).expect("a body for each creature");
+                assert!(near(body) < 1e-6, "each stays on its point");
+                math::quat_rotate(body.rot, [0.0, 1.0, 0.0])
+            })
+        };
+        assert_eq!(p.judge.targets().iter().map(|t| t.sub).collect::<Vec<_>>(), [0, 1, 2]);
+        let waiting = p.judge.targets()[0].frame - p.judge.approach_frames() / 2;
+        let rest = ups(&p, waiting, 3.999);
+        // The head at its height, then each mite after it. On its own beat
+        // each stands as it always did: only its own slow sway moves it.
+        for (k, beat) in [4.08, 4.2, 4.32].into_iter().enumerate() {
+            let now = ups(&p, waiting, beat);
+            let tip = now[k][0] - rest[k][0];
+            assert!(tip > 0.1, "creature {k} tips along the line to the right: {:?} {:?}", rest[k], now[k]);
+            let hit = p.judge.targets()[k].frame;
+            let sway = ups(&p, hit, beat)[k][0] - ups(&p, hit, 3.999)[k][0];
+            assert!(sway.abs() < 0.4 * tip, "creature {k} straight on its beat: {sway} {tip}");
+        }
         p.view.reduce_motion = true;
         assert_eq!(ups(&p, waiting, 4.0), ups(&p, waiting, 4.08));
     }

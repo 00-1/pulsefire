@@ -22,7 +22,7 @@ const EASE: f64 = 5.0;
 const STRAIGHTEN_SECS: f32 = 0.35;
 
 /// Height 0..1 of the tug `beat` beats into the song.
-fn tug(beat: f64) -> f32 {
+pub(super) fn tug(beat: f64) -> f32 {
     let x = beat.rem_euclid(1.0);
     let rise = (x / RISE_BEATS).min(1.0);
     let rise = rise * rise * (3.0 - 2.0 * rise);
