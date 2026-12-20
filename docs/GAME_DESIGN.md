@@ -390,7 +390,7 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 | T | **First Light** (tutorial) | 90 | C major, gentle | Kick, clap, pluck, pad | Deep navy / soft white | Always |
 | 1 | **Glasswork** | 100 | D minor, calm and crystalline | FM bell lead, plucks, airy pad | Ink blue / ice teal | Always |
 | 2 | **Ember Relay** | 112 | A minor, driving | Saw bass, pulse lead, open hats | Charcoal / ember orange | Always |
-| 3 | **Static Bloom** | 120 | F major, bright | Square lead arps, claps, chorus pad | Plum / pink-gold | Always |
+| 3 | **Static Bloom** | 120 | F major, bright | Square lead arps, claps, chorus pad | Meadow green / pink-gold | Always |
 | 4 | **Lantern Drift** | 96 (half-time feel) | E♭ major, dreamy | Long holds, slow pad swells, sub bass | Midnight green / lantern yellow | 3 stars |
 | 5 | **Copper Circuit** | 132 | G Dorian, funky | Slap-ish plucked bass, FM stabs, 16th hats | Rust / copper | 6 stars |
 | 6 | **Undertow** | 145 | C♯ minor, dark | Detuned reese bass, sparse lead, broken beat | Abyss violet / cyan | 9 stars |
