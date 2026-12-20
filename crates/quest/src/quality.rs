@@ -59,6 +59,8 @@ pub struct Quality {
     timeless: u32,
     /// The last seconds, newest in bit 0: 1 is bad.
     history: u8,
+    /// A second was judged since the last song began.
+    judged: bool,
     weather: f32,
 }
 
@@ -79,6 +81,7 @@ impl Default for Quality {
             full: 0,
             timeless: 0,
             history: 0,
+            judged: false,
             weather: 1.0,
         }
     }
@@ -126,6 +129,7 @@ impl Quality {
         let bad = self.missed >= MISSES && self.gpu > 0 && self.full * 2 >= self.gpu;
         self.history = (self.history << 1 | u8::from(bad)) & 0b111;
         self.strained |= bad;
+        self.judged = true;
         (self.run_ns, self.missed, self.gpu, self.full) = (0, 0, 0, 0);
         if !bad || self.history.count_ones() < 2 || self.fixed || self.step == MAX_STEP {
             return None;
@@ -158,10 +162,14 @@ impl Quality {
 
     /// A song starts. Returns the new step when one is given back.
     pub fn song(&mut self) -> Option<u8> {
-        let strained = std::mem::take(&mut self.strained);
-        // A whole song has passed since: that step has proved itself.
-        self.trial = None;
         self.unsettle();
+        // Left before a second was judged: that song proves nothing.
+        if !std::mem::take(&mut self.judged) {
+            return None;
+        }
+        let strained = std::mem::take(&mut self.strained);
+        // A song has passed since: that step has proved itself.
+        self.trial = None;
         if self.fixed || strained || self.step <= self.floor {
             return None;
         }
@@ -324,6 +332,27 @@ mod tests {
         assert_eq!(rig.play(60.0), [1], "but it was needed");
         for _ in 0..5 {
             assert_eq!(rig.q.song(), None, "so it is not tried again");
+            assert_eq!(rig.play(60.0), []);
+        }
+    }
+
+    #[test]
+    fn a_song_left_at_once_proves_nothing_about_a_step() {
+        let mut rig = Rig::new([14.0, 8.0, 8.0, 8.0, 8.0]);
+        rig.q.song();
+        assert_eq!(rig.play(60.0), [1]);
+        // Straight out of the next one: the bad song still counts.
+        assert_eq!(rig.q.song(), None);
+        rig.play(0.5);
+        assert_eq!(rig.q.song(), None);
+        rig.play(60.0);
+        assert_eq!(rig.q.song(), Some(0));
+        // And out of the one that has the step back: still on trial.
+        rig.play(0.5);
+        assert_eq!(rig.q.song(), None);
+        assert_eq!(rig.play(60.0), [1]);
+        for _ in 0..3 {
+            assert_eq!(rig.q.song(), None, "needed, so not tried again");
             assert_eq!(rig.play(60.0), []);
         }
     }
