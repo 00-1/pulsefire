@@ -130,6 +130,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] docs lane: the two GAME_DESIGN sentences above (§2 Obstacles "Seated", §7 item 11). ([report](docs/cloud/tutorial-20261220-0130.md))
+- [ ] docs lane: add the GAME_DESIGN.md §7 Daily sentence above. ([report](docs/cloud/progression-20261220-0100.md))
+- [ ] Docs lane: in GAME_DESIGN §5 "Signature moments", add: "The bar before it gives way: its last shots go until two hands can reach the moment's first." ([report](docs/cloud/charts-20261220-0115.md))
 - [ ] Owner by ear (pass F1): is Ember Relay's drop counter-line heard over the hook, or lost? Change the velocities in `audio/src/song/ember.rs` (`LINE`), or remove the block in `song.rs`. ([report](docs/cloud/songs-20261220-0105.md))
 - [ ] docs lane: in GAME_DESIGN §2, Armoured and Shielded rows: add "A pause holds a falling plate or shield, and a resume's count-in does not drop it again." ([report](docs/cloud/enemies2-20261220-0130.md))
 - [ ] Owner on headset (Moth Parade): do the pale cut faces of the stumps near the field catch the eye like targets? If so, use `Mat::Rock` for the face in `Bit::Stump` in `terrain/detail.rs`. ([report](docs/cloud/biomes-20261220-0046.md))
