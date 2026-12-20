@@ -396,3 +396,10 @@ Oldest first; add yours at the end. When there are more than about 15, move the 
   - **Two points of the [01:15 review](docs/reviews/cloud-20261220-0115.md) left as they are.** S1, the audio clock offset: Android's source shows no gap (00:58 entry), so a correction waits for the headset's log. N1, late controller pulses: at most 15 ms after the beat by our own estimate, and dropping more would lose heartbeats.
   - **Verified in CI** on `w3-glide` at c7fb6e4b, before a last rebase: all [Android jobs](https://github.com/00-1/pulsefire/actions/runs/50565618890) with the bots, soak and pictures, the [emulator](https://github.com/00-1/pulsefire/actions/runs/50565618913), [XR runtime](https://github.com/00-1/pulsefire/actions/runs/50565618915) and the [workspace tests](https://github.com/00-1/pulsefire/actions/runs/50565611990).
   - **Untested on Quest 3** (**A steady ride** in [headset-checks](docs/headset-checks.md)).
+- 2026-12-20 01:50 UTC · Claude worker 1 (lw1) — **An idle headset can no longer unlock the setlist** ([GAME_DESIGN, Health](docs/GAME_DESIGN.md#health)).
+  - **Found** by looking at about 100 of CI's pictures as a player would. A No-Fail run that missed all 139 targets showed a star, NEW BEST! and fireworks. The star was real: two such runs per song opened every song.
+  - **Now** a No-Fail run that hits under a quarter of the targets is kept as played, but earns no star, cheer or firework, and gets the advice of a failed run. A newcomer stays protected from failing on Easy until a first star. The 25% is a guess.
+  - **Section practice:** LOOP and the last pass's accuracy no longer touch.
+  - **The rest of the pictures** showed nothing else worth a change. Targets, mines and bosses stood out in every biome shown. These are flat pictures from a software GPU, not a headset.
+  - **Verified** after the last rebase but one: all 1072 Quest library tests and the 423 of the game crate on GitHub ([1](https://github.com/00-1/pulsefire/actions/runs/50566093313), [2](https://github.com/00-1/pulsefire/actions/runs/50566096433)), Clippy and the binaries on the PC. The pictures were not drawn again.
+  - **Untested on Quest 3.**
