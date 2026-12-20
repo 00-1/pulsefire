@@ -130,6 +130,7 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] After the owner has shot twins and dense drops (pass C; XS, any worker): waiting creatures now turn for four reasons. If the field looks restless, lower `MOST` (0.5 rad, `quest/src/game/posture.rs`) before touching each one.
 
 ## From cloud agents
+- [ ] Redo cloud patch "Escape: a fleeing creature follows the song clock: a pause holds it in flight" (lane enemies2, any worker): it did not land (conflict: CONFLICT (content): Merge conflict in crates/quest/src/game/escape.rs Patch failed at 0001 Escape: a fleeing creature follows the song clock: a pause ). `git fetch origin refs/cloud-failed/enemies2-FVmiXtNM && git cherry-pick 2cc6a8f598..FETCH_HEAD`
 - [ ] Owner or Astra 2, once the `screenshot.rs` claims close: add `(58, "helter-rest"), (123, "helter-drop")` to the `"tin-carousel"` bank row in `quest/src/bin/screenshot.rs`. ([report](docs/cloud/structures-20261220-0105.md))
 - [ ] Owner: the TASKS line "Tin Carousel (12) … 44.9 … of the 45 thousand" is out of date. It was 42.9k before this step and is 43.7k now. ([report](docs/cloud/structures-20261220-0105.md))
 - [ ] docs lane: add to GAME_DESIGN "Words fade in steps": "A fleeing creature's glow goes out in four flat shares while it shrinks smoothly, a twin's halves a dither apart (`torn_tone`)." ([report](docs/cloud/dither-20261220-0115.md))
