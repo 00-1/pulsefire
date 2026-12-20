@@ -637,6 +637,33 @@ pub struct Profile {
     /// (`grade_near`); the label is written back while the best result is
     /// unchanged (plays may grow), so going back to the newer build finds its grade.
     pub grades: std::collections::BTreeMap<String, (Record, String)>,
+    /// On/off fields a newer build stored above 1 (an FC tier, an assist
+    /// level, a second tutorial pass): row key -> our row as it read at
+    /// load, and each such field's index and stored value. The flag plays
+    /// as set; the stored values are written back while the row reads the
+    /// same (a best's plays may grow), so going back to the newer build
+    /// finds its level instead of a plain 1 or, worse, a 0.
+    pub flags: std::collections::BTreeMap<String, (String, Vec<(usize, String)>)>,
+}
+
+/// An on/off field: 0 is off and 1 is on. A newer build's higher level
+/// also means on (an assist level must never pass as a clean run), and is
+/// kept in `held` with its index. Anything else reads as off, as it always did.
+fn flag(f: &[&str], i: usize, held: &mut Vec<(usize, String)>) -> bool {
+    match f[i].parse::<u32>() {
+        Ok(0) | Err(_) => false,
+        Ok(1) => true,
+        Ok(_) => {
+            held.push((i, f[i].to_string()));
+            true
+        }
+    }
+}
+
+/// True while `now` is the row `ours` was at load, a best's play count aside.
+fn same_row(ours: &str, now: &str) -> bool {
+    let best = now.starts_with("best ");
+    ours.split(' ').count() == now.split(' ').count() && ours.split(' ').zip(now.split(' ')).enumerate().all(|(i, (a, b))| a == b || (best && i == 9))
 }
 
 // Number of fields we write and length of the identifying prefix.
@@ -908,6 +935,41 @@ impl Profile {
     }
 
     pub fn to_text(&self) -> String {
+        let mut s = self.rows();
+        if !self.tails.is_empty() || !self.beyond.is_empty() || !self.flags.is_empty() {
+            let rows = std::mem::take(&mut s);
+            for row in rows.lines() {
+                let fields: Vec<_> = row.split_whitespace().collect();
+                let key = row_key(&fields);
+                match (self.held(&fields), self.flags.get(&key)) {
+                    (Some((k, v)), _) => {
+                        let _ = write!(s, "set {} {v}", k.name());
+                    }
+                    (None, Some((ours, theirs))) if same_row(ours, row) => {
+                        let mut fields = fields;
+                        for (i, v) in theirs {
+                            fields[*i] = v;
+                        }
+                        s.push_str(&fields.join(" "));
+                    }
+                    _ => s.push_str(row),
+                }
+                if let Some(tail) = self.tails.get(&key) {
+                    s.push(' ');
+                    s.push_str(tail);
+                }
+                s.push('\n');
+            }
+        }
+        for l in &self.extra {
+            let _ = writeln!(s, "{l}");
+        }
+        s
+    }
+
+    /// The known rows as this build writes them, before trailing fields,
+    /// held settings and held flags are put back.
+    fn rows(&self) -> String {
         let mut s = String::new();
         let _ = writeln!(s, "pulsefire-profile {PROFILE_VERSION}");
         for k in Key::ALL {
@@ -970,26 +1032,6 @@ impl Profile {
         if self.career != Career::default() || self.tails.contains_key("career") {
             let _ = writeln!(s, "career {} {} {}", self.career.hits, self.career.combo, self.career.secs);
         }
-        if !self.tails.is_empty() || !self.beyond.is_empty() {
-            let rows = std::mem::take(&mut s);
-            for row in rows.lines() {
-                let fields: Vec<_> = row.split_whitespace().collect();
-                match self.held(&fields) {
-                    Some((k, v)) => {
-                        let _ = write!(s, "set {} {v}", k.name());
-                    }
-                    None => s.push_str(row),
-                }
-                if let Some(tail) = self.tails.get(&row_key(&fields)) {
-                    s.push(' ');
-                    s.push_str(tail);
-                }
-                s.push('\n');
-            }
-        }
-        for l in &self.extra {
-            let _ = writeln!(s, "{l}");
-        }
         s
     }
 
@@ -1031,6 +1073,8 @@ impl Profile {
             // False for a duplicate row that changed nothing: its trailing
             // fields must not replace those of the row that stands.
             let mut stands = true;
+            // A newer build's levels in this row's on/off fields.
+            let mut held = Vec::new();
             let err = || ProfileError::Syntax { line: ln };
             let f: Vec<&str> = l.split_whitespace().collect();
             let mut width = layout(f[0]).0;
@@ -1060,10 +1104,10 @@ impl Profile {
                         None => p.extra.push(l.to_string()),
                     }
                 }
-                ["tutorial", v, ..] => p.tutorial_done = *v == "1",
+                ["tutorial", _, ..] => p.tutorial_done = flag(&f, 1, &mut held),
                 // Damaged: as if taught. TUTORIAL has every lesson.
                 ["untaught", v, ..] => p.untaught = v.parse().unwrap_or(0),
-                ["calibrated", v, ..] => p.calibrated = *v == "1",
+                ["calibrated", _, ..] => p.calibrated = flag(&f, 1, &mut held),
                 ["seen", id, ..] => {
                     stands = !p.seen_unlocks.iter().any(|s| s == id);
                     if stands {
@@ -1109,13 +1153,14 @@ impl Profile {
                 ["best", _, diff, _, _, _, _, _, _, _, _, ..]
                 | ["practice" | "tour", _, diff, _, _, _, ..]
                 | ["medal" | "mission", _, diff, _, ..] if Difficulty::from_name(diff).is_none() => p.extra.push(l.to_string()),
-                ["best", id, diff, hash, score, acc, grade, fc, nf, plays, stars, rest @ ..] => {
+                ["best", id, diff, hash, score, acc, grade, _, _, plays, stars, rest @ ..] => {
                     // A pre-assist row can already have extensions. Only
                     // consume a boolean here, preserving the entire suffix.
                     if !matches!(rest.first(), Some(&"0" | &"1")) {
                         width -= 1;
                     }
                     let theirs = (grade_from(grade).is_none() && grade_label(grade)).then_some(*grade);
+                    let (full_combo, no_fail) = (flag(&f, 7, &mut held), flag(&f, 8, &mut held));
                     let r = (|| {
                         let acc_bp = acc.parse::<u32>().ok()?.min(10_000);
                         Some(Record {
@@ -1123,9 +1168,9 @@ impl Profile {
                             chart_hash: u64::from_str_radix(hash, 16).ok()?,
                             score: score.parse().ok()?,
                             acc_bp,
-                            grade: grade_from(grade).or_else(|| theirs.map(|_| grade_near(acc_bp, *fc == "1")))?,
-                            full_combo: *fc == "1",
-                            no_fail: *nf == "1",
+                            grade: grade_from(grade).or_else(|| theirs.map(|_| grade_near(acc_bp, full_combo)))?,
+                            full_combo,
+                            no_fail,
                             plays: plays.parse().ok()?,
                             stars: stars.parse::<u8>().ok()?.min(3),
                             assist: rest.first() == Some(&"1"),
@@ -1155,7 +1200,7 @@ impl Profile {
                         _ => {}
                     }
                 }
-                ["practice", id, diff, bar, acc, fc, rest @ ..] => {
+                ["practice", id, diff, bar, acc, _, rest @ ..] => {
                     let d = Difficulty::from_name(diff).ok_or_else(err)?;
                     let bar: u32 = bar.parse().map_err(|_| err())?;
                     let acc: u32 = acc.parse().map_err(|_| err())?;
@@ -1169,7 +1214,7 @@ impl Profile {
                     let index = p.practice.iter().position(|b| b.song == *id && b.difficulty == d && b.start_bar == bar && b.bars == bars);
                     // A duplicate stands only when it beats the row before it,
                     // and then the loser's fields go with the loser.
-                    stands = p.merge_practice(index, id, d, (bar, bars), acc, *fc == "1") == PracticeUpdate::Improved;
+                    stands = p.merge_practice(index, id, d, (bar, bars), acc, flag(&f, 5, &mut held)) == PracticeUpdate::Improved;
                     if stands {
                         p.tails.remove(&row_key(&f));
                     }
@@ -1191,7 +1236,7 @@ impl Profile {
                         Err(_) => p.extra.push(l.to_string()),
                     }
                 }
-                ["tour", songs, diff, cleared, score, assist, ..] => {
+                ["tour", songs, diff, cleared, score, _, ..] => {
                     // A duplicate stands only when it beats the row before it,
                     // and then the loser's fields go with the loser.
                     stands = p.record_tour(TourBest {
@@ -1199,7 +1244,7 @@ impl Profile {
                         difficulty: Difficulty::from_name(diff).ok_or_else(err)?,
                         cleared: cleared.parse().map_err(|_| err())?,
                         score: score.parse().map_err(|_| err())?,
-                        assist: *assist == "1",
+                        assist: flag(&f, 5, &mut held),
                     });
                     if stands {
                         p.tails.remove(&row_key(&f));
@@ -1208,7 +1253,7 @@ impl Profile {
                 ["drawn", id, ..] => {
                     stands = p.drawn.insert((*id).to_string());
                 }
-                ["daily", day, song, modifier, done, streak, rest @ ..] => {
+                ["daily", day, song, modifier, _, streak, rest @ ..] => {
                     let streak: u32 = streak.parse().map_err(|_| err())?;
                     let best = rest.first().map_or(Ok(streak), |b| b.parse()).map_err(|_| err())?;
                     // Wider than today's bits: a newer modifier must not
@@ -1220,7 +1265,7 @@ impl Profile {
                         song: (*song).to_string(),
                         modifier: known.unwrap_or_default(),
                         unknown_modifier: known.is_none().then_some(bit),
-                        done: *done == "1",
+                        done: flag(&f, 4, &mut held),
                         streak,
                         best: streak.max(best),
                     });
@@ -1238,9 +1283,20 @@ impl Profile {
             // replaces the earlier one: so it does its trailing fields.
             if p.extra.len() == extras {
                 match f[0] {
-                    "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "career" => p.tails.retain(|k, _| k.split(' ').next() != Some(f[0])),
+                    "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "career" => {
+                        p.tails.retain(|k, _| k.split(' ').next() != Some(f[0]));
+                        p.flags.retain(|k, _| k.split(' ').next() != Some(f[0]));
+                    }
                     "set" => drop(p.tails.remove(&row_key(&f))),
                     _ => {}
+                }
+                // Held levels go with the row that stands, like its fields.
+                if stands {
+                    let key = row_key(&f);
+                    p.flags.remove(&key);
+                    if !held.is_empty() {
+                        p.flags.insert(key, (String::new(), held));
+                    }
                 }
             }
             if stands && p.extra.len() == extras && f.len() > width {
@@ -1259,6 +1315,17 @@ impl Profile {
             }
             _ => false,
         });
+        // Each held row as this build writes it now: the levels go back
+        // only while it still reads so.
+        if !p.flags.is_empty() {
+            for row in p.rows().lines() {
+                if let Some(e) = p.flags.get_mut(&row_key(&row.split(' ').collect::<Vec<_>>())) {
+                    e.0 = row.to_string();
+                }
+            }
+            // A row we key differently (a lengthless practice) writes ours.
+            p.flags.retain(|_, e| !e.0.is_empty());
+        }
         Ok(p)
     }
 }
@@ -1872,6 +1939,8 @@ mod fuzz;
 mod disk_fuzz;
 #[cfg(test)]
 mod grades;
+#[cfg(test)]
+mod flags;
 
 #[cfg(test)]
 mod recovery {
