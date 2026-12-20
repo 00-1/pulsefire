@@ -131,6 +131,9 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Before pushing anything that adds notes to a song's drops (everyone, cloud lanes too): run `cargo run --release -p pulsefire-sim -- layers SONG-ID`. It exits 0 even over a limit: look for a line after the table. Moth Parade has 0.2 dB left before its layers cover hits, so anything new there needs something else lowered.
 
 ## From cloud agents
+- [ ] Holders of `sim/src/mix.rs`: add `("slug zip", Sfx::Whoosh, 0.6, Sfx::slug_variant(7))` next to the beam rows in the feedback audibility table. ([report](docs/cloud/gunship-audio-20261220-0227.md))
+- [ ] docs lane, GAME_DESIGN §2 Volleys: "A slug you dodge zips on past from its side, its whistle falling as it goes." ([report](docs/cloud/gunship-audio-20261220-0227.md))
+- [ ] Owner on headset: dodge a slug in Ember Relay and in Undertow. Does it sound like a shot going past, not a wall? The levels are in `slug_zip`, `audio/src/synth/overhead/zip.rs`. ([report](docs/cloud/gunship-audio-20261220-0227.md))
 - [ ] Owner/harvester: close the TASKS line "Redo cloud patch "Shield rock-back follows the song clock…" (lane enemies2)". Its work is already on main in `game/deflect.rs`. ([report](docs/cloud/enemies2-20261220-0245.md))
 - [ ] docs lane: GAME_DESIGN §8 (shell spring): add "A pause holds a knocked shell where it was, and a resume's count-in does not knock it again." ([report](docs/cloud/enemies2-20261220-0245.md))
 - [ ] docs lane: GAME_DESIGN §2 or §8, where Second Wind's creatures are described: "the sheep lean together into the gust that turns the mill's sails, just after each downbeat, and stand still between (`quest/src/enemies/downs.rs`)". ([report](docs/cloud/enemies1-20261220-0227.md))
