@@ -123,6 +123,10 @@ Claim a task by moving it to "In progress" with your name and the time, then pus
 - [ ] Narrower Perfect tick (M-MASTER D3; XS, once lw1's sounds are in): lw7's version is in 6a82088 on `w7-rival` (two lines of `synth.rs` and a sim limit in `mix.rs`). Measure it against the new master before taking it.
 
 ## From cloud agents
+- [ ] lw3 also holds `tools/android_emulator.py` (hitch). This patch adds three functions or constants after `closed_mid_draw`, one call after "controller lost" in `play_debug`, the `LIMIT` line and self-test rows. Harvest with a 3-way merge. ([report](docs/cloud/emulator-20261220-0030.md))
+- [ ] Owner or CI: raise the android-emulator step's 390 s limit to about 400 s, so the script's 383 s limit keeps room for cleanup. ([report](docs/cloud/emulator-20261220-0030.md))
+- [ ] After the first CI run: if "presses do not reach it" or "run paused" fails, look at `Lifecycle::pause` and `frame(foreground)` in `xr_app.rs`. That is a game change. ([report](docs/cloud/emulator-20261220-0030.md))
+- [ ] docs lane: add the §7 MIX sentence above to "Lesson order", item 11. ([report](docs/cloud/tutorial-20261220-0023.md))
 - [ ] docs lane: GAME_DESIGN §7 Menus, after the held-repeat sentences: "After BACK, the first stick push lands on the button that opened the screen just left; A/X with nothing in focus still presses the main button." ([report](docs/cloud/menus-20261220-0030.md))
 - [ ] Owner, or lw8 after its RULES change: decide on finding 1 (score depends on hand order) and finding 2 (shared cell gives a stray). ([report](docs/cloud/core-tests-20261220-0045.md))
 - [ ] Owner, on headset: play Static Bloom on Normal up to its last drop. Do the petals read as opening and closing? ([report](docs/cloud/charts-20261220-0023.md))
