@@ -18,6 +18,7 @@ mod bursts;
 mod ramp;
 mod runs;
 mod twins;
+mod hand_off;
 mod stage;
 mod carousel;
 mod courier;
@@ -2028,6 +2029,7 @@ impl Song {
         // A moment's runs go the way they are written: the rest are aimed
         // without them.
         let (solo, mut notes): (Vec<Note>, Vec<Note>) = notes.into_iter().partition(|n| moment.iter().any(|m| m.tick == n.tick));
+        hand_off::hand_off(&mut notes, &self.tempo, rules.max_jump);
         bursts::steer(&mut notes);
         notes.extend(solo);
         notes.sort_by_key(|n| (n.tick, kind_order(n.kind)));
