@@ -235,7 +235,8 @@ impl Lead {
         self.waiting_for_release = true;
     }
 
-    /// Returns a log line every [`LEAD_PRESSES`] presses.
+    /// Returns a log line every [`LEAD_PRESSES`] presses, once the trigger is
+    /// let go: the caller still has to fire the press, and the log can wait.
     fn sync(&mut self, ours: Sample, runtimes: Sample, value: f32, point: f32) -> Option<String> {
         if self.waiting_for_release {
             self.waiting_for_release = ours.down || runtimes.down;
@@ -257,7 +258,7 @@ impl Lead {
             // A pull that only one of the two called a press.
             (self.ours, self.runtimes) = (None, None);
         }
-        if self.presses < LEAD_PRESSES {
+        if self.presses < LEAD_PRESSES || ours.down || runtimes.down {
             return None;
         }
         let ms = self.sum_ns as f64 / f64::from(self.presses) / 1e6;
@@ -725,6 +726,9 @@ mod tests {
                 lines.extend(r.read(None, [Some(b), None], [Some(analog(v, at)), None], Some(at * MS)).1);
             }
         }
+        assert!(lines.is_empty(), "a line before its press has fired");
+        let up = Sample { down: false, changed: true, last_change_time: 9_000 * MS };
+        lines.extend(r.read(None, [Some(up), None], [Some(analog(0.0, 9_000)), None], Some(9_000 * MS)).1);
         assert_eq!(lines, ["fire point 20%: 30.0 ms before the runtime's, which is at 50% or less"]);
     }
 }

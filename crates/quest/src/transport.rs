@@ -113,17 +113,21 @@ impl LogSlot {
     }
 }
 
+/// Changes of material that may still be queued on the device, with the one
+/// being heard: over Bluetooth a load, a pause and a resume can all be.
+const LOG_SLOTS: usize = 4;
+
 /// Shared between the game thread and the callback.
 pub struct Transport {
     slot: Mutex<Slot>,
     applied: AtomicU32,
-    log: [LogSlot; 2],
+    log: [LogSlot; LOG_SLOTS],
     next_log: AtomicU32,
 }
 
 impl Default for Transport {
     fn default() -> Self {
-        Transport { slot: Mutex::new(Slot::default()), applied: AtomicU32::new(0), log: [LogSlot::new(), LogSlot::new()], next_log: AtomicU32::new(0) }
+        Transport { slot: Mutex::new(Slot::default()), applied: AtomicU32::new(0), log: std::array::from_fn(|_| LogSlot::new()), next_log: AtomicU32::new(0) }
     }
 }
 
@@ -192,14 +196,15 @@ impl Transport {
             .iter()
             .filter_map(LogSlot::read)
             .filter(|o| o.begin <= presented)
-            .max_by_key(|o| o.begin)
+            // A request can arrive on the very frame a preview wrapped.
+            .max_by_key(|o| (o.begin, o.gen))
     }
 
     fn publish(&self, o: Origin) {
-        // Single writer: alternate slots, so the previous record survives
-        // while its tail is still queued on the device.
+        // Single writer: take the slots in turn, so the records before this
+        // one survive while their tails are still queued on the device.
         let i = self.next_log.load(Ordering::Relaxed);
-        self.log[(i % 2) as usize].write(o);
+        self.log[i as usize % LOG_SLOTS].write(o);
         self.next_log.store(i.wrapping_add(1), Ordering::Relaxed);
     }
 }
@@ -443,6 +448,31 @@ mod tests {
         assert_eq!(t.origin_at(1000).unwrap().origin, 0);
         let o = t.origin_at(1100).unwrap();
         assert_eq!((o.gen, o.begin, o.origin), (g2, 1024, 1024 + 480));
+    }
+
+    #[test]
+    fn three_quick_changes_leave_the_one_being_heard_on_record() {
+        let t = Transport::default();
+        let at = |n: u32| Origin { begin: 1_000 * i64::from(n), origin: 0, gen: n };
+        for n in 1..=4 {
+            t.publish(at(n));
+        }
+        for n in 1..=4 {
+            assert_eq!(t.origin_at(1_000 * i64::from(n) + 500), Some(at(n)));
+        }
+    }
+
+    #[test]
+    fn a_request_on_the_frame_of_a_wrap_wins_whichever_slot_it_gets() {
+        for before in 0..LOG_SLOTS as u32 {
+            let t = Transport::default();
+            for n in 0..=before {
+                t.publish(Origin { begin: i64::from(n), origin: 0, gen: 1 });
+            }
+            let begin = i64::from(before);
+            t.publish(Origin { begin, origin: 7, gen: 2 });
+            assert_eq!(t.origin_at(begin).unwrap().gen, 2, "after {before}");
+        }
     }
 
     #[test]
