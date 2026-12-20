@@ -3361,10 +3361,11 @@ mod tests {
     }
 
     #[test]
+    /// DODGE, SLUG, then MIX's walls among its targets (`tutorial/mix_walls.rs`).
     fn the_obstacle_lessons_follow_seated_and_the_obstacles_setting() {
         use pulsefire_audio::synth::Patch;
         use pulsefire_core::obstacle::Kind;
-        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft, Kind::Slug { az: 14, el: 12 }, Kind::Slug { az: -14, el: 12 }]), (0, 0, vec![])] {
+        for (seated, level, want) in [(1, 2, vec![Kind::WallLeft, Kind::WallRight, Kind::WallLeft, Kind::Slug { az: 14, el: 12 }, Kind::Slug { az: -14, el: 12 }, Kind::WallLeft, Kind::WallRight]), (0, 0, vec![])] {
             let mut rig = Rig::new();
             rig.app.fe.profile.settings.set(Key::Seated, seated);
             rig.app.fe.profile.settings.set(Key::Obstacles, level);
@@ -3378,6 +3379,7 @@ mod tests {
                 let Some(r) = rig.app.run.as_ref() else { break };
                 let t = r.tutorial.as_ref().unwrap();
                 assert!(t.results.iter().all(|&ok| ok), "a player who dodges passes: {:?}", t.results);
+                assert_eq!(r.play.score.obstacles_hit, 0, "the bot leans past MIX's walls too");
                 if check_schedule {
                     // Allow one deck callback to pick up the new lesson.
                     let alerts: Vec<_> = rig.host.deck.mixer.events().iter().copied()
@@ -3386,7 +3388,8 @@ mod tests {
                     warned += alerts.len();
                     check_schedule = false;
                 }
-                if last.replace(t.stage_index()) != Some(t.stage_index()) {
+                // The finished MIX still holds its walls: count each attempt once.
+                if last.replace(t.stage_index()) != Some(t.stage_index()) && !t.done() {
                     met.extend(r.play.judge.obstacles().list().iter().map(|o| o.kind));
                     check_schedule = !r.play.pending_obstacles().is_empty();
                 }
