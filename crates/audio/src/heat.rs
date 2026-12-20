@@ -44,7 +44,7 @@ fn notes(song: &Song) -> Vec<LayerNote> {
     // The backbeat's other voice doubles it.
     let (clap, clap_vel) = if spec.snare == Instr::Clap { (Instr::Snare, 0.36) } else { (Instr::Clap, 0.95) };
     // A voice for the arpeggio that the song's lead and its own arps leave free.
-    let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.85) } else { (Instr::Bell, 0.40) };
+    let (arp, arp_vel) = if spec.lead == Instr::Bell { (Instr::Pulse, 0.85) } else { (Instr::Bell, 0.36) };
     let up = spec.lead_root() - spec.root;
 
     // The added hats change sides every other place they can have.
@@ -89,7 +89,7 @@ fn notes(song: &Song) -> Vec<LayerNote> {
     for e in song.lead_notes().into_values().filter(|e| hot(e.section) && e.vel > TUNE_VEL) {
         // An octave up, where it is heard, or down where that would be shrill.
         let up = e.sounding() + 12 + song.key_lift_at(e.tick) <= TOP;
-        push(3, e.tick, e.instr, if up { e.sounding() + 12 } else { e.sounding() - 12 }, e.vel * if up { 0.36 } else { 0.55 }, e.len, 0.0);
+        push(3, e.tick, e.instr, if up { e.sounding() + 12 } else { e.sounding() - 12 }, e.vel * if up { 0.32 } else { 0.55 }, e.len, 0.0);
     }
     let climb = song.last_drop_tick().unwrap_or(u64::MAX);
     for n in out.iter_mut().filter(|n| n.tick >= climb && n.note != 0) {
