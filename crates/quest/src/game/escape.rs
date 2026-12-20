@@ -6,6 +6,11 @@
 //! where it was. Burst mites, splitter shards, an armoured one with plates still to come
 //! and mines do not flee; nothing comes at the player. Drawing only: the judge
 //! and the score do not change, and Reduce Motion leaves it out.
+//!
+//! Its glow goes out in the flat shares of `torn_tone` (docs/LOOK.md), not
+//! smoothly: one fleeing to its right steps a dither ahead of one fleeing to
+//! its left, so a twin's two halves show two neighbouring tones while it
+//! still shrinks smoothly.
 
 use super::*;
 
@@ -58,7 +63,15 @@ impl Fleeing {
         // Shrinks from the start: it must not hide the next target.
         let k = age / FLEE_SECS;
         let size = self.from.size * (1.0 - k) * (1.0 - 0.4 * k);
-        Some(Stance { pos, face, size, glow: self.from.glow * (1.0 - k), beat: Some(self.beat + f64::from(age) * FLAP), ..self.from })
+        Some(Stance { pos, face, size, glow: self.from.glow * self.glow_share(k), beat: Some(self.beat + f64::from(age) * FLAP), ..self.from })
+    }
+}
+
+impl Fleeing {
+    /// Share of its glow left at `k` of its flight: a flat share of
+    /// `torn_tone`, the right-fleeing side stepping early.
+    fn glow_share(&self, k: f32) -> f32 {
+        crate::torn_tone::glow(usize::from(self.side > 0.0), k)
     }
 }
 
@@ -256,6 +269,58 @@ mod tests {
             f += 480;
         }
         assert!(fled.is_some_and(|f| f < next.frame + i64::from(RATE) / 20), "both were in sight together");
+    }
+
+    /// The glow of a fleeing creature goes out in the flat shares of
+    /// `torn_tone`, as drawn, while its size still shrinks smoothly: each
+    /// share once and in order, never brighter, never more than 0.19 of a
+    /// share off the old fade, and a twin's halves a dither apart.
+    #[test]
+    fn its_glow_goes_out_in_dithered_tone_steps_while_it_shrinks_smoothly() {
+        let mut twin = chart("twin 960 1 - b2,e2\n");
+        expire(&mut twin, 3.0);
+        assert_eq!(twin.fleeing.len(), 2);
+        let (mut split, mut sizes) = (0, 0);
+        let mut seen = [Vec::new(), Vec::new()];
+        let mut last_size = [f32::MAX; 2];
+        for ms in 0..400 {
+            let t = 3.0 + f64::from(ms) / 1000.0;
+            let mut s = Scene::default();
+            fleeing_scene(&twin.fleeing, t, &mut s);
+            let drawn = bodies(&s);
+            assert_eq!(drawn.len(), 2, "both halves at {ms} ms");
+            let k = ms as f32 / 1000.0 / FLEE_SECS;
+            let mut shares = [0.0; 2];
+            for f in &twin.fleeing {
+                let st = f.at(t).unwrap();
+                let share = st.glow / f.from.glow;
+                let tones = share * crate::torn_tone::STEPS;
+                assert!((tones - tones.round()).abs() < 1e-4, "{share} is a flat share");
+                assert!((share - (1.0 - k)).abs() <= 0.19 + 1e-4, "{share} near the old fade at {k}");
+                assert!(drawn.iter().any(|b| b.color[3] == st.glow), "drawn at its stepped glow");
+                let side = usize::from(f.side > 0.0);
+                shares[side] = share;
+                if st.size < last_size[side] {
+                    sizes += 1;
+                }
+                last_size[side] = st.size;
+                let v = &mut seen[side];
+                assert!(v.last().is_none_or(|&l| share <= l), "it never brightens");
+                if v.last() != Some(&share) {
+                    v.push(share);
+                }
+            }
+            assert!(shares[1] <= shares[0], "the right-fleeing half steps first");
+            assert!((shares[0] - shares[1]).abs() <= 0.25 + 1e-6, "never more than one tone apart");
+            if shares[0] != shares[1] {
+                split += 1;
+            }
+        }
+        for v in &seen {
+            assert_eq!(v[..4], [1.0, 0.75, 0.5, 0.25], "each share once, in order");
+        }
+        assert!(split > 100, "two tones side by side for {split} ms");
+        assert!(sizes > 700, "the size still shrinks every frame ({sizes})");
     }
 
     #[test]
