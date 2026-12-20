@@ -27,6 +27,8 @@ pub(super) struct Turn {
 const SHADOW: f32 = 0.3;
 /// Highest note the tune leaps to: bells above it are shrill on the headset.
 const TOP: u8 = 93;
+/// The furthest a key climbs. Whether a tune leaps must not depend on its own.
+const MOST_LIFT: u8 = 2;
 
 impl Turn {
     pub fn level(self) -> f32 {
@@ -44,7 +46,7 @@ pub(super) fn turn(spec: &SongSpec, sec: Section, bar: u32, drop: (u32, u32)) ->
     let (phrase, q) = (bar / 4, bar % 4);
     // Half of the phrase an octave over the other half.
     let leap = |late: bool| {
-        let top = spec.scale.note(spec.lead_root(), spec.style.hook.span().1) + spec.key_lift + 12;
+        let top = spec.scale.note(spec.lead_root(), spec.style.hook.span().1) + 12 + MOST_LIFT;
         let up = (q >= 2) == late;
         Turn { octave: if top <= TOP { i8::from(up) } else { -i8::from(!up) }, ..plain }
     };
@@ -238,6 +240,7 @@ mod tests {
             let song = Song::generate(spec);
             let extras = song.extras();
             let sung: Vec<_> = extras.iter().filter(|e| e.section == Outro && e.instr == spec.lead).collect();
+            assert!(spec.key_lift <= MOST_LIFT, "{}", spec.id);
             assert!(sung.len() >= 5, "{}: {}", spec.id, sung.len());
             let last = sung.last().unwrap();
             assert_eq!((last.tick, last.note), (u64::from(song.bars) * BAR, spec.lead_root()), "{}", spec.id);

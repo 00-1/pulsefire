@@ -1685,9 +1685,11 @@ impl Song {
         };
         let mut stage = stage::Stage::default();
         let extras = self.extras();
-        let mut out: Vec<FrameEvent> = self.events
-            .iter()
-            .chain(&extras)
+        // In the order they are played, for the voices that change sides.
+        let mut played: Vec<&SeqEvent> = self.events.iter().chain(&extras).collect();
+        played.sort_by_key(|e| e.tick);
+        let mut out: Vec<FrameEvent> = played
+            .into_iter()
             .map(|e| {
                 let chord = self.bar_chords.get((e.tick / BAR) as usize);
                 let pan = stage.pan(e.instr, chord.and_then(|c| c.iter().position(|n| n % 12 == e.note % 12)));
@@ -3001,7 +3003,7 @@ mod tests {
             let compiled = song.compile(48_000);
             assert!(compiled.windows(2).all(|w| w[0].frame <= w[1].frame), "{}: out of order", spec.id);
             let rolls = song.build_rolls();
-            assert_eq!(compiled.len(), song.events.len() + rolls.len());
+            assert_eq!(compiled.len(), song.events.len() + rolls.len() + song.extras().len());
             let pads = |t: u64| {
                 let at = song.tempo.tick_to_frame(t, 48_000);
                 compiled.iter().find(|e| e.frame == at && e.patch == Patch::Instr(Instr::Pad)).map(|e| e.var)

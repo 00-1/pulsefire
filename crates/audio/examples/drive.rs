@@ -27,7 +27,7 @@ fn bands(song: &Song, (from, to): (u64, u64), heat: u8) -> [f64; 2] {
     let mut sum = [0.0f64; 2];
     for f in pcm.chunks_exact(2) {
         let x = f64::from(f[0] + f[1]) / 2.0;
-        let mut step = |v: &mut [f64; 2], hz: f64| {
+        let step = |v: &mut [f64; 2], hz: f64| {
             v[0] += k(hz) * (x - v[0]);
             v[1] += k(hz) * (v[0] - v[1]);
             v[1]
