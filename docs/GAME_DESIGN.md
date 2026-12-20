@@ -183,9 +183,9 @@ Pips, splitter shards and extra armour hits apply half the listed note change. A
 
 **Fail.** At 0 health the music low-pass sweeps down over 1.5 s, the targets dissolve and the results screen shows F.
 
-**No-Fail** is a song-select modifier. Health is shown but clamped at 1. The score is saved with a "NF" badge and earns at most 1 star (a clear). Practice tempo (§10) saves no score.
+**No-Fail** is a song-select modifier. Health is shown but clamped at 1. The score is saved with a "NF" badge and earns at most 1 star (a clear). A No-Fail run that hits under a quarter of the targets earns none and is not cheered: otherwise an idle headset could unlock every song. The advice after it is the one for a failed run. Practice tempo (§10) saves no score.
 
-**The first song cannot throw a player out.** Until a new player has cleared a song, an Easy run that reaches 0 health becomes a No-Fail run there and plays on (`FrontEnd::spares`). It is saved as NF. A run that never gets to 0 counts in full.
+**The first song cannot throw a player out.** Until a new player has earned a star, an Easy run that reaches 0 health becomes a No-Fail run there and plays on (`FrontEnd::spares`). It is saved as NF. A run that never gets to 0 counts in full.
 
 **Who gets through,** by simulated players with five runs of every song (`cargo run --release -p pulsefire-sim -- clears`, 20 Dec, before charter release R3):
 

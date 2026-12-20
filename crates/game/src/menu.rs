@@ -2081,7 +2081,7 @@ impl FrontEnd {
             }
             // After a clear A/X leads on, so a player who only ever presses
             // the green button still meets something new.
-            let (on, songs) = if step.is_some() && (s.tutorial || r.cleared()) { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
+            let (on, songs) = if step.is_some() && (s.tutorial || r.won()) { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
             buttons.extend(step.as_ref().map(|(icon, text)| (Act::NextStep, *icon, text.as_str(), on)));
             buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", songs));
             // With all five, the two best-known icons go without their words.

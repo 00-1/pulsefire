@@ -1874,7 +1874,7 @@ impl App {
                         let _ = write!(lab.text, "{}.{}%{fc}", bp / 100, bp % 100 / 10);
                         // Gold when the pass set a new practice best.
                         let colour = if l.last_best { gui::GOLD } else { gui::TEXT };
-                        (lab.y, lab.px, lab.colour) = (-0.16 * k, 0.016 * k, colour);
+                        (lab.y, lab.px, lab.colour) = (-0.19 * k, 0.016 * k, colour);
                         gui::text_quads(&pose, lab, 0.0, &mut self.quads);
                     }
                     for q in &self.quads {
@@ -3711,7 +3711,8 @@ mod tests {
 
     /// A newcomer's first Easy song cannot throw them out: where health
     /// runs out it becomes No-Fail, saves as such and watches back the
-    /// same. Every later song can be failed.
+    /// same. One that No-Fail carried without a hit earns no star and leaves
+    /// them a newcomer. After a star every song can be failed.
     #[test]
     fn a_first_song_played_badly_goes_on_to_its_end_once() {
         use pulsefire_game::Act;
@@ -3719,9 +3720,14 @@ mod tests {
         rig.app.wait_for_songs();
         rig.app.fe.set_guided(true);
         rig.press(Act::Play);
-        for first in [true, false] {
-            if !first {
+        for (n, first) in [true, true, false].into_iter().enumerate() {
+            if n > 0 {
                 rig.press(Act::ToSongSelect);
+            }
+            if !first {
+                let star = "pulsefire-profile 1\nbest ember-relay easy 7 900 7000 C 1 0 1 1\n";
+                let star = Profile::parse(star).unwrap().record("ember-relay", Difficulty::Easy).copied().unwrap();
+                rig.app.fe.profile.insert("ember-relay", star);
             }
             rig.press(Act::Diff(Difficulty::Easy));
             rig.press(Act::Start);
@@ -3740,7 +3746,8 @@ mod tests {
             }
             assert_eq!(rig.app.screen(), Screen::Results);
             let (r, _) = rig.app.fe.result().expect("results");
-            assert_eq!((spent, r.no_fail, r.cleared()), (first, first, first));
+            assert_eq!((spent, r.no_fail, r.cleared(), r.won()), (first, first, first, false));
+            assert_eq!(rig.app.fe.profile.total_stars(), u32::from(!first), "nothing was hit");
         }
     }
 

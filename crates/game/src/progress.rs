@@ -131,6 +131,10 @@ const WEAK_BELOW_BP: u32 = 9_500;
 /// Fewer judged parts say nothing about a section.
 const WEAK_MIN_JUDGED: u32 = 4;
 
+/// A No-Fail run that hits less than this share of the targets is
+/// [`RunResult::carried`]. Low, as No-Fail is there for players who miss a lot.
+const CARRIED_BELOW_PCT: u64 = 25;
+
 impl RunResult {
     /// The section with the lowest accuracy, if one needs practice.
     pub fn weakest_section(&self) -> Option<usize> {
@@ -167,6 +171,22 @@ impl RunResult {
     pub fn cleared(&self) -> bool {
         self.grade != Grade::F
     }
+    /// No-Fail alone carried it to the end: the song went by with hardly a
+    /// target hit. It earns no star and no cheer, or a headset left on the
+    /// table would open the whole setlist.
+    pub fn carried(&self) -> bool {
+        let [perfect, great, good, miss, ..] = self.counts;
+        let hits = perfect + great + good;
+        self.no_fail && 100 * u64::from(hits) < CARRIED_BELOW_PCT * u64::from(hits + miss)
+    }
+    /// A clear the player had a hand in.
+    pub fn won(&self) -> bool {
+        self.cleared() && !self.carried()
+    }
+    /// Stars it earns at full tempo.
+    pub fn stars(&self) -> u8 {
+        if self.won() { stars_for(self.grade, self.flagged()) } else { 0 }
+    }
     /// No-Fail or aim assist: at most one star, no FC, never opens Expert
     /// or replaces a plain record.
     pub fn flagged(&self) -> bool {
@@ -198,7 +218,7 @@ pub fn histogram(errors: &[i32], rate: u32) -> [u16; HIST_BINS] {
 }
 
 /// 1 for a clear, 2 for A, 3 for S or S+. No-Fail earns at most 1.
-pub fn stars_for(grade: Grade, no_fail: bool) -> u8 {
+fn stars_for(grade: Grade, no_fail: bool) -> u8 {
     let s = match grade {
         Grade::F => 0,
         Grade::D | Grade::C | Grade::B => 1,
@@ -342,7 +362,7 @@ pub fn record_result(p: &mut Profile, songs: &[SongInfo], r: &RunResult) -> Prog
     let before_fc = song_fc(p, song.id);
     let before_medal_tracer = tracer_unlocked(p, TRACER_MEDAL);
     let before_medal_blaster = blaster_unlocked(p, BLASTER_MEDAL);
-    let stars = stars_for(r.grade, r.flagged());
+    let stars = r.stars();
     let fresh = Record {
         difficulty: r.difficulty,
         chart_hash: r.chart_hash,

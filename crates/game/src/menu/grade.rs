@@ -3,7 +3,6 @@
 //! and the news comes last. Reduce Motion shows everything at once.
 
 use super::{Act, Command, FrontEnd, Key};
-use crate::progress;
 use crate::ui::Layout;
 
 /// The grade's slam lasts this long and ends on the landing beat.
@@ -131,7 +130,7 @@ impl FrontEnd {
         let Some((r, _)) = &self.result else { return };
         let tutorial = self.songs[r.song].tutorial;
         let scored = !tutorial && r.speed_pct == 100 && !self.estimated_run;
-        let stars = if scored && r.cleared() { progress::stars_for(r.grade, r.flagged()) } else { 0 };
+        let stars = if scored { r.stars() } else { 0 };
         self.grade = Animation { landing: Landing::Waiting(self.t), opened: self.t, beat: None, stars, cues: r.cleared(), quarters: u8::MAX, sounded: 0, sky: None, panel: None };
         self.set_tally_panel(true);
     }

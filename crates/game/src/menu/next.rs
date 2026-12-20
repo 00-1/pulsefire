@@ -62,7 +62,7 @@ impl FrontEnd {
         }
         let at = level(r.difficulty);
         let speed = PRACTICE_SPEEDS.iter().position(|&p| p == r.speed_pct)?;
-        if !r.cleared() {
+        if !r.won() {
             if r.modifier == Modifier::OneLife {
                 return None;
             }
@@ -191,7 +191,7 @@ impl FrontEnd {
         let d = r.difficulty;
         let rating = |i| self.rating(i, d, r.modifier);
         let here = rating(r.song)?;
-        let stars = progress::stars_for(r.grade, r.flagged());
+        let stars = r.stars();
         // A strong ranked clear can stretch one LV. Keep safety settings
         // and lighter clears on familiar ground.
         let chase_stars = matches!(r.modifier, Modifier::None | Modifier::OneHand);
@@ -310,7 +310,7 @@ impl FrontEnd {
         let Some(here) = self.rating(r.song, r.difficulty, r.modifier).filter(|_| !self.estimated_run) else {
             return songs.next();
         };
-        let ceiling = here.saturating_add(u8::from(progress::stars_for(r.grade, r.flagged()) >= 2));
+        let ceiling = here.saturating_add(u8::from(r.stars() >= 2));
         // Unplayed songs can't have Expert unlocked. Rate the actual preview.
         let target = r.difficulty.min(Difficulty::Hard);
         songs.min_by_key(|&i| match self.rating(i, target, r.modifier) {

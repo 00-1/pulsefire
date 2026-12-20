@@ -2,7 +2,7 @@
 
 use super::{diff_label, grade::Shown, modifier_look, records, speed_label, Act, FrontEnd, Pct, GRADE_X, RESULTS_COL_X};
 use crate::icon::Icon;
-use crate::progress::{self, Progress, RunResult};
+use crate::progress::{Progress, RunResult};
 use crate::ui::{self, Align, Label, Layout, Quad, Rect, ShortText};
 use pulsefire_core::modifier::Modifier;
 
@@ -142,7 +142,7 @@ impl FrontEnd {
         if self.estimated_run || r.speed_pct != 100 || self.songs[r.song].tutorial || !r.cleared() {
             return [None, None, None];
         }
-        let stars = progress::stars_for(r.grade, r.flagged());
+        let stars = r.stars();
         [0u8, 1, 2].map(|i| {
             // Pops about its middle.
             let size = shown.stars[usize::from(i)].filter(|_| i < stars);
@@ -177,8 +177,9 @@ impl FrontEnd {
         } else if r.full_combo {
             badges.push("FULL COMBO");
         }
-        // Further than before is still a fail, and no moment to cheer.
-        if prog.new_best && r.cleared() {
+        // Further than before is still a fail, and no moment to cheer. Nor is
+        // a song that No-Fail played alone.
+        if prog.new_best && r.won() {
             badges.push("NEW BEST!");
         }
         let badges = badges.join("  ");
@@ -214,6 +215,33 @@ mod tests {
             d.frame(MenuInput::default());
             assert!(d.fe.result().unwrap().1.new_best, "{grade:?}: a first try is kept as the best");
             assert_eq!(d.fe.results_layout().labels.iter().any(|l| l.text.contains("NEW BEST")), cheered, "{grade:?}");
+        }
+    }
+
+    /// A headset on the table clears any song on No-Fail: nothing to cheer,
+    /// nothing to unlock, and the same advice as after a fail.
+    #[test]
+    fn a_run_that_no_fail_carried_earns_and_cheers_nothing() {
+        use crate::menu::{tests::Driver, MenuInput};
+        use pulsefire_core::score::Grade;
+        // Hits, misses, No-Fail, and whether it counts as the player's.
+        for (hits, misses, no_fail, won) in [(0, 139, true, false), (24, 76, true, false), (25, 75, true, true), (0, 0, true, true), (24, 76, false, true)] {
+            let mut d = Driver::new();
+            let mut r = run(1, Difficulty::Easy, Grade::D, 400, no_fail);
+            r.counts = [0, 0, hits, misses, 0, 0];
+            d.fe.song_finished(r.clone(), &mut Vec::new());
+            // Until the count knows when the stars pop.
+            for _ in 0..90 {
+                d.frame(MenuInput::default());
+            }
+            let tag = format!("{hits} of {} hit, No-Fail {no_fail}", hits + misses);
+            let stars = u32::from(won);
+            assert_eq!((r.won(), u32::from(r.stars()), d.fe.profile.total_stars()), (won, stars, stars), "{tag}");
+            assert_eq!(d.fe.star_ages()[0].is_some(), won, "{tag}: fireworks");
+            let front = d.fe.results_layout();
+            assert_eq!(front.labels.iter().any(|l| l.text.contains("NEW BEST")), won, "{tag}");
+            assert_eq!(d.fe.spares(Difficulty::Easy), d.fe.guided && !won, "{tag}: the first song is still to come");
+            assert_eq!(d.fe.profile.record("glasswork", Difficulty::Easy).map(|b| b.plays), Some(1), "{tag}: kept as played");
         }
     }
 

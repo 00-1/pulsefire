@@ -44,7 +44,7 @@ impl FrontEnd {
     /// No song cleared yet: the title leaves out TOUR, DAILY, RECORDS and
     /// REWARDS until one is.
     pub(super) fn early(&self) -> bool {
-        self.guided && self.profile.tours.is_empty() && !self.profile.records.iter().any(|(_, r)| r.grade != Grade::F || r.stars > 0)
+        self.guided && self.profile.tours.is_empty() && !self.profile.records.iter().any(|(_, r)| r.stars > 0)
     }
 
     /// Host: health running out does not end this song. Until a first song
