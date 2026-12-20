@@ -1,7 +1,8 @@
 //! Each song's signature moment (GAME_DESIGN §5): the two bars before its last
 //! drop, written by hand. The lead plays every shot while the band steps back,
 //! so the player's shots are the solo. Hard and Expert play all of it, Normal
-//! its notes on the beats, Easy one shot every two beats or more as plain taps.
+//! its shots on the beats (a run's pips as taps where they are), Easy one
+//! shot every two beats or more as plain taps.
 
 use super::{BAR, BEAT, HOLD_TICK, S16};
 use pulsefire_core::chart::{Difficulty, Note, NoteKind, Shape, MAX_PATH};
@@ -153,7 +154,7 @@ impl Moment {
             let kind = if normal { NoteKind::Any } else { c.kind };
             let shape = match c.act {
                 Act::Twin(col2, row2) => Shape::Twin { col2, row2 },
-                Act::Burst(n, step, dir) if !normal => Shape::Burst { n, step: u64::from(step) * S16, dir },
+                Act::Burst(n, step, dir) => Shape::Burst { n, step: u64::from(step) * S16, dir },
                 Act::Hold(len, way) => {
                     let mut path = [(0.0, 0.0); MAX_PATH];
                     path[0] = (f32::from(c.col), c.row);
@@ -164,8 +165,30 @@ impl Moment {
             };
             Note { shape, ..Note::tap(0, t0 + u64::from(c.at) * S16, kind, c.col, c.row) }
         };
-        self.cues.iter().filter(wanted).map(note).collect()
+        // Normal shoots a run's pips one by one.
+        let run = |c: &&Cue| normal && matches!(c.act, Act::Burst(..));
+        let mut notes: Vec<Note> = self.cues.iter().filter(|c| wanted(c) && !run(c)).map(note).collect();
+        if normal {
+            notes.extend(self.cues.iter().filter(run).flat_map(|c| on_the_beats(c, t0)));
+            notes.sort_by_key(|n| n.tick);
+        }
+        notes
     }
+}
+
+/// Normal's taps for a run: each of its pips on a beat, where the pip is,
+/// so a petal, a climb or a passing layer keeps its way without the 16ths.
+fn on_the_beats(c: &Cue, t0: u64) -> impl Iterator<Item = Note> + '_ {
+    let (more, step, (dc, dr)) = match c.act {
+        Act::Burst(more, step, way) => (more, step, way),
+        _ => (0, 0, (0.0, 0.0)),
+    };
+    (0..=more).filter(move |k| (c.at + k * step) % 4 == 0).map(move |k| {
+        let k_ = f32::from(k);
+        let col = (f32::from(c.col) + k_ * dc).round().clamp(0.0, 6.0) as u8;
+        let row = ((c.row + k_ * dr) * 2.0).round() / 2.0;
+        Note::tap(0, t0 + u64::from(c.at + k * step) * S16, NoteKind::Any, col, row.clamp(1.0, 4.0))
+    })
 }
 
 /// 16ths from one of Easy's taps to the next at the least: two beats.
@@ -304,5 +327,24 @@ mod tests {
         assert_eq!(taps(LONG), [(0, 2, 1.5), (8, 4, 3.0)]);
         let bloom = taps(STATIC_BLOOM);
         assert_eq!(bloom, [(0, 2, 2.5), (8, 4, 2.5), (16, 3, 3.0), (24, 3, 2.0)]);
+    }
+
+    /// Normal shoots a run's pips that fall on beats, each where it is, so
+    /// Static Bloom's petals open instead of four taps on the centre.
+    #[test]
+    fn normal_follows_a_run_on_the_beats() {
+        let taps = |m: Moment| m.notes(0, Difficulty::Normal).iter().map(|n| (n.tick / S16, n.col, n.row, n.shape)).collect::<Vec<_>>();
+        let plain = |v: Vec<(u64, u8, f32, Shape)>| v.into_iter().map(|(t, c, r, s)| (s == Shape::Tap).then_some((t, c, r))).collect::<Option<Vec<_>>>();
+        let bloom = plain(taps(STATIC_BLOOM)).expect("plain taps");
+        assert_eq!(bloom, [(0, 3, 2.5), (4, 2, 2.5), (8, 3, 2.5), (12, 4, 2.5), (16, 3, 2.5), (20, 3, 3.5), (24, 3, 2.5), (28, 3, 1.5)]);
+        // The near layer runs low to the right, the far one high to the left.
+        let parallax = plain(taps(PARALLAX_ENGINE)).expect("plain taps");
+        assert_eq!(parallax, [(0, 1, 1.0), (4, 2, 1.0), (8, 3, 1.0), (12, 5, 3.0), (16, 5, 4.0), (20, 4, 4.0), (24, 3, 4.0), (28, 1, 2.0)]);
+        // Undertow's swell rises after its beam.
+        let swell: Vec<_> = taps(UNDERTOW).into_iter().filter(|t| t.0 >= 20).map(|t| (t.0, t.1, t.2)).collect();
+        assert_eq!(swell, [(20, 4, 1.0), (24, 4, 2.0), (28, 4, 3.0)]);
+        // Holds and twins stay what they are.
+        assert!(matches!(taps(UNDERTOW)[0].3, Shape::Hold { .. }));
+        assert!(taps(EMBER_RELAY).iter().all(|t| matches!(t.3, Shape::Twin { .. })));
     }
 }
