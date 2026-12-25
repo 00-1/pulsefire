@@ -58,6 +58,7 @@ impl Costs {
 fn round() -> Vec<(&'static str, u64)> {
     let mut c = Costs::default();
     let mut d = Driver::new(profile());
+    d.host.day = 0; // No weekly pick: TOUR opens on the first page.
     d.app.fe.set_players(0, std::array::from_fn(|_| profile()));
     d.idle(S);
     c.press(&mut d, "switch player: page", Act::Players, 5);

@@ -150,7 +150,7 @@ def launch():
 
 def close_task(headset, *, wait_hidden=False, hide=True):
     """As if closed from the system menu. Normally race the last draw.
-    For the isolated driver stalls first confirm a hidden frame has ended.
+    For isolated shutdown faults first confirm a hidden frame has ended.
     Without `hide` the game is still in sight and drawing when it goes."""
     if hide:
         headset.say("hide")
@@ -562,6 +562,11 @@ def self_test():
         sh.assert_called_with("am stack remove 42")
         close_task(headset)
         headset.say.assert_called_once_with("hide")
+        headset.stats.side_effect = [{"counts": {"frames": n}} for n in (7, 8, 9)]
+        with patch(__name__ + ".time.sleep") as sleep:
+            assert close_task(headset, wait_hidden=True)
+            sleep.assert_called_once_with(0.05)
+        assert headset.stats.call_count == 3
     rows = ("  ResumedActivity: ActivityRecord{1 u0 uk.home.pulsefire/android.app.NativeActivity t5}\n"
             "  topResumedActivity=ActivityRecord{2f u0 com.android.settings/.panel.SettingsPanelActivity t6}")
     assert top_activity(rows) == "com.android.settings/.panel.SettingsPanelActivity"
@@ -896,7 +901,9 @@ def play_debug(apk, out, log):
     # A runtime that never ends the session must not hang the app.
     headset.say("deaf")
     log.mark()
-    if close_task(headset):
+    # Isolate the missing STOPPING event from a slow last draw. Android's
+    # task-removal deadline includes both. closed_mid_draw races the draw.
+    if close_task(headset, wait_hidden=True):
         check_exit(log, out, silent=True)
     try:
         for fault in ("audio-open", "audio-close"):

@@ -479,6 +479,16 @@ unsafe extern "system" fn end_frame(_: sys::Session, info: *const sys::FrameEndI
         return R::ERROR_CALL_ORDER_INVALID;
     }
     s.frame = FrameStep::Idle;
+    // The silent-exit check waits for a hidden frame before removing the
+    // task. An empty frame alone leaves earlier draws queued on SwiftShader.
+    // Drain on the submitting thread before stats can report this frame.
+    if s.deaf && s.hidden && (*info).layer_count == 0 {
+        if let Some(gpu) = &s.gpu {
+            if gpu.device.queue_wait_idle(gpu.queue).is_err() {
+                return R::ERROR_RUNTIME_FAILURE;
+            }
+        }
+    }
     s.count("frames");
     if (*info).display_time.as_nanos() != s.display {
         s.wrong("end frame with another frame's display time");

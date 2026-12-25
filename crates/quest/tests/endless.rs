@@ -139,6 +139,7 @@ fn the_ramp_lets_a_steady_player_reach_expert_and_then_ends() {
             }
         }
         let mut d = Driver::new(profile);
+        d.host.day = 0; // No weekly pick: TOUR opens on the first page.
         d.silence();
         // The moment of the press picks the songs.
         d.idle(10 + seed as usize);
