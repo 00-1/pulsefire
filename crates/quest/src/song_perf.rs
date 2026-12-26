@@ -17,8 +17,8 @@
 //! is sampled once a second during live play and goes on the end of the
 //! line, so the game's `late` count can be set beside the compositor's.
 //! Whether that counter is a running total or a count per second is not
-//! known before a headset session, so both readings are kept: `rise` (last
-//! sample minus first, right for a running total) and `sum` (right for a
+//! known before a headset session, so both readings are kept: `rise` (gains
+//! between live samples of a running total) and `sum` (right for a
 //! count per second).
 //!
 //! Allocation-free per frame: the histograms are boxed once; only the
@@ -145,8 +145,8 @@ pub struct SongPerf {
 #[derive(Clone, Copy, Default)]
 struct Comp {
     samples: u32,
-    first: u64,
-    last: u64,
+    last: Option<u64>,
+    rise: u64,
     sum: u64,
 }
 
@@ -195,6 +195,15 @@ impl SongPerf {
     /// A frame that is not live play (pause, ending, a display gap).
     pub fn gap(&mut self) {
         self.last_display = None;
+        self.comp.last = None;
+    }
+
+    /// On the first frame and after a gap, baseline a cumulative counter
+    /// without adding an extra reading to the once-a-second sum.
+    pub fn comp_start(&mut self, read: impl FnOnce() -> Option<u64>) {
+        if self.run.is_some() && self.last_display.is_none() {
+            self.comp.last = read();
+        }
     }
 
     /// GPU time of a frame's command buffer, read back later: `drawn_in` is
@@ -215,11 +224,10 @@ impl SongPerf {
             return;
         }
         let c = &mut self.comp;
-        if c.samples == 0 {
-            c.first = count;
+        if let Some(last) = c.last.replace(count) {
+            c.rise = c.rise.saturating_add(count.saturating_sub(last));
         }
         c.samples += 1;
-        c.last = count;
         c.sum = c.sum.saturating_add(count);
     }
 
@@ -236,7 +244,7 @@ impl SongPerf {
         };
         let c = &self.comp;
         let comp = if c.samples > 0 {
-            format!(" | comp dropped samples {} rise {} sum {}", c.samples, c.last.saturating_sub(c.first), c.sum)
+            format!(" | comp dropped samples {} rise {} sum {}", c.samples, c.rise, c.sum)
         } else {
             String::new()
         };
@@ -349,6 +357,23 @@ mod tests {
         assert!((h.worst_1pct() - want).abs() < 1e-3, "{}", h.worst_1pct());
         h.clear();
         assert_eq!(h.over_ns, 0);
+    }
+
+    #[test]
+    fn compositor_counts_the_first_second_and_skips_pauses_and_resets() {
+        let mut p = SongPerf::default();
+        p.follow(key(1));
+        p.comp_start(|| Some(20));
+        p.frame(0, P90, 1_000_000);
+        p.comp_start(|| panic!("already playing"));
+        p.comp_dropped(23, key(1));
+        p.gap();
+        p.comp_start(|| Some(50));
+        p.frame(100 * P90, P90, 1_000_000);
+        for n in [52, 1, 2] {
+            p.comp_dropped(n, key(1));
+        }
+        assert!(p.follow(None).unwrap().ends_with("samples 4 rise 6 sum 78"));
     }
 
     #[test]

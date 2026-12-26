@@ -300,16 +300,13 @@ pub struct Played {
 }
 
 /// Each biome's song played through on Expert with obstacles, every target
-/// but the mines shot dead on its beat. One thread a biome.
+/// but the mines shot dead on its beat. Share the work as at launch.
 pub fn songs() -> Vec<Played> {
     let meshes = MeshSet::build();
     let boxes = ride_cull::bounds(&meshes);
     let blocks = ride_cull::blocks(&meshes);
     let (meshes, boxes, blocks) = (&meshes, &boxes[..], &blocks[..]);
-    std::thread::scope(|s| {
-        let runs: Vec<_> = (0..THEMES).map(|theme| s.spawn(move || play_song(theme, meshes, boxes, blocks))).collect();
-        runs.into_iter().map(|r| r.join().expect("a song measured")).collect()
-    })
+    crate::spread::map(THEMES, |theme| play_song(theme, meshes, boxes, blocks))
 }
 
 fn play_song(theme: usize, meshes: &MeshSet, boxes: &[ride_cull::Bounds], blocks: &[ride_cull::Partition]) -> Played {
@@ -357,6 +354,9 @@ fn play_song(theme: usize, meshes: &MeshSet, boxes: &[ride_cull::Bounds], blocks
             (worst.draws, worst.triangles) = (draws, triangles);
         }
     }
+    // A shortened play loop can hit every shot it takes and skip the finale.
+    let expected = play.judge.targets().iter().filter(|t| t.kind != NoteKind::Mine).count();
+    assert_eq!(shot, expected, "{id}: the bot did not attempt the entire chart");
     let hit = (0..play.judge.targets().len())
         .filter(|&i| matches!(play.judge.state(i), TargetState::Done(Judgement::Perfect | Judgement::Great | Judgement::Good)))
         .count();
@@ -444,7 +444,7 @@ mod tests {
                 name(theme), c.draws, c.triangles, c.fill(), c.land, c.solid, c.sky, c.glow, p.glow, p.hit, p.shot
             );
             println!("{line}");
-            assert!(p.hit * 10 > p.shot * 9, "the bot misses, so the song's peaks go unmeasured: {line}");
+            assert!(p.shot > 0 && p.hit == p.shot, "the bot misses, so the song's peaks go unmeasured: {line}");
             if c.draws > draws || c.triangles > triangles || c.fill() > fill || p.glow > glow {
                 over.push(line);
             }

@@ -884,6 +884,13 @@ impl FrontEnd {
             let id = self.songs[r.song].id;
             let before = self.crown(id, r.difficulty);
             let mut p = progress::record_result(&mut self.profile, &self.songs, &r);
+            // The first tour can open after today's DAILY was cached.
+            // Retry the weekly draw on unlock, off the per-frame path.
+            if !p.songs_unlocked.is_empty() {
+                if let Some(day) = self.host_day.filter(|&day| day != 0) {
+                    self.set_week(day);
+                }
+            }
             // Beaten, not equalled: two flawless runs score the same.
             let after = self.crown(id, r.difficulty);
             if let Some(st) = self.stats_for(r.song, r.modifier).map(|a| a[r.difficulty as usize]) {

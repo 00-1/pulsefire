@@ -63,6 +63,19 @@ struct Shared {
     /// AOSP keeps it at 0 even when a starting stream catches up with the
     /// hardware (`mFramesOffsetFromService`), so it is only reported.
     device_ahead: AtomicI64,
+    /// Largest absolute gap since this stream opened, including callbacks
+    /// between health reports.
+    device_peak: AtomicI64,
+}
+
+impl Shared {
+    fn record_gap(&self, written: i64, rendered: i64) {
+        let ahead = written.saturating_sub(rendered);
+        self.device_ahead.store(ahead, Ordering::Relaxed);
+        if ahead != 0 {
+            self.device_peak.fetch_max(ahead.saturating_abs(), Ordering::Relaxed);
+        }
+    }
 }
 
 pub struct AudioOut {
@@ -106,6 +119,7 @@ impl AudioOut {
             stamp: StampCell::default(),
             callback: CallbackStats::default(),
             device_ahead: AtomicI64::new(0),
+            device_peak: AtomicI64::new(0),
         });
         let err_shared = shared.clone();
         let cb_shared = shared.clone();
@@ -124,7 +138,7 @@ impl AudioOut {
                 // SAFETY: AAudio hands us `frames` interleaved stereo f32 frames.
                 let out = unsafe { std::slice::from_raw_parts_mut(data as *mut f32, frames as usize * 2) };
                 let t0 = mono_now_ns();
-                cb_shared.device_ahead.store(stream.frames_written() - deck.mixer.stream_frame(), Ordering::Relaxed);
+                cb_shared.record_gap(stream.frames_written(), deck.mixer.stream_frame());
                 cb_shared.stamp.write(Stamp { frame: deck.mixer.stream_frame(), ns: t0 });
                 deck.render(out);
                 let budget = i64::from(frames) * 1_000_000_000 / i64::from(RATE);
@@ -191,11 +205,25 @@ impl AudioOut {
         recovery.song_clock(now, self.presentation(now_ns), &self.transport)
     }
 
+    // The clock and latency reports must reject the same broken timestamps.
+    fn timestamp(&self, now_ns: i64) -> Option<(Stamp, i64)> {
+        let ts = self.stream.timestamp(Clockid::Monotonic).ok()?;
+        let written = self.stream.frames_written();
+        let stamp = Stamp { frame: ts.frame_position, ns: ts.time_nanoseconds };
+        Some((self.clock.get().device_stamp(now_ns, stamp, written)?, written))
+    }
+
+    fn latency_ms(&self, now_ns: i64) -> Option<f64> {
+        let (ts, written) = self.timestamp(now_ns)?;
+        let ahead = (written - ts.frame) as f64 / f64::from(RATE) * 1e3;
+        Some(ahead - (now_ns - ts.ns) as f64 / 1e6)
+    }
+
     fn presentation(&self, now_ns: i64) -> Option<Pick> {
         if self.stream.state() != AudioStreamState::Started || self.disconnected() {
             return None;
         }
-        let ts = self.stream.timestamp(Clockid::Monotonic).ok().map(|ts| Stamp { frame: ts.frame_position, ns: ts.time_nanoseconds });
+        let ts = self.timestamp(now_ns).map(|(stamp, _)| stamp);
         let mut clock = self.clock.get();
         self.tune_buffer(now_ns, &mut clock);
         let before = clock.source();
@@ -295,29 +323,19 @@ impl AudioOut {
 
     /// One-line health summary for periodic logging (control thread only).
     pub fn health(&self) -> String {
-        let written = self.stream.frames_written();
-        let latency_ms = self
-            .stream
-            .timestamp(Clockid::Monotonic)
-            .ok()
-            .map(|ts| {
-                // Frames queued ahead of the presented one plus time since that
-                // presentation: an estimate of write-to-speaker latency.
-                let now = mono_now_ns();
-                let ahead = (written - ts.frame_position) as f64 / RATE as f64 * 1e3;
-                ahead - (now - ts.time_nanoseconds) as f64 / 1e6
-            });
+        let latency_ms = self.latency_ms(mono_now_ns());
         let src = self.clock.get();
         let clock = src.ts;
         let (waits, timeouts, peak_ns) = self.queue.producer_waits();
         format!(
-            "audio state {:?} {:?} xruns {} grows {} epoch {} device-mixer {}fr buffer {} sfx dropped {} waits {waits} timeouts {timeouts} max {peak_ns}ns output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
+            "audio state {:?} {:?} xruns {} grows {} epoch {} device-mixer {}fr peak {}fr buffer {} sfx dropped {} waits {waits} timeouts {timeouts} max {peak_ns}ns output latency ~{} | clock resid max {:.2}ms resets {} rejected {} stale {} | src {} switches {} ts age max {:.0}ms cb lat {:.1}ms jump max {:.2}ms split max {:.2}ms",
             self.stream.state(),
             self.stream.sharing_mode(),
             self.stream.x_run_count(),
             self.tuner.get().grows,
             self.shared.epoch,
             self.shared.device_ahead.load(Ordering::Relaxed),
+            self.shared.device_peak.load(Ordering::Relaxed),
             self.stream.buffer_size_in_frames(),
             self.queue.dropped(),
             latency_ms.map(|l| format!("{l:.1}ms")).unwrap_or_else(|| "n/a".into()),
@@ -338,10 +356,7 @@ impl AudioOut {
     /// thread only).
     pub fn facts(&self) -> crate::perf::AudioFacts {
         let now = mono_now_ns();
-        let written = self.stream.frames_written();
-        let latency_ms = self.stream.timestamp(Clockid::Monotonic).ok().map(|ts| {
-            ((written - ts.frame_position) as f64 / f64::from(RATE) * 1e3 - (now - ts.time_nanoseconds) as f64 / 1e6) as f32
-        });
+        let latency_ms = self.latency_ms(now).map(|ms| ms as f32);
         crate::perf::AudioFacts {
             rate: RATE,
             burst: self.stream.frames_per_burst(),
@@ -357,16 +372,42 @@ impl AudioOut {
     }
 }
 
-// SAFETY: AAudio stream calls are thread-safe as long as they are not made
-// concurrently on the same stream; an AudioOut has one owner at a time and
-// is only moved to a worker to be closed or after being opened there. The
-// callbacks it owns are already `Send`.
+// SAFETY: AudioOut has one control owner at a time and moves to a worker
+// to close or back after opening. The Send data callback only reads the
+// stream's atomic frames-written counter alongside the control thread.
 unsafe impl Send for AudioOut {}
 
 impl Drop for AudioOut {
     fn drop(&mut self) {
         let _ = self.stream.request_stop();
+        // Short streams and disconnects can miss the five-second health log.
+        let peak = self.shared.device_peak.load(Ordering::Relaxed);
+        if peak != 0 {
+            let last = self.shared.device_ahead.load(Ordering::Relaxed);
+            log::warn!("audio closing epoch {} device-mixer {last}fr peak {peak}fr", self.shared.epoch);
+        }
     }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn desktop_callbacks_keep_the_device_and_mixer_in_step() {
+    use std::time::{Duration, Instant};
+    let audio = AudioOut::open(&Routes::capture()).unwrap();
+    let target = i64::from(audio.stream.frames_per_burst()) * 200;
+    let start = Instant::now();
+    while audio.stream.frames_written() < target {
+        assert!(start.elapsed() < Duration::from_secs(5), "desktop stream stopped");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let line = audio.health();
+    assert!(line.contains("device-mixer 0fr peak 0fr"), "{line}");
+    // Model a short mismatch in each direction between two health reports.
+    audio.shared.record_gap(96, 288);
+    audio.shared.record_gap(384, 288);
+    audio.shared.record_gap(480, 480);
+    let line = audio.health();
+    assert!(line.contains("device-mixer 0fr peak 192fr"), "{line}");
 }
 
 pub fn mono_now_ns() -> i64 {

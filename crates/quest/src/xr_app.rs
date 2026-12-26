@@ -769,23 +769,9 @@ unsafe fn run_vulkan(
 
         // The session was ended in this pass.
         let mut ended = false;
-        if lc.probe_end(shown, audio_out::mono_now_ns()) {
-            // Join any in-flight action read before ending the session.
-            drop(poller.take());
-            match xr_exit::ended(session.end()) {
-                Ok(()) => {
-                    log::warn!("session ended: its STOPPING event was lost");
-                    lc.session(XrState::Stopping);
-                    ended = true;
-                }
-                Err(lost @ Failure::Lost(..)) => return Err(lost),
-                // It was only a guess, so no refusal may end the game.
-                Err(Failure::Fatal(refusal)) => {
-                    log::info!("the session goes on: {refusal}");
-                    poller = poll_ms.and_then(|ms| InputPoller::spawn(&session, &hands, ms));
-                }
-            }
-        }
+        // The last frame predates any EventsLost in this drain. Check its
+        // timer now, but give queued state changes priority over a guess.
+        let mut probe = lc.probe_end(shown, audio_out::mono_now_ns());
         while let Some(event) = instance.poll_event(&mut events).map_err(runtime("poll event"))? {
             match event {
                 xr::Event::DisplayRefreshRateChangedFB(e) => {
@@ -796,6 +782,7 @@ unsafe fn run_vulkan(
                     );
                 }
                 xr::Event::SessionStateChanged(e) => {
+                    probe = false;
                     log::info!("session state {:?}", e.state());
                     let state = match e.state() {
                         xr::SessionState::READY => XrState::Ready,
@@ -871,10 +858,28 @@ unsafe fn run_vulkan(
                 }
                 xr::Event::InstanceLossPending(_) => break 'main Ok(()),
                 xr::Event::EventsLost(e) => {
+                    probe = false;
                     lc.events_lost();
                     log::warn!("lost {} XR events", e.lost_event_count());
                 }
                 _ => {}
+            }
+        }
+        if probe {
+            // Join any in-flight action read before ending the session.
+            drop(poller.take());
+            match xr_exit::ended(session.end()) {
+                Ok(()) => {
+                    log::warn!("session ended: its STOPPING event was lost");
+                    lc.session(XrState::Stopping);
+                    ended = true;
+                }
+                Err(lost @ Failure::Lost(..)) => return Err(lost),
+                // It was only a guess, so no refusal may end the game.
+                Err(Failure::Fatal(refusal)) => {
+                    log::info!("the session goes on: {refusal}");
+                    poller = poll_ms.and_then(|ms| InputPoller::spawn(&session, &hands, ms));
+                }
             }
         }
         if ended {
@@ -966,6 +971,7 @@ unsafe fn run_vulkan(
         }
         lc.audio_pending(reopening.holds_input() || recovery.waiting());
         if lc.take_pause() {
+            song_perf.gap();
             if let Some(p) = &poller {
                 lock(&p.state.shared).suspend();
             }
@@ -1305,6 +1311,7 @@ unsafe fn run_vulkan(
 
         if !fs.should_render {
             game.perf.gap();
+            song_perf.gap();
             quality.gap();
             frame_stream
                 .end(fs.predicted_display_time, blend, &[])
@@ -1354,6 +1361,7 @@ unsafe fn run_vulkan(
         // Validate before taking an image or unsignalling a frame fence.
         if !views_ok {
             game.perf.gap();
+            song_perf.gap();
             quality.gap();
             frame_stream.end(fs.predicted_display_time, blend, &[]).map_err(runtime("end untracked frame"))?;
             continue;
@@ -1475,8 +1483,13 @@ unsafe fn run_vulkan(
             )
             .map_err(runtime("end frame"))?;
         let cpu = cpu_t0.elapsed();
+        let report_due = perf_at.elapsed() >= Duration::from_secs(1);
         game.perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu.as_nanos() as i64);
         if game.playing() {
+            // A regular sample on this frame already supplies the baseline.
+            if !report_due {
+                song_perf.comp_start(|| meta.as_ref()?.comp_dropped(&session));
+            }
             song_perf.frame(t_display, fs.predicted_display_period.as_nanos(), cpu.as_nanos() as i64);
         }
         if tracing {
@@ -1515,7 +1528,7 @@ unsafe fn run_vulkan(
                 game.perf.edge_frame(press.mono_ns(), now_ns, t_display + o);
             }
         }
-        if perf_at.elapsed() >= Duration::from_secs(1) {
+        if report_due {
             // One line per second (GAME_DESIGN §10); also feeds the HUD panel.
             perf_at = Instant::now();
             let facts: Option<AudioFacts> = audio.as_ref().map(|a| a.facts());
@@ -1546,8 +1559,9 @@ unsafe fn run_vulkan(
                 log::info!("{}", report.log_line(p.period_ms));
             }
             if let Some(m) = &meta {
-                log::info!("{}", m.line(&session));
-                if let Some(n) = m.comp_dropped(&session) {
+                let (line, dropped) = m.line(&session);
+                log::info!("{line}");
+                if let Some(n) = dropped {
                     song_perf.comp_dropped(n, if game.playing() { game.run_key() } else { None });
                 }
             }
@@ -1964,9 +1978,12 @@ impl MetaMetrics {
     /// The compositor's dropped-frame counter, for the run's `perf song`
     /// line (`song_perf.rs`).
     fn comp_dropped(&self, session: &xr::Session<xr::Vulkan>) -> Option<u64> {
-        use xr::sys::PerformanceMetricsCounterFlagsMETA as F;
         let &(_, path) = self.counters.iter().find(|(label, _)| *label == "comp dropped")?;
-        let c = self.read(session, path)?;
+        Self::count(&self.read(session, path)?)
+    }
+
+    fn count(c: &xr::sys::PerformanceMetricsCounterMETA) -> Option<u64> {
+        use xr::sys::PerformanceMetricsCounterFlagsMETA as F;
         if c.counter_flags.contains(F::UINT_VALUE_VALID) {
             Some(u64::from(c.uint_value))
         } else if c.counter_flags.contains(F::FLOAT_VALUE_VALID) && c.float_value >= 0.0 {
@@ -1977,13 +1994,17 @@ impl MetaMetrics {
     }
 
     /// One `perfmeta` logcat line with every counter that has a value.
-    fn line(&self, session: &xr::Session<xr::Vulkan>) -> String {
+    fn line(&self, session: &xr::Session<xr::Vulkan>) -> (String, Option<u64>) {
         use xr::sys::{PerformanceMetricsCounterFlagsMETA as F, PerformanceMetricsCounterUnitMETA as U};
         let mut s = String::from("perfmeta");
+        let mut dropped = None;
         for &(label, path) in &self.counters {
             let Some(c) = self.read(session, path) else {
                 continue;
             };
+            if label == "comp dropped" {
+                dropped = Self::count(&c);
+            }
             let unit = match c.counter_unit {
                 U::MILLISECONDS => "ms",
                 U::PERCENTAGE => "%",
@@ -1996,7 +2017,7 @@ impl MetaMetrics {
                 s.push_str(&format!(" | {label} {}{unit}", c.uint_value));
             }
         }
-        s
+        (s, dropped)
     }
 }
 

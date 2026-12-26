@@ -696,6 +696,8 @@ pub struct App {
     bank: SongBank,
     rate: u32,
     run: Option<Running>,
+    /// RESUME posts new audio, but only a new run starts a timing report.
+    run_serial: u32,
     endless_carry: Option<EndlessCarry>,
     /// The song and difficulty that last had lessons before them. Until
     /// another chart starts they ask for none again (also after RESTART), so
@@ -790,6 +792,7 @@ impl App {
             bank,
             rate,
             run: None,
+            run_serial: 0,
             endless_carry: None,
             warmed_up: None,
             recentre_waits: false,
@@ -1010,9 +1013,9 @@ impl App {
     /// timing (`song_perf`).
     pub fn run_key(&self) -> Option<crate::song_perf::RunKey> {
         self.run.as_ref().map(|r| crate::song_perf::RunKey {
-            song: pulsefire_audio::song::CATALOGUE.get(r.song).map_or("?", |s| s.id),
+            song: r.prep.spec.id,
             diff: r.diff,
-            gen: r.gen,
+            gen: self.run_serial,
         })
     }
 
@@ -2279,6 +2282,7 @@ impl App {
         self.preview = None;
         self.pace_load = None;
         log::info!("{}", runlog::start(runlog::Kind::Tutorial, prep.spec.id, diff, 100, play.modifier(), &self.fe.profile));
+        self.run_serial = self.run_serial.wrapping_add(1);
         self.run = Some(Running {
             hand,
             song,
@@ -2548,6 +2552,7 @@ impl App {
                     _ => runlog::Kind::Song,
                 };
                 log::info!("{}", runlog::start(kind, prep.spec.id, difficulty, speed_pct, modifier, &self.fe.profile));
+                self.run_serial = self.run_serial.wrapping_add(1);
                 self.hits.tally = Default::default();
                 self.run = Some(Running {
                     hand,
@@ -2715,6 +2720,7 @@ impl App {
                     self.preview = None;
                     let kind = if lr.auto { runlog::Kind::Auto } else { runlog::Kind::Replay };
                     log::info!("{}", runlog::start(kind, lr.prep.spec.id, lr.diff, lr.prep.speed_pct, modifier, &self.fe.profile));
+                    self.run_serial = self.run_serial.wrapping_add(1);
                     self.hits.tally = Default::default();
                     self.run = Some(Running {
                         song: lr.song,
@@ -4677,6 +4683,29 @@ mod tests {
         let (back, _) = play.replay.play_back(&chart).unwrap();
         assert_eq!(back.score, play.score.score);
         assert!(play.replay.inputs[start..].iter().any(|i| i.kind == InputKind::Aim && i.frame >= at));
+    }
+
+    #[test]
+    fn song_timing_spans_resume_but_starts_over_on_restart() {
+        use pulsefire_game::Act;
+        let mut rig = Rig::new();
+        rig.press(Act::Play);
+        rig.press(Act::Start);
+        let key = rig.app.run_key().unwrap();
+        for _ in 0..2 {
+            let gen = rig.app.running().unwrap().1;
+            rig.app.pause(&mut rig.host);
+            assert_eq!(rig.app.run_key(), Some(key));
+            rig.press(Act::Resume);
+            assert!(rig.app.playing());
+            assert_ne!(rig.app.running().unwrap().1, gen, "the audio was posted again");
+            assert_eq!(rig.app.run_key(), Some(key));
+        }
+        rig.app.pause(&mut rig.host);
+        rig.press(Act::Restart);
+        let restarted = rig.app.run_key().unwrap();
+        assert_eq!((restarted.song, restarted.diff), (key.song, key.diff));
+        assert_ne!(restarted.gen, key.gen);
     }
 
     #[test]

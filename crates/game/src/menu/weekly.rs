@@ -174,6 +174,26 @@ mod tests {
     }
 
     #[test]
+    fn unlocking_the_first_tour_offers_it_without_a_date_change() {
+        for day in [0, 20_801] {
+            let mut d = Driver::new();
+            d.fe.set_day(day);
+            let today = d.fe.profile.daily.as_ref().map(|p| p.song.clone());
+            for diff in [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard] {
+                assert!(!d.fe.weekly_open());
+                d.fe.song_finished(run(1, diff, Grade::S, 10, false), &mut d.cmds);
+            }
+            if day == 0 {
+                assert!(d.fe.profile.weekly.is_none(), "wait for a known date");
+            } else {
+                assert!(today.is_some());
+                assert_eq!(d.fe.weekly_page(), Some(0));
+            }
+            assert_eq!(d.fe.profile.daily.as_ref().map(|p| p.song.clone()), today);
+        }
+    }
+
+    #[test]
     fn a_clean_modifier_tour_completes_the_week_and_the_streak_carries_on() {
         let mut d = driver(20_801);
         d.click(Act::Tour);
