@@ -8,6 +8,12 @@ use std::time::{Duration, Instant};
 /// The runtime is one global state: tests that drive it take turns.
 static SERIAL: Mutex<()> = Mutex::new(());
 
+fn assert_misuse_count(expected: usize) {
+    // Failure formatting must not lock the runtime a second time.
+    let s = state();
+    assert_eq!(s.misuse.len(), expected, "{:?}", s.misuse);
+}
+
 #[test]
 fn the_openxr_crate_takes_it_for_a_runtime() {
     let _turn = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -216,7 +222,7 @@ fn a_session_lost_late_goes_as_a_drawn_frame_ends() {
             assert_eq!(begin_frame(sys::Session::NULL, ptr::null()), R::ERROR_SESSION_LOST);
             assert!(!state().lose_at_end);
         });
-        assert_eq!(state().misuse.len(), misuse, "{:?}", state().misuse);
+        assert_misuse_count(misuse);
     }
 }
 
@@ -316,7 +322,7 @@ fn a_head_lost_outright_gives_views_no_valid_pose() {
             // Lost between two looks of one frame: the first one's views are
             // still good to draw from.
             assert_eq!(end(true), R::SUCCESS);
-            assert_eq!(state().misuse.len(), misuse, "{:?}", state().misuse);
+            assert_misuse_count(misuse);
             // Ending a frame with nothing in it is what the game should do.
             locate();
             assert_eq!(end(false), R::SUCCESS);
@@ -332,7 +338,7 @@ fn a_head_lost_outright_gives_views_no_valid_pose() {
             assert_eq!(locate().0, valid | tracked);
             assert!(head().contains(sys::SpaceLocationFlags::POSITION_TRACKED));
             assert_eq!(end(true), R::SUCCESS);
-            assert_eq!(state().misuse.len(), misuse, "{:?}", state().misuse);
+            assert_misuse_count(misuse);
         });
         let mut s = state();
         s.spaces.remove(&stage);
@@ -385,6 +391,21 @@ fn a_refresh_rate_changes_with_the_next_frame_and_a_stop_can_go_unseen() {
         assert_eq!(state().misuse.len(), misuse + 1);
         assert_eq!(control::command(&["show"]).unwrap(), "ok");
         assert!(!state().hidden);
+
+        // STOPPING can arrive after the game's last poll but before a
+        // successful probe. Ending queues IDLE behind the unread event.
+        {
+            let mut s = state();
+            assert_eq!(s.state, SessionState::SYNCHRONIZED);
+            s.stop();
+            assert_eq!(s.state, SessionState::STOPPING);
+            assert_eq!(s.events.len(), 1);
+        }
+        assert_eq!(end_session(sys::Session::NULL), R::SUCCESS);
+        assert_eq!(state().state, SessionState::IDLE);
+        let changed = Some(sys::EventDataSessionStateChanged::TYPE);
+        assert_eq!((next(), next(), next()), (changed, changed, None));
+        assert!(!state().running);
 
         let mut s = state();
         s.misuse.truncate(misuse);

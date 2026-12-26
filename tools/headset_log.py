@@ -118,6 +118,7 @@ MIN_INTERVALS = 1000
 TOLERATED = re.compile(r"touch_controller_plus bindings: |foveation level |foveated swapchain failed |fragment density map failed |request \S+ Hz failed: |performance metrics enable: |perf level \S+ sustained-high: ")
 GPU_BUDGET_MS = {72: 10.5, 90: 8.5, 120: 6.5}
 SONG_PART = re.compile(r"\| (frame|cpu|gpu) p50 (\S+) p99 (\S+) worst1% (\S+) max (\S+)ms")
+DEVICE_GAP = re.compile(r"device-mixer (-?\d+)fr(?: peak (\d+)fr)?")
 
 
 def num(x):
@@ -144,6 +145,7 @@ class Log:
         self.audio_rate = None
         self.xruns_total = self.mixed_xruns = 0
         self.frames_ahead = set()
+        self.frame_gap_peak = 0
         self.xrun_transition = False
         self.mixed_callbacks = False
         self.mixed_over = 0
@@ -254,9 +256,11 @@ class Log:
         sample = got.get("resize") or got.get("audio_perf")
         # AAudio counting frames the mixer never made, or missing some, would
         # shift the song clock by as much.
-        ahead = re.search(r"device-mixer (-?\d+)fr", s)
-        if ahead and int(ahead[1]):
-            self.frames_ahead.add(int(ahead[1]))
+        ahead = DEVICE_GAP.search(s)
+        if ahead:
+            if int(ahead[1]):
+                self.frames_ahead.add(int(ahead[1]))
+            self.frame_gap_peak = max(self.frame_gap_peak, int(ahead[2] or 0))
         if "state" in got or sample:
             x = num(got["state"][2] if "state" in got else sample[0])
             d = grown(self.xruns, x)
@@ -532,6 +536,8 @@ def checks(log):
         add("A4", "LOOK" if log.xruns_total else "PASS", f"audio xruns: {log.xruns_total:.0f}")
     if log.frames_ahead:
         add("A4", "LOOK", f"AAudio and the mixer count frames differently, the song clock is off by the difference: {sorted(log.frames_ahead)}")
+    if log.frame_gap_peak > max(map(abs, log.frames_ahead), default=0):
+        add("A4", "LOOK", f"AAudio and the mixer differed by up to {log.frame_gap_peak} frames between reports")
     if log.mixed_xruns:
         add("A4", "LOOK", f"audio xruns across playback transitions: {log.mixed_xruns:.0f}")
     if not h["opened"]:
@@ -650,6 +656,7 @@ def self_test():
     src = "".join(p.read_text() for p in (pathlib.Path(__file__).parent.parent / "crates/quest/src").rglob("*.rs"))
     gone = [f for f in FORMATS.values() if f not in src]
     assert not gone, f"log lines no longer in the source: {gone}"
+    assert "device-mixer {}fr peak {}fr buffer {}" in src
     events = Log([
         "W/pulsefire: perf notification GPU/RENDERING: NORMAL -> WARNING",
         "W/pulsefire: perf notification GPU/RENDERING: WARNING -> NORMAL",
@@ -794,7 +801,14 @@ def self_test():
     assert ("B3", "LOOK", "sharing at audio open 2: Shared (requested Exclusive first)") in checks(modes)
     assert ("B3", "PASS", "exclusive audio state samples: 1 of 1") in checks(modes)
     modes.line(f"{state(0)} device-mixer 0fr buffer 192")
+    modes.line(f"{state(0)} device-mixer 0fr peak 0fr buffer 192")
     assert not modes.frames_ahead
+    transient = Log([
+        f"I pulsefire: {state(0)} device-mixer 0fr peak 24fr buffer 192",
+        "W pulsefire: audio closing epoch 1 device-mixer 0fr peak 48fr",
+        f"I pulsefire: {state(0)} device-mixer 0fr peak 0fr buffer 192",
+    ])
+    assert ("A4", "LOOK", "AAudio and the mixer differed by up to 48 frames between reports") in checks(transient)
     for delta in (-96, 192):
         modes.line(f"{state(0)} device-mixer {delta}fr buffer 192")
     assert any(b == "A4" and v == "LOOK" and "[-96, 192]" in t for b, v, t in checks(modes))

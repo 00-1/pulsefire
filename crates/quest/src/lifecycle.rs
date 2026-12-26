@@ -214,10 +214,16 @@ impl Lifecycle {
                 SessionAction::None
             }
             XrState::Stopping => {
+                // STOPPING and earlier focus events can arrive after a
+                // successful probe. Clear stale focus before the next READY,
+                // but never call xrEndSession twice.
+                self.focused = false;
+                if !self.running {
+                    return SessionAction::None;
+                }
                 self.pending_pause = true;
                 self.reset_gates = true;
                 self.running = false;
-                self.focused = false;
                 SessionAction::End
             }
             XrState::Exiting | XrState::LossPending => SessionAction::Exit,
@@ -653,10 +659,11 @@ mod tests {
         assert!(lc.probe_end(false, 14 * sec), "the headset may stay off for long");
         // The runtime took the call: the same as its event.
         assert_eq!(lc.session(XrState::Stopping), SessionAction::End);
+        assert_eq!(lc.session(XrState::Stopping), SessionAction::None, "STOPPING queued during the probe");
         assert!(!lc.running() && !lc.probe_end(false, 20 * sec));
 
         // A picture, or any later state, says the session goes on.
-        lc.session(XrState::Ready);
+        assert_eq!(lc.session(XrState::Ready), SessionAction::Begin);
         lc.events_lost();
         assert!(!lc.probe_end(true, 30 * sec) && !lc.probe_end(false, 40 * sec));
         lc.events_lost();
@@ -704,8 +711,13 @@ mod tests {
         assert_eq!(lc.session(XrState::Stopping), SessionAction::End);
         assert!(!lc.running() && !lc.input_live());
         assert!(lc.take_pause());
+        // Only part of the state sequence survived the lost events.
+        lc.session(XrState::Focused);
+        assert_eq!(lc.session(XrState::Stopping), SessionAction::None);
+        assert!(!lc.take_pause());
         // Back: READY begins again, focus returns, the first frame foregrounds.
         assert_eq!(lc.session(XrState::Ready), SessionAction::Begin);
+        assert!(!lc.input_live());
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: false }, "not focused yet");
         lc.session(XrState::Focused);
         assert_eq!(lc.frame(true, true), FrameCall::Frame { foreground: true });

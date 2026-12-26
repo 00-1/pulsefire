@@ -536,6 +536,22 @@ def self_test():
     from unittest.mock import Mock, patch
 
     log = Mock(at=0)
+    state = tag + "audio state Started Shared xruns 0 grows 0 epoch 1 device-mixer "
+    clean = state + "0fr peak 0fr buffer 192"
+    with patch(__name__ + ".failures", []) as failed, patch("builtins.print"):
+        for lines, ok in [
+            ([clean], True),
+            ([opened], False),
+            ([state + "0fr buffer 192"], False),
+            ([state + "-96fr peak 96fr", clean], False),
+            ([clean, state + "0fr peak 96fr", clean], False),
+            ([state + "-96fr peak ", clean], False),
+            ([tag + "audio closing epoch 2 device-mixer 0fr peak 96fr", clean], False),
+        ]:
+            failed.clear()
+            log.text.return_value = "\n".join(lines)
+            report(log)
+            assert (not failed) == ok, (lines, failed)
     log.text.return_value = "instance destroyed"
     out = pathlib.Path("out")
     with patch(__name__ + ".dump_stacks") as dump, patch(__name__ + ".need") as check:
@@ -709,8 +725,12 @@ def report(log):
     bad = [l for l in text.splitlines() if CRASH.search(l)]
     need(not bad, "no crash, panic, ANR or misuse in the log")
     # Judging takes AAudio's frame count and the mixer's for the same number.
-    ahead = re.findall(r"audio state .* device-mixer (-?\d+)fr", log.text())
-    need(ahead and not any(map(int, ahead)), f"AAudio and the mixer count the same frames ({len(ahead)} readings, off by {sorted(set(ahead))})")
+    readings = [m for line in text.splitlines() if (tag := headset_log.TAG.search(line))
+                and (m := headset_log.DEVICE_GAP.search(tag[1]))]
+    worst = max((max(abs(int(m[1])), int(m[2] or 0)) for m in readings), default=None)
+    # A cut line can still prove a fault. Require peak coverage for a pass.
+    need(worst == 0 and any(m[2] for m in readings),
+         f"AAudio and the mixer count the same frames ({len(readings)} readings, peak gap {worst})")
     print("\n".join(bad[:60]))
     print("\n-- the game's log")
     for l in text.splitlines():

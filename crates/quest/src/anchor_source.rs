@@ -177,6 +177,16 @@ impl AnchorSource {
         self.max_age_ns
     }
 
+    /// Check the raw device position before it can seed the clock. A new
+    /// stream starts at zero even when the headset has been up for days.
+    /// Read the written count *after* querying the timestamp.
+    pub fn device_stamp(&self, now_ns: i64, stamp: Stamp, written: i64) -> Option<Stamp> {
+        // The stale cutoff is for old samples. A queued frame can have a
+        // future presentation time up to the supported output latency.
+        let age = now_ns.saturating_sub(stamp.ns);
+        ((1..=written).contains(&stamp.frame) && (-(LAT_MAX_NS as i64)..=self.max_age_ns).contains(&age)).then_some(stamp)
+    }
+
     pub fn source(&self) -> Source {
         if self.using_cb { Source::Callback } else { Source::Timestamp }
     }
@@ -405,6 +415,27 @@ mod tests {
     const RATE: u32 = 48_000;
     const BURST: i64 = 96; // 2 ms
     const LAT_NS: i64 = 23_000_000; // render -> speaker on the test device
+
+    #[test]
+    fn an_impossible_first_stamp_does_not_advance_or_poison_the_song_clock() {
+        let good = Stamp { frame: 4800, ns: 86_400_000_000_000 };
+        for bad in [
+            Stamp { frame: i64::MAX, ..good },
+            Stamp { frame: 48_000, ..good },
+            Stamp { ns: i64::MAX, ..good },
+            Stamp { ns: i64::MIN, ..good },
+            Stamp { ns: good.ns - MIN_AGE_NS - 1, ..good },
+        ] {
+            let mut src = AnchorSource::new(1, RATE, 96, 192);
+            let ts = src.device_stamp(good.ns, bad, good.frame);
+            assert_eq!(src.update(good.ns, ts, None), None);
+            assert_eq!(src.ts.sample_frame(), None);
+            let ts = src.device_stamp(good.ns, good, good.frame);
+            let pick = src.update(good.ns, ts, None).unwrap();
+            assert_eq!(pick.presented, good.frame);
+            assert_eq!(src.device_stamp(good.ns - 150_000_000, good, good.frame), Some(good));
+        }
+    }
 
     #[test]
     fn a_repeat_keeps_time_but_a_spike_waits_for_correction() {
