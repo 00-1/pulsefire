@@ -67,6 +67,11 @@ impl FrontEnd {
                 return None;
             }
             let down = at.checked_sub(1).map(|i| Difficulty::ALL[i]);
+            // On Easy, No-Fail just carried this run. Offer slower practice
+            // while there is a lower tempo, then leave the usual RETRY.
+            if down.is_none() && r.carried() {
+                return PRACTICE_SPEEDS.get(speed + 1).copied().map(NextStep::Tempo);
+            }
             // Keep the first fallback. Break repeated trips between levels.
             // Two stars require an unflagged A. For modifiers check the
             // actual medal, since stars are shared across modifiers.
@@ -351,6 +356,21 @@ mod tests {
         assert_eq!(d.fe.layout().find(Act::NextStep).is_some(), d.fe.next_step().is_some());
         assert_no_collisions(d.fe.layout(), "results with a next step");
         d.fe.next_step()
+    }
+
+    #[test]
+    fn carried_easy_suggests_practice_without_repeating_no_fail() {
+        for (speed, next) in [(100, Some(90)), (90, Some(75)), (75, None)] {
+            let mut d = Driver::new();
+            let mut r = run(1, Difficulty::Easy, Grade::D, 400, true);
+            r.counts = [0, 0, 24, 76, 0, 0];
+            r.speed_pct = speed;
+            assert_eq!(finish(&mut d, r), next.map(NextStep::Tempo));
+            if let Some(speed_pct) = next {
+                d.click(Act::NextStep);
+                assert!(d.take().contains(&Command::StartSong { song: 1, difficulty: Difficulty::Easy, no_fail: true, speed_pct, section: None }));
+            }
+        }
     }
 
     #[test]

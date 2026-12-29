@@ -122,10 +122,10 @@ pub fn needs(chart: &Chart) -> u8 {
 impl Stage {
     pub fn label(self) -> &'static str {
         match self {
-            Stage::Pulse => "PULSE",
+            Stage::Pulse => "ON BEAT",
             Stage::Colours => "L  R",
             Stage::Holds => "HOLD",
-            Stage::Twins => "TWIN",
+            Stage::Twins => "TOGETHER",
             Stage::Bursts => "BURST",
             Stage::Tough => "TOUGH",
             Stage::Mines => "MINE",
@@ -931,7 +931,8 @@ impl Tutorial {
                 text_quads(&pose, &label("L", -0.3, 0.22, px * 1.4, hands[0]), 0.0, out);
                 text_quads(&pose, &label("R", 0.3, 0.22, px * 1.4, hands[1]), 0.0, out);
             } else {
-                text_quads(&pose, &label(self.stage().label(), 0.0, 0.22, px * 1.4, WHITE), 0.0, out);
+                let cue = if self.first && self.stage() == Stage::Tough { "2 SHOTS" } else { self.stage().label() };
+                text_quads(&pose, &label(cue, 0.0, 0.22, px * 1.4, WHITE), 0.0, out);
             }
         }
         // Progress pips: passed green, moved-on white, current pulsing, rest dim.

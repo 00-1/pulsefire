@@ -2163,7 +2163,7 @@ impl FrontEnd {
                 for (x, y, w, h) in INTRO_FRAME {
                     l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
                 }
-                l.label("CLICK > TRIGGER", 0.0, 0.07, ui::BODY_PX, Align::Centre, ui::TEXT);
+                l.label("TRIGGER ON CLICK", 0.0, 0.07, ui::BODY_PX, Align::Centre, ui::TEXT);
                 if !guide {
                     l.label(format!("INPUT {:+} MS", s.get(Key::InputOffset)), 0.0, -0.03, ui::SMALL_PX, Align::Centre, ui::DIM);
                 }
@@ -2173,7 +2173,7 @@ impl FrontEnd {
             }
             Step::Sync { visual, playing } => Self::sync_layout(&mut l, *visual, *playing),
             Step::Running(_) => {
-                head(&mut l, "CLICK > TRIGGER");
+                head(&mut l, "TRIGGER ON CLICK");
                 // Square target frame; its centre is drawn live in `build`.
                 for (x, y, w, h) in [(0.0, 0.17, 0.26, 0.012), (0.0, -0.07, 0.26, 0.012), (-0.124, 0.05, 0.012, 0.25), (0.124, 0.05, 0.012, 0.25)] {
                     l.fill(Rect::new(x, y, w, h), ui::DIM, 0.8);
@@ -2897,7 +2897,7 @@ mod tests {
         let l = d.fe.layout();
         assert_no_collisions(l, "calibration intro");
         assert!(l.labels.iter().all(|l| l.text.split_whitespace().count() <= 3), "{:?}", l.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
-        assert!(l.labels.iter().any(|l| l.text.ends_with("> TRIGGER")));
+        assert!(l.labels.iter().any(|l| l.text == "TRIGGER ON CLICK"));
         // The demo square lights on the beat and goes dark between beats.
         let lum = |d: &mut Driver, t: f64| {
             d.fe.t = t;
