@@ -33,8 +33,7 @@ impl Play {
     /// the eyes or the head as if level, whichever is clearer (`neck`).
     pub fn head_pose_input(&mut self, now: i64, frame: i64, head: Option<([f32; 3], Quat)>, t: f64, cues: &mut Vec<Cue>) {
         self.gunships_turning(frame, cues);
-        let hold = self.rest_holds(frame);
-        self.rest.follow(head.map(|(p, r)| Head::new(p, r, self.judge.arena.head)), t, hold);
+        self.follow_head(head.map(|(p, r)| Head::new(p, r, self.judge.arena.head)), t, frame);
         let head = self.rest.head(self.dodge.current()).map(|h| h + self.judge.arena.head);
         // A rewind can reach the same window while its original poses
         // are still queued. Do not overwrite the only clear pose, or
