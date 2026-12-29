@@ -706,6 +706,15 @@ fn scale3(c: [f32; 3], k: f32) -> [f32; 3] {
     [c[0] * k, c[1] * k, c[2] * k]
 }
 
+#[derive(Clone, Copy)]
+struct Notice {
+    at: f64,
+    word: &'static str,
+    positive: bool,
+    cost: Option<f32>,
+    reset: bool,
+}
+
 pub struct Play {
     pub judge: Judge,
     pub view: View,
@@ -777,6 +786,8 @@ pub struct Play {
     combo_ring: Option<[f32; 3]>,
     combo_break: f64,
     mine_hit: f64,
+    notice: Option<Notice>,
+    life_change: Option<(f64, bool)>,
     /// When a streak of [`COMBO_LOSS`] or more was last lost.
     streak_lost: f64,
     /// Display-clock seconds of the last Perfect or Great enemy hit.
@@ -908,6 +919,8 @@ impl Play {
             combo_ring: None,
             combo_break: f64::MIN,
             mine_hit: f64::MIN,
+            notice: None,
+            life_change: None,
             streak_lost: f64::MIN,
             hit_glow: f64::MIN,
             hit_window: Default::default(),
@@ -1309,7 +1322,28 @@ impl Play {
             let (combo, mult, points) = (self.score.combo, self.score.multiplier(), self.score.score);
             let (charged, spent) = (self.score.charged(), self.score.overdrives);
             let free = self.score.no_fail;
+            let health = self.score.health;
             self.score_part(&o);
+            let delta = self.score.health - health;
+            if delta != 0.0 && (!self.score.one_life || self.score.no_fail) {
+                self.life_change = Some((t, delta > 0.0));
+            }
+            // A penalty stays readable through the next successful shot.
+            let notice = match (o.part, o.judgement) {
+                (Part::Obstacle, Judgement::MineHit) => Some(("X COLLISION", false)),
+                (Part::Obstacle, Judgement::MinePassed) if o.hand.is_some() => Some(("✓ SLUG", true)),
+                (Part::Note, Judgement::MineHit) => Some(("X MINE", false)),
+                (Part::Note, Judgement::MinePassed) => Some(("✓ AVOIDED", true)),
+                (_, Judgement::Stray) => Some(("X STRAY", false)),
+                _ => None,
+            };
+            if let Some((word, ok)) = notice {
+                let protect = self.notice.is_some_and(|n| n.cost.is_some() && t - n.at < 0.65);
+                let cost = (o.judgement == Judgement::MineHit).then_some(delta);
+                if cost.is_some() || !protect {
+                    self.notice = Some(Notice { at: t, word, positive: ok, cost, reset: combo > 0 && self.score.combo == 0 });
+                }
+            }
             if self.score.no_fail && !free {
                 // Spared: the replay says so too, or it would end here.
                 self.set_no_fail(true);
@@ -1360,7 +1394,7 @@ impl Play {
                 }
             }
             if let Some(press) = press.filter(|_| o.judgement == Judgement::Stray) {
-                self.stray_feedback(press, i, t, cues);
+                self.stray_feedback(press, i, t, delta < 0.0, cues);
                 continue;
             }
             self.feedback_at(&o, press.map(|e| e.ray), now, lost, t, cues);
@@ -1502,7 +1536,7 @@ impl Play {
         let x = scale3(x, 0.5 + 0.5 * fade);
         // In front of the shell (towards the player) so the gem cannot hide it.
         let toward = math::normalize([head[0] - p[0], head[1] - p[1], head[2] - p[2]]);
-        let r = self.judge.radius * 1.2;
+        let r = self.judge.radius * if tg.kind == NoteKind::Mine { 1.9 } else { 1.2 };
         let at = [p[0] + toward[0] * r, p[1] + toward[1] * r, p[2] + toward[2] * r];
         text(scene, "X", at, face, px, [x[0], x[1], x[2], 1.0]);
     }
@@ -2175,6 +2209,14 @@ impl Play {
                     grades.protect(p, reach);
                     let shell = scale3(MINE_SHELL, self.view.brightness);
                     scene.push(MeshId::Spike, p, [s, s * 1.4, s], spin, [shell[0], shell[1], shell[2], MINE_SHELL_GLOW * live]);
+                    // A flat stop bar on the viewer's side of the spinning shell.
+                    // Keep it level even while the thorns scissor.
+                    let face = self.face_head(p);
+                    let offset = math::normalize(std::array::from_fn(|i| head[i] - p[i]));
+                    for (z, width, height, ink) in [(1.45, 2.1, 0.82, hud_back::INK), (1.48, 1.7, 0.38, [1.0, 0.83, 0.72, 0.65])] {
+                        let centre = std::array::from_fn(|i| p[i] + offset[i] * z * s);
+                        scene.push(MeshId::Tile, centre, [width * s, height * s, 1.0], face, ink);
+                    }
                     let rim = scale3(MINE_RIM, self.view.brightness);
                     let col = [rim[0], rim[1], rim[2], mine_rim_glow(spin_time, tg.id) * live];
                     for turn in [std::f32::consts::FRAC_PI_4 + b.rattle, -std::f32::consts::FRAC_PI_4 - b.rattle] {
@@ -2357,6 +2399,36 @@ impl Play {
         let broke = (1.0 - ((t - self.combo_break) / SWELL_SECS) as f32).clamp(0.0, 1.0);
         let (base, k) = (self.hud_base(), self.hud_scale());
         hud(scene, &self.score, self.score.factor_at(frame), shown, base, k, pulse.backdrop, [swell(self.combo_swell), swell(self.mult_swell)], broke);
+        let y = base[1] - 1.45 * HUD_K * k;
+        let good = [0.3, 1.0, 0.55, 1.0];
+        let bad = [1.0, 0.35, 0.3, 1.0];
+        let badge = |scene: &mut Scene, x: f32, row: f32, word: &str, ok: bool| {
+            let pos = [base[0] + x * k, y + row * 0.19 * k, base[2]];
+            let px = 0.019 * k;
+            hud_back::strip(scene, pos, [pulsefire_game::font::text_width(word) as f32 * px, 7.0 * px], k);
+            text(scene, word, pos, QUAT_ID, px, if ok { good } else { bad });
+        };
+        if let Some((_, up)) = self.life_change.filter(|(at, _)| guide.is_none() && (0.0..0.55).contains(&(t - at))) {
+            badge(scene, 0.97, 0.0, if up { "+" } else { "-" }, up);
+        }
+        if let Some(n) = self.notice.filter(|n| guide.is_none() && (0.0..0.85).contains(&(t - n.at))) {
+            badge(scene, -1.56, 0.0, n.word, n.positive);
+            if let Some(delta) = n.cost {
+                use std::io::Write;
+                let mut buf = [0; 32];
+                let mut line = &mut buf[..];
+                if self.score.one_life && !self.score.no_fail {
+                    write!(line, "LIFE LOST").unwrap();
+                } else {
+                    write!(line, "{delta:.1} HP").unwrap();
+                }
+                let cost = std::str::from_utf8(&buf).unwrap().trim_end_matches('\0');
+                badge(scene, -1.56, 1.0, cost, false);
+                if n.reset {
+                    badge(scene, -1.56, 2.0, "COMBO 0", false);
+                }
+            }
+        }
         if let Some(g) = guide {
             g.draw(scene, base, k);
         }
@@ -3465,7 +3537,8 @@ mod tests {
             // Heard and felt either way.
             assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)));
             assert_eq!(cues.iter().filter(|c| matches!(c, Cue::Haptic { .. })).count(), 2);
-            let marks = p.fx.iter().filter(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))).count();
+            let marks = p.fx.iter().filter(|f| matches!(f.kind, FxKind::Mark(Judgement::Miss))).count();
+            assert!(!p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(Judgement::MineHit))));
             assert_eq!((p.particles.is_empty(), marks), (calm, usize::from(calm)), "reduce motion {calm}");
         }
     }
@@ -3835,6 +3908,28 @@ mod tests {
         }
         // Slow: under 0.1 change in emissive per 90 Hz frame.
         assert!((mine_rim_glow(1.0, 3) - mine_rim_glow(1.0 + 1.0 / 90.0, 3)).abs() < 0.01);
+    }
+
+    #[test]
+    fn mine_notice_uses_real_loss_and_survives_calm() {
+        let chart = Chart::parse("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nmine 1920 1 - d3\n").unwrap();
+        for (shoot, life, change) in [(false, 60.0, 0.0), (true, 60.0, -12.0), (true, 2.0, -1.0), (true, 1.0, 0.0)] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.view.reduce_motion = true;
+            p.set_no_fail(true);
+            p.score.health = life;
+            p.score.combo = 3;
+            let frame = p.judge.targets()[0].frame;
+            let mut cues = Vec::new();
+            if shoot {
+                p.shoot(frame, Hand::Left, aim_at(&p, 0, frame), 1.0, &mut cues);
+            }
+            p.update(frame + i64::from(RATE), 1.0, &mut cues);
+            let n = p.notice.unwrap();
+            assert_eq!((n.word, n.positive, n.cost), (if shoot { "X MINE" } else { "✓ AVOIDED" }, !shoot, shoot.then_some(change)));
+            assert_eq!(p.life_change.is_some(), change != 0.0);
+            assert_eq!(n.reset, shoot);
+        }
     }
 
     #[test]

@@ -54,7 +54,7 @@ The raced run also shows in the world (`quest/src/game/rival.rs`). Its hits are 
 | **Armoured** | `armour` | Either or L/R | The biome's heavy species behind steel plates, one for each hit after the next | Stays at its lock point and takes 1–3 more hits, an eighth note to two beats apart. The first hit scores as a head, later hits as pips. All use the full radius. A missed beat costs that hit only. Each decided beat sheds a plate: a hit flings it out to the side of the field, tumbling, and a miss lets it slip and drop; it is gone within 0.45 s (`quest/src/game/shed.rs`). A pause holds a falling plate, and a resume's count-in does not drop it again. Reduce Motion and FADE shed none. A shot into the plates off the beat is still a stray, but it rings off the steel: a pale spark where it struck, the struck shield's firmer buzz, and the plates still on it flash bright for 0.16 s, so the player hears and sees "wait for its beat" (`quest/src/game/plate_ring.rs`). A pause also holds that flash, and a resume's count-in does not flash the plates again. The last hit has no plates and gives the plain stray. |
 | **Splitter** | `split` | Either or L/R | A creature with a mite on each shoulder: each on the side it will fly to, the one shot first larger | The hit frees the mites: they cross to the two sides and are shot one and two steps later. A miss frees them as well. Small radius, as for pips. On the beat each leaves from the shoulder it rode on, at its riding size, and eases to its own place and size before its window opens. After an early hit, or a pause rewind to before the beat, both stay on their shoulders until they part (`quest/src/game/split.rs`). |
 | **Shielded** | `guard` | Either or L/R | Leans out from behind a tall shield; a bright diamond is its weak spot | Only the weak spot can be hit (0.925× the radius on Easy and Normal, 0.85× on Hard and Expert). It sits on the note's cell and wears the ring. A shot at the shield is a stray, but it rings off the steel: a pale spark ring on the shield and a firmer buzz than other strays, under the same clink, and the shield rocks back on its foot (about 18°) and springs upright within a quarter second (`quest/src/game/deflect.rs`). A hit on the weak spot drops the shield: it falls flat over its foot towards the outside of the field and shrinks away within 0.5 s (`quest/src/game/topple.rs`); a miss leaves it behind, greyed, to drop straight down while its owner flees. Reduce motion keeps it still and drops none, as does FADE. A pause holds a falling shield, hit or missed, and a resume's count-in does not drop it again. A pause also holds a struck shield mid-swing, and a resume's count-in does not rock it again. |
-| **Void mine** | `mine` | — | Nearly black faceted shell in a slow violet X, with no ring (a closed ring means shoot). One or the other stands out from any sky. It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. If left alone its X folds up, silently, and counts toward nothing (`quest/src/game/aftermath.rs`). With a gun aimed at it, its X grows a third longer and snaps open and shut, never brighter (`quest/src/game/bristle.rs`). |
+| **Void mine** | `mine` | — | Nearly black faceted shell in a slow violet X, with no ring (a closed ring means shoot). One or the other stands out from any sky. It drifts 15% slower than notes | Do not shoot. A hit costs health and breaks combo. A dark sign with a pale stop bar covers its centre. Left alone, it shows a quiet check and AVOIDED by the life bar and scores nothing. Its X folds away unless Reduce Motion is on (`quest/src/game/aftermath.rs`). With a gun aimed at it, its X grows a third longer and snaps open and shut, never brighter (`quest/src/game/bristle.rs`). |
 
 **Enemies** (2026-12-19, Claude worker 1; `quest/src/enemies.rs`). Every target is a voxel creature or machine. Each biome has three common species and a heavy one. [Glasswork’s four rays](LOOK.md#glasswork) live only in its glass canyon. The body is in the hand's colour, or near white for either hand; wings, legs and gears are in a second colour that is never close to a hand's. They face the player and move on the beat, but the body never leaves the judged point. What tells the kinds apart is the same everywhere: the body colour, the side bar, the ring, steel for armour and shields, and the X of a mine. Shells from REWARDS are worn on top: a ring, four cubes, or a crystal. In Tin Carousel a lone horse rocks on its pole, head dipping at the bottom of the ride, and the drum crouches to the oom-pah (`quest/src/enemies/tin.rs`). In Night Courier a traffic signal swings on its wire, kicked by the snare on 2 and 4, one way then the other; Reduce Motion leaves it still (`quest/src/enemies/courier.rs`).
 
@@ -136,7 +136,7 @@ Why these defaults:
 1. Compute `t_shot = song_frame(edge) - input_offset`.
 2. Collect the eligible notes. A note is eligible if it is not consumed, its hand matches, `|t_shot - t_note| ≤ Good` and the ray intersects its hit volume at `t_shot`.
 3. Pick the note with the smallest |error|, breaking ties by lower note ID, then twin half or pip number. With aim assist, a note met inside its normal hit volume comes first. Consume it and record the signed error (negative = early) and the grade.
-4. If nothing is eligible, the shot is a **stray**: it gets a shot SFX and tracer only, −1 health on Hard/Expert, and no combo effect.
+4. If nothing is eligible, the shot is a **stray**: it gets a clink, tracer, buzz and X STRAY. It costs 1 health on Hard or Expert and leaves combo alone.
 
 **Slugs, then mines,** are tested only if no note was eligible. A shot never both hits a note and detonates a mine.
 
@@ -161,6 +161,34 @@ Why these defaults:
   * **Seen and felt** (`quest/src/game/overdrive.rs`): gold blocks fill along each gun. When full, they beat with the song, root and fifth sound, and the button's letter (X left, A right) floats over each gun. Spent, a gold edge round the platform and the blocks run out with the time left, and the HUD shows ×16. Reduce Motion keeps the gold steady.
 * **Accuracy** averages heads, Twins (once), pips, splitter shards, extra armour hits, scheduled ticks and mines hit. Perfect or held earns 100%, Great 70%, Good 35%, everything else in that list zero. Ignore strays, avoided mines and all obstacle outcomes.
 * **Full Combo** requires a clear without a reset. **Perfect Run** also requires at least one Perfect and no Great or Good. A collision can leave accuracy at 100% and still cost S+. On results the wall icon shows collisions, or a gold check if you dodged them all.
+
+### Reading the verdicts
+
+Beside the life bar, a check means success and an X means a mistake. A plus or minus shows which way life moved. A mine or collision shows the actual change after limits, or LIFE LOST in 1 LIFE, and COMBO 0 if a streak broke. Movement arrows and their answers take priority. A mine hit or collision takes priority over a nearby avoidance for 0.65 s. No extra points or sounds for avoiding a mine.
+
+First-play estimates from the code. Y means likely clear, ? means easy to confuse, N means no clear cue. The columns ask whether the player can tell good from bad with sound off, by sound alone, and with both but without reading. They do not test recognition of exact grades.
+
+| Event | Muted | Sound only | No reading | Main clue or gap |
+| --- | --- | --- | --- | --- |
+| Perfect, Great, Good and bullseye | Y | ? | Y | Burst and pitch vary. Good can sound like a miss |
+| Miss or wrong hand | Y | Y | Y | Fall or stray, sweep or clink |
+| Twin half or pair, burst, split | ? | ? | ? | A part can succeed alone |
+| Hold tick, finish or break | ? | Y | Y | Pulse, ring or collapse |
+| Stray, shield or armour deflection | Y | ? | Y | X even when steel sparks |
+| Armour hit or miss, shield dropped | ? | ? | ? | Fall and knock can look alike when still |
+| Mine shot | Y | Y | Y | X, crunch and long buzz |
+| Mine avoided | Y | N | Y | Quiet check |
+| Wall or beam, hit or clear | Y | Y | Y | Cross or tick, crunch or air |
+| Slug shot, dodged or hit | ? | ? | ? | Check for a shot, quiet dodge easy to miss |
+| Combo and multiplier up or reset | ? | ? | ? | Digits, milestone chord, long streak loss louder |
+| Life down or up | Y | ? | Y | Minus or plus. Small gains have no separate sound |
+| Critical life and recovery | ? | Y | Y | Heartbeat and music opening up outside No-Fail |
+| Overdrive full, spent, denied or over | ? | ? | ? | Blocks and tones need learning |
+| Boss plates, stagger, burst or escape | ? | ? | ? | Breaks or turns away. Still mode loses movement |
+| Lesson pass, retry or move on | Y | ? | Y | Check, X or arrow. Click is neutral |
+| Fail or clear | Y | Y | Y | Dissolve and muffled music versus finish |
+| Results, stars, unlocks, medals, missions, best | Y | ? | Y | Stars and bells. One phrase can cover several rewards |
+| Grade, rank, pace and section comparisons | ? | N | ? | Letters, numbers and signs need context |
 
 ### Grades
 
@@ -669,7 +697,7 @@ The first launch leaves L R, TWIN, BURST, MINE, SLUG, OVERDRIVE and the splitter
 
 Most lessons need 75% hits. MINE, DODGE and SLUG also require avoiding every hazard, OVERDRIVE spending the charge. HOLD needs two of three heads and 60% of the ticks. After three failed attempts the next lesson starts anyway.
 
-Teach each step through demonstration, highlighting, stage icons and progress pips. Keep text to short labels and numbers. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
+After each try, show what counted and what was needed. A red X and a low miss sound mean retry. The line gives one thing to fix and says NO PENALTY. A green check, a chord and a pulse in both hands mean passed. A white arrow and menu click mean moving on without passing or finishing MIX. The last warm-up uses its own result even though the song starts either way. Completing the tutorial unlocks nothing that is otherwise gated, but it is offered once.
 
 ### Menus
 
@@ -764,7 +792,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | A creature in the sights of the gun that can break it | none | none | It rears back and shivers, straightening by its beat. The wrong hand's gun gets no reaction. Reduced motion: none |
 | Splitter, on top of the hit | Two short plucks of its note, a few cents apart, one to each side | As the hit | It comes apart in two |
 | Miss (expired) | Soft low down-sweep, −10 dB, no transient | 25 ms / 0.30 in the hand it was for, or both (pips 12 ms / 0.20) | Target crumbles into eight grey blocks that sink 0.3 m over 200 ms, red "MISS" (not on burst pips). The creature itself, greyed, turns tail and flees up, out over its own side of the field and away, wings beating fast, shrinking from the start so that it never hides the next target, and gone within 0.4 s (a pause holds it in flight, and a resume's count-in does not send it off again); burst mites, splitter shards and an armoured one with beats still to come stay (`quest/src/game/escape.rs`). Nothing comes at the player. Reduced motion leaves it out |
-| Stray | Dull clink, −8 dB | 8 ms / 0.20 | Tracer only |
+| Stray | Dull clink, −8 dB | 8 ms / 0.20, 32 ms if life falls (also on steel) | Tracer and X STRAY |
 | Shot turned away by a shield or a plate | Metallic clang, up to 120 ms | A knock (`CLANG_HAPTIC`, `plate_ring.rs`) | Sparks, and the metal rocks |
 | Slug shot down | An unpitched pop rising from 1 to 3 kHz, 80 ms | 18 ms / 0.50 | It bursts |
 | Wall or beam passed | Air rushing by | 18 ms / 0.40, both hands | A gold tick beside the score |

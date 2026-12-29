@@ -813,7 +813,7 @@ impl App {
             // Reserved: a dense frame's first cue burst must not grow it mid-song.
             cues: Vec::with_capacity(128),
             hits: HitPlanner::new(),
-            quads: Vec::new(),
+            quads: Vec::with_capacity(512), // Includes the two lines of a lesson verdict.
             play_lab: Label { text: String::with_capacity(32), x: 0.0, y: 0.0, px: 0.02, align: Align::Centre, colour: gui::TEXT, scale: 1.0 },
             perf: Perf::default(),
             perf_hud_forced: false,
@@ -1586,13 +1586,14 @@ impl App {
                     if r.play.finished() && now > r.last_note + beat {
                         tut.review(&r.play.judge);
                         let v = tut.finish(&r.play.score, input.t);
-                        let (sfx, gain) = match v {
-                            Verdict::Passed | Verdict::Done => (Sfx::Milestone, 0.6),
-                            Verdict::Retry => (Sfx::UiMove, 0.5),
-                            Verdict::MovedOn => (Sfx::UiSelect, 0.5),
+                        let result = tut.last_verdict().unwrap_or(v);
+                        let (sfx, gain) = match result {
+                            Verdict::Passed => (Sfx::Milestone, 0.6),
+                            Verdict::Retry => (Sfx::Miss, 0.4),
+                            Verdict::MovedOn | Verdict::Done => (Sfx::UiSelect, 0.5),
                         };
                         self.cues.push(Cue::Sfx(SfxCmd { sfx, pan: 0.0, gain, variant: r.play.milestone_key }));
-                        if matches!(v, Verdict::Passed | Verdict::Done) {
+                        if result == Verdict::Passed {
                             for hand in 0..2 {
                                 self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                             }
