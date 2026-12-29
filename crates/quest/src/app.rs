@@ -698,6 +698,7 @@ pub struct App {
     run: Option<Running>,
     /// RESUME posts new audio, but only a new run starts a timing report.
     run_serial: u32,
+    attempts: Attempts,
     endless_carry: Option<EndlessCarry>,
     /// The song and difficulty that last had lessons before them. Until
     /// another chart starts they ask for none again (also after RESTART), so
@@ -793,6 +794,7 @@ impl App {
             rate,
             run: None,
             run_serial: 0,
+            attempts: Attempts::default(),
             endless_carry: None,
             warmed_up: None,
             recentre_waits: false,
@@ -1137,6 +1139,7 @@ impl App {
         }
         self.fe.pause(&mut self.cmds);
         self.pause_needs_pose = true;
+        self.attempts.snapshot();
         log::info!("run pause");
         if let Some(r) = self.run.as_ref().filter(|r| r.endless.is_some()) {
             self.fe.endless_paused(&r.play.score, &mut self.cmds);
@@ -1492,6 +1495,9 @@ impl App {
                         // A clock gap can cover the last judgement. Finish
                         // the outgoing pass before saving its practice best.
                         polls.judge(&mut r.play, &r.gap, anc, pass::Pass::Ending(l), &mut self.cues);
+                        for o in r.play.outcomes() {
+                            self.attempts.record(o, self.rate);
+                        }
                         let sc = &r.play.score;
                         if sc.perfect + sc.great + sc.good + sc.miss > 0 {
                             let (acc, fc) = (sc.accuracy_bp(), sc.full_combo());
@@ -1559,6 +1565,7 @@ impl App {
                     r.danger.drop_pulse(&r.prep, input.t, &mut self.cues);
                 }
                 for o in r.play.outcomes().iter().filter(|_| r.watch.is_none()) {
+                    self.attempts.record(o, self.rate);
                     let hit = matches!(o.judgement, Judgement::Perfect | Judgement::Great | Judgement::Good);
                     if hit && matches!(o.part, Part::Note | Part::TwinHalf | Part::Pip(_)) {
                         self.perf.judgement(o.error as f32 * 1000.0 / self.rate as f32);
@@ -1696,12 +1703,14 @@ impl App {
         // A pause on this very frame goes first: the song starts after it.
         if warm && self.fe.screen() == Screen::Playing {
             if let Some(start) = self.fe.start_again() {
+                self.attempts.snapshot();
                 log::info!("run quit");
                 self.cmds.push(start);
             }
             self.run_commands(host, self.placed_head);
         }
         if watch_done {
+            self.attempts.snapshot();
             log::info!("run quit");
             self.run = None;
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
@@ -1715,6 +1724,7 @@ impl App {
             // The next drop replaces this run in StartSong, on this frame.
             if let Some(r) = &self.run {
                 let score = r.play.score.clone();
+                self.attempts.snapshot();
                 log::info!("endless drop cleared: score {} life {:.0}", score.score, score.health);
                 self.cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Milestone, pan: 0.0, gain: 0.6, variant: r.play.milestone_key }));
                 for hand in 0..2 {
@@ -1731,6 +1741,7 @@ impl App {
             self.run_commands(host, self.placed_head);
         }
         if let Some(r) = self.run.take_if(|_| drop_failed) {
+            self.attempts.snapshot();
             log::info!("run quit");
             host.post(Request { events: None, start: 0, playing: false, loop_end: None, loop_fade: 0, delay_secs: None, music_trim: None });
             host.lowpass(20_000.0, 300.0);
@@ -1744,6 +1755,7 @@ impl App {
             let song_id = self.fe.songs[r.song].id;
             // Before the end: the log reader closes the run there.
             log::info!("{}", std::mem::take(&mut self.hits.tally).line());
+            self.attempts.snapshot();
             log::info!("{}", runlog::end(&result));
             self.fe.song_finished(result, &mut self.cmds);
             // Keep the run for Watch Replay; the best run per chart goes to disk.
@@ -2281,6 +2293,7 @@ impl App {
         host.lowpass(20_000.0, 100.0);
         self.preview = None;
         self.pace_load = None;
+        self.attempts = Attempts::default();
         log::info!("{}", runlog::start(runlog::Kind::Tutorial, prep.spec.id, diff, 100, play.modifier(), &self.fe.profile));
         self.run_serial = self.run_serial.wrapping_add(1);
         self.run = Some(Running {
@@ -2551,6 +2564,7 @@ impl App {
                     (_, Some(_)) => runlog::Kind::Section,
                     _ => runlog::Kind::Song,
                 };
+                self.attempts = Attempts::default();
                 log::info!("{}", runlog::start(kind, prep.spec.id, difficulty, speed_pct, modifier, &self.fe.profile));
                 self.run_serial = self.run_serial.wrapping_add(1);
                 self.hits.tally = Default::default();
@@ -2719,6 +2733,7 @@ impl App {
                     host.lowpass(20_000.0, 100.0);
                     self.preview = None;
                     let kind = if lr.auto { runlog::Kind::Auto } else { runlog::Kind::Replay };
+                    self.attempts = Attempts::default();
                     log::info!("{}", runlog::start(kind, lr.prep.spec.id, lr.diff, lr.prep.speed_pct, modifier, &self.fe.profile));
                     self.run_serial = self.run_serial.wrapping_add(1);
                     self.hits.tally = Default::default();
@@ -2749,6 +2764,7 @@ impl App {
                 }
             }
             Command::StopReplay => {
+                self.attempts.snapshot();
                 log::info!("run quit");
                 self.run = None;
                 self.pending = None;
@@ -2757,6 +2773,7 @@ impl App {
                 host.lowpass(20_000.0, 100.0);
             }
             Command::QuitSong => {
+                self.attempts.snapshot();
                 log::info!("run quit");
                 self.run = None;
                 self.pending = None;
@@ -5836,6 +5853,8 @@ mod tests {
             }
             let r = rig.app.run.as_ref().unwrap();
             assert_eq!(r.section.as_ref().unwrap().last, Some(expected), "{notes}");
+            assert_eq!(rig.app.attempts.hands[1], [0, 0, 1, 0, 0]);
+            assert_eq!(rig.app.attempts.faults[if hold { 3 } else { 0 }], 1);
             let id = rig.app.fe.songs[song].id;
             assert_eq!(rig.app.fe.profile.practice_best(id, diff, bar, bars), Some(expected));
             assert_eq!((r.play.score.score, r.play.score.stray, r.play.score.miss), (0, 0, 0));
@@ -6966,5 +6985,46 @@ mod tests {
             rig.step(&[], None, false);
         }
         assert!(rig.app.run.is_none() && rig.app.start_target().is_none() && rig.app.pending.is_none());
+    }
+}
+
+/// Cumulative over live attempts, including retries inside one lesson or section.
+#[derive(Default)]
+struct Attempts {
+    hands: [[u32; 5]; 2],
+    faults: [u32; 8],
+    pending: u32,
+}
+
+impl Attempts {
+    fn record(&mut self, o: &pulsefire_core::judge::Outcome, rate: u32) {
+        use Judgement::*;
+        match (o.judgement, o.part) {
+            (Perfect | Great | Good, Part::Note | Part::TwinHalf | Part::Pip(_)) => {
+                let Some(hand) = o.hand else { return };
+                // The second Twin's grade carries the worse half's error.
+                // Use this trigger's actual frame for both hands.
+                let delta = (i128::from(o.frame) - i128::from(o.target_frame)) * 1000;
+                let bin = [-60, -20, 20, 60].partition_point(|&ms| delta >= ms * i128::from(rate));
+                self.hands[hand as usize][bin] += 1;
+            }
+            (Miss, Part::Note) => self.faults[usize::from(o.hand.is_some())] += 1,
+            (Miss, Part::Pip(_)) => self.faults[2] += 1,
+            (Miss, Part::Break) => self.faults[3] += 1,
+            (Miss, Part::Tick(_)) => self.faults[4] += 1,
+            (MineHit, Part::Note) => self.faults[5] += 1,
+            (MineHit, Part::Obstacle) => self.faults[6] += 1,
+            (Stray, _) => self.faults[7] += 1,
+            _ => return,
+        }
+        self.pending += 1;
+        if self.pending >= 64 {
+            self.snapshot();
+        }
+    }
+
+    fn snapshot(&mut self) {
+        log::info!("attempts L {:?} R {:?} faults {:?}", self.hands[0], self.hands[1], self.faults);
+        self.pending = 0;
     }
 }

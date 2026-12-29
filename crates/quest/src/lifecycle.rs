@@ -338,6 +338,7 @@ impl Lifecycle {
         self.reset_gates |= previous.blocks_input() != self.tracking.blocks_input()
             || (tracked && !playing && previous.lost_pose());
         if self.tracking == HeadTracking::Lost && previous != HeadTracking::Lost {
+            log::warn!("head tracking lost");
             self.pending_pause |= !self.suspended;
         }
         // After queue overflow fall back to the same checks as a system

@@ -137,6 +137,8 @@ class Log:
     def __init__(self, lines):
         self.hits = {k: [] for k in FORMATS}
         self.runs, self.launches, self.errors, self.refused = [], [], [], []
+        self.events = Counter()
+        self.floor = "-"
         self.lines = 0
         self.run, self.live, self.warm = None, False, 0
         self.missed = self.frames = self.xruns = None
@@ -160,7 +162,8 @@ class Log:
                 self.line(m.group(1).rstrip())
 
     def line(self, s):
-        got = {k: m.groups() for k, r in RE.items() if (m := r.search(s))}
+        # whole() already parses song_part. Its unanchored name scans long lines quadratically.
+        got = {k: m.groups() for k, r in RE.items() if k != "song_part" and (m := r.search(s))}
         for k, g in got.items():
             self.hits[k].append(g)
         if "ERROR_" in s and not s.startswith("perf "):
@@ -183,6 +186,7 @@ class Log:
                 self.returns += 1
                 self.absent = False
         if "start" in got:
+            self.floor = "-"
             self.close("app restarted")
             self.audio_rate = None
             self.xrun_transition = False
@@ -205,10 +209,13 @@ class Log:
             self.mixed_frames = True
         if "run" in got:
             self.close("restarted")
-            words = dict(w.split("=", 1) for w in s.split() if "=" in w)
+            words = dict(zip(("kind", "song", "diff"), got["run"]))
+            for key, value in re.findall(r" (speed|mod|assist|seated|input_ms|visual_ms|aim_deg)=(\S+)", s):
+                words[key] = value
             self.run = {**words, **here, "rates": set(), "switches": [], "perf": [], "missed": 0, "frames": 0, "xruns": 0, "over": 0, "callbacks": 0, "end": "log ends", "launch": len(self.launches)}
             self.runs.append(self.run)
             self.live, self.warm, self.intervals = True, WARM_UP, 0
+        self.diagnostic(s)
         if "pause" in got:
             self.live = False
         if "resume" in got:
@@ -219,7 +226,10 @@ class Log:
             self.run["hits"] = [num(x) for x in got["hits"]]
         if "end" in got:
             if self.run:
-                self.run.update(w.split("=", 1) for w in s.split() if "=" in w)
+                fields = dict(w.split("=", 1) for w in s.split() if "=" in w)
+                for key in ("grade", "acc", "mean_ms", "sd_ms", "score", "perfect", "great", "good", "miss", "mine", "stray", "boss", "aim_l", "aim_r"):
+                    if key in fields:
+                        self.run[key] = fields[key]
             self.close("cleared" if got["end"][0] == "1" else "failed")
         # Display events can capture a round trip between two perf samples.
         if "refresh_change" in got and self.run and self.live:
@@ -263,6 +273,9 @@ class Log:
             self.frame_gap_peak = max(self.frame_gap_peak, int(ahead[2] or 0))
         if "state" in got or sample:
             x = num(got["state"][2] if "state" in got else sample[0])
+            if not math.isfinite(x) or x < 0:
+                return
+            self.events["audio"] += 1
             d = grown(self.xruns, x)
             self.xruns_total += x if self.xruns is None else d
             self.xruns = x
@@ -301,6 +314,7 @@ class Log:
         # to each live report so a short switch cannot hide behind a median.
         r["rates"].add(next((hz for hz in GPU_BUDGET_MS if abs(f[0] - hz) < 3), f[0]))
         self.intervals += frames
+        r["edges"] = [{k: tuple(map(num, got[k])) for k in ("sync", "display") if k in got}]
         if self.warm > 0:
             self.warm -= 1
             return
@@ -336,6 +350,65 @@ class Log:
         self.run, self.live = None, False
 
 
+    def diagnostic(self, s):
+        if s == "head tracking lost":
+            self.events["head"] += 1
+        if m := re.fullmatch(r"(Left|Right) controller lost mid-song: pausing", s):
+            self.events[m[1]] += 1
+        if re.fullmatch(r"quality step [0-9]+: one given back", s):
+            self.events["up"] += 1
+        if s.startswith("trace "):
+            self.events["trace"] += 1
+        if m := re.fullmatch(r"play space (STAGE|LOCAL_FLOOR(?:_EXT)?|LOCAL), floor y -?\d+\.\d+ m", s):
+            self.floor = m[1]
+        if s.startswith("estimated LOCAL floor y "):
+            self.floor = "LOCAL-fit"
+        if self.run:
+            r = self.run
+            r["floor"] = self.floor
+            if self.live and (m := re.search(r" (?:output latency ~|sfxdrop \d+ lat )(-?\d{1,5}(?:\.\d+)?)ms", s)):
+                r["audio_ms"] = m[1]
+            if s.startswith("attempts ") and r.get("kind") not in ("auto", "replay"):
+                group = lambda n: r"\[(\d{1,10}" + r"(?:, \d{1,10}){" + str(n - 1) + r"})\]"
+                if m := re.fullmatch("attempts L " + group(5) + " R " + group(5) + " faults " + group(8), s):
+                    r["attempts"] = " ".join(x.replace(" ", "") for x in m.groups())
+
+
+SONG_IDS = set("first-light glasswork ember-relay static-bloom lantern-drift copper-circuit undertow "
+               "parallax-engine moth-parade salt-radio second-wind night-courier tin-carousel".split())
+
+
+def page(log):
+    h = log.hits
+    audio = log.events["audio"]
+    xr = show(log.xruns_total, 0) if audio else "-"
+    out = [
+        f"Pulsefire launches {len(log.launches)}  panic {len(h['panic'])} fatal {len(h['fatal'])} "
+        f"trace lines {log.events['trace']}  last floor {log.floor} (LOCAL starts assumed)",
+        f"Tracking losses head/L/R {log.events['head']}/{log.events['Left']}/{log.events['Right']}  "
+        f"quality down/up {len(h['shed'])}/{log.events['up']}  xruns {xr} (mixed {log.mixed_xruns:g})",
+        "Hit bins L R (ms, cuts -60,-20,+20,+60 inclusive on right side, late positive).",
+        "Fault events: expired,twin gap,pip expired,hold break,tick lost,mine,obstacle,stray.",
+        "Latest cumulative snapshot incl retries. Open runs may be partial. - means unavailable.",
+        "Whole frame ms and estimated drops. Comp rise/sum sampled. Edge ms rolling across runs.",
+        "# song/diff/kind end floor Hz frames p50/p99/max drop comp sync50/99 display50/99 audio~ms | L R faults",
+    ]
+    for i, r in enumerate(log.runs, 1):
+        w = r.get("whole", {})
+        frame = "/".join(show(w["frame"][j], 2) for j in (0, 1, 3)) if "frame" in w else "-"
+        comp = "/".join(show(x, 0) for x in w["comp"][1:]) if "comp" in w else "-"
+        field = lambda k: show(w[k], 0) if k in w else "-"
+        p = r.get("edges", [])
+        song = r["song"] if r["song"] in SONG_IDS else "?"
+        diff = r["diff"] if r["diff"] in ("easy", "normal", "hard", "expert") else "?"
+        kind = r["kind"] if r["kind"] in ("auto", "replay", "song", "section", "tutorial", "endless") else "?"
+        label = f"{song}/{diff}/{kind}"
+        out.append(f"{i} {label} {r['end']} {r['floor']} "
+                   f"{field('hz')} {field('frames')} {frame} {field('dropped')} {comp} "
+                   f"{latest_taps(p, 'sync')} {latest_taps(p, 'display')} {r.get('audio_ms', '-')} | {r.get('attempts', '-')}")
+    return "\n".join(out)
+
+
 def mid(rows, key, i):
     v = [r[key][i] for r in rows if key in r]
     return statistics.median(v) if v else None
@@ -364,8 +437,8 @@ def run_table(log):
     rows = [head]
     for i, r in enumerate(log.runs, 1):
         p = r["perf"]
-        hit = f"{float(r['mean_ms']):+.0f}/{float(r['sd_ms']):.0f}" if "mean_ms" in r else "-"
-        end = " ".join([r["end"]] + ([r["grade"], r["acc"] + "%"] if "grade" in r else []))
+        hit = f"{num(r['mean_ms']):+.0f}/{num(r['sd_ms']):.0f}" if "mean_ms" in r and "sd_ms" in r else "-"
+        end = " ".join([r["end"]] + ([r["grade"], r["acc"] + "%"] if "grade" in r and "acc" in r else []))
         rows.append([str(i), r["song"], r["diff"], r["kind"], rate_label(r), p[-1]["fov"] if p else "-", r["eye"], r["skip"], r["poll"],
                      f"{r['missed']:.0f}/{r['frames']:.0f}", show(mid(p, "gpu", 0)), show(top(p, "gpu", 1)), show(top(p, "cpu", 1)),
                      latest_taps(p, "sync"), latest_taps(p, "display"),
@@ -592,6 +665,7 @@ def report(text):
         return "No pulsefire lines. Capture with: adb logcat -s pulsefire > pf-session.log"
     builds = ", ".join(dict.fromkeys(x["build"] for x in log.launches)) or "unknown (start line missing)"
     out = [f"{log.lines} lines, {len(log.launches)} launches, build {builds}", ""]
+    out += [page(log), ""]
     if log.runs:
         out += ["Runs (nominal perf Hz and frame counts include warm-up, GPU p50 median, GPU/CPU p99 worst, timings in ms)",
                 "Timing columns skip the first 8 reports and require 602 measured intervals after start or resume.",
@@ -657,6 +731,18 @@ def self_test():
     gone = [f for f in FORMATS.values() if f not in src]
     assert not gone, f"log lines no longer in the source: {gone}"
     assert "device-mixer {}fr peak {}fr buffer {}" in src
+    probe = Log([])
+    probe.line("play space LOCAL, floor y -1.60 m")
+    probe.line("run start kind=song song=glasswork diff=normal")
+    probe.line("estimated LOCAL floor y -1.72 m")
+    a = "attempts L [0, 1, 2, 3, 4] R [4, 3, 2, 1, 0] faults [1, 2, 3, 4, 5, 6, 7, 8]"
+    for line in [a, "run pause", "run resume", a, a[:-2], "head tracking lost",
+                 "Left controller lost mid-song: pausing", "quality step 1: one given back",
+                 "audio state Started Exclusive xruns 2 grows 0 output latency ~9.3ms", "run quit"]:
+        probe.line(line)
+    result = page(probe)
+    assert "LOCAL-fit" in result and "1/1/0" in result and "down/up 0/1" in result
+    assert result.count("9.3 | 0,1,2,3,4 4,3,2,1,0 1,2,3,4,5,6,7,8") == 1
     events = Log([
         "W/pulsefire: perf notification GPU/RENDERING: NORMAL -> WARNING",
         "W/pulsefire: perf notification GPU/RENDERING: WARNING -> NORMAL",
@@ -1048,6 +1134,9 @@ if __name__ == "__main__":
         self_test()
         self_test_whole()
         self_test_lab()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--page":
+        log = Log(pathlib.Path(sys.argv[2]).read_text(errors="replace").splitlines())
+        print(page(log) if log.lines else "NO PULSEFIRE LOGS")
     elif len(sys.argv) == 3 and sys.argv[1] == "--lab":
         print(lab(pathlib.Path(sys.argv[2]).read_text(errors="replace"), KNOBS.read_text()))
     elif len(sys.argv) == 2:

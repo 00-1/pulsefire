@@ -107,8 +107,25 @@ fn android_main(app: android_activity::AndroidApp) {
             .with_max_level(log::LevelFilter::Info)
             .with_tag("pulsefire"),
     );
-    std::panic::set_hook(Box::new(|info| {
+    let dir = app.internal_data_path();
+    std::panic::set_hook(Box::new(move |panic| {
+        use std::io::Write;
+        // Never print the payload. It may include user data.
+        let info = panic.location().map_or_else(|| "unknown".to_owned(), |loc| {
+            let file = loc.file().rsplit('/').next().unwrap_or("unknown");
+            format!("{file}:{}", loc.line())
+        });
         log::error!("panic: {info}");
+        let trace = std::backtrace::Backtrace::force_capture();
+        let report = format!("panic: {info}\n{trace}\n");
+        for line in report.lines().skip(1).take(80) {
+            log::error!("trace {line}");
+        }
+        if let Some(dir) = &dir {
+            if let Ok(mut file) = std::fs::File::create(dir.join("last-panic.txt")) {
+                let _ = file.write_all(report.as_bytes()).and_then(|_| file.sync_all());
+            }
+        }
     }));
     // The commit a CI build was made from; "local" elsewhere.
     log::info!("pulsefire {} ({}) starting", env!("CARGO_PKG_VERSION"), option_env!("GITHUB_SHA").map_or("local", |s| s.get(..9).unwrap_or(s)));
