@@ -2633,9 +2633,9 @@ mod tests {
         let mut seed = 17_u32;
         let mut sample = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            i64::from(seed % 501) - 250
+            i64::from(seed % 331) - 80
         };
-        for (click, flash) in [(-200, 50), (249, -100), (250, 0)].into_iter().chain((0..32).map(|_| (sample(), sample()))) {
+        for (click, flash) in [(-80, 50), (249, -100), (250, 0)].into_iter().chain((0..32).map(|_| (sample(), sample()))) {
             let mut d = Driver::new();
             d.fe.set_calibration_enabled(true, 48_000);
             d.fe.profile.calibrated = true;

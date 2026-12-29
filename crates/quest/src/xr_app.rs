@@ -658,6 +658,10 @@ unsafe fn run_vulkan(
     let mut views = [xr::View { pose: xr::Posef::IDENTITY, fov: xr::Fovf::default() }; VIEW_COUNT as usize];
     let mut stats_at = Instant::now();
     let mut perf_at = Instant::now();
+    // The runtime can take a refresh request made at READY and never act on it
+    // (Quest 3, Horizon OS 210): ask again once focused, a few times at most.
+    let mut refresh_tries = 0_u8;
+    let mut refresh_at = Instant::now();
     // One `perf song` line as each run ends (`song_perf.rs`).
     let mut song_perf = crate::song_perf::SongPerf::default();
     // Runtime-side counters (XR_META_performance_metrics), once the session runs.
@@ -815,6 +819,10 @@ unsafe fn run_vulkan(
                         xr::SessionState::LOSS_PENDING => XrState::LossPending,
                         _ => XrState::Other,
                     };
+                    if state == XrState::Focused {
+                        refresh_tries = 0;
+                        refresh_at = Instant::now();
+                    }
                     match lc.session(state) {
                         SessionAction::Begin => {
                             match session.begin(VIEW_TYPE) {
@@ -914,6 +922,13 @@ unsafe fn run_vulkan(
                 recentre.request();
             }
             game.perf.gap();
+        }
+        if lc.running() && avail.fb_display_refresh_rate && refresh_tries < 4 && refresh_at.elapsed() >= Duration::from_secs(1) {
+            refresh_at = Instant::now();
+            refresh_tries += 1;
+            if set_refresh_rate(&session, game.fe.profile.settings.get(Key::RefreshRate) as f32) {
+                refresh_tries = u8::MAX;
+            }
         }
         // RETRY with audio off: open a fresh stream (a new recovery budget).
         let retry = lc.running() && std::mem::take(&mut retry_audio) && audio.is_none();
@@ -2257,8 +2272,8 @@ fn set_thread_roles(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) 
 fn set_thread_roles(_: &xr::Instance, _: &xr::Session<xr::Vulkan>) {}
 
 /// Request the highest offered refresh rate at or below `want` (the
-/// REFRESH setting), else the default.
-fn set_refresh_rate(session: &xr::Session<xr::Vulkan>, want: f32) {
+/// REFRESH setting), else the default. True when nothing is left to ask for.
+fn set_refresh_rate(session: &xr::Session<xr::Vulkan>, want: f32) -> bool {
     match session.enumerate_display_refresh_rates() {
         Ok(rates) => {
             log::info!("display refresh rates {rates:?}, want {want}");
@@ -2266,16 +2281,24 @@ fn set_refresh_rate(session: &xr::Session<xr::Vulkan>, want: f32) {
                 // The change comes later, as DisplayRefreshRateChangedFB, or
                 // not at all if this is the rate already.
                 match session.get_display_refresh_rate() {
-                    Ok(now) if now == hz => log::info!("display refresh rate now {hz} Hz"),
+                    Ok(now) if now == hz => {
+                        log::info!("display refresh rate now {hz} Hz");
+                        return true;
+                    }
                     Ok(now) => log::info!("requesting display refresh {hz} Hz, {now} Hz until then"),
                     Err(e) => log::warn!("query display refresh rate: {e}"),
                 }
                 if let Err(e) = session.request_display_refresh_rate(hz) {
                     log::warn!("request {hz} Hz failed: {e}");
                 }
+                return false;
             }
+            true
         }
-        Err(e) => log::warn!("enumerate refresh rates: {e}"),
+        Err(e) => {
+            log::warn!("enumerate refresh rates: {e}");
+            false
+        }
     }
 }
 

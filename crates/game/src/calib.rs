@@ -190,6 +190,7 @@ pub fn error_text(e: &TapError) -> (String, String) {
     match e {
         TapError::TooFewTaps { got, need } => ("TAPS".into(), format!("{got} / {need}")),
         TapError::Unsteady { mad_ms } => ("UNEVEN".into(), format!("{mad_ms:.0} MS > 25")),
+        TapError::Early { median_ms } => ("TOO EARLY".into(), format!("{median_ms:+.0} MS")),
         TapError::OutOfRange { median_ms } => ("OFFSET".into(), format!("{median_ms:+.0} MS")),
     }
 }

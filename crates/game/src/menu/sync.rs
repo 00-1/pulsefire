@@ -43,7 +43,7 @@ impl FrontEnd {
         let start = if self.profile.calibrated {
             self.profile.route_guess.map(|_| s.get(Key::VisualOffset) + was - input)
         } else {
-            (input.abs() > LATE_OUTPUT_MS && s.get(Key::VisualOffset) == 0).then_some(-input)
+            (input > LATE_OUTPUT_MS && s.get(Key::VisualOffset) == 0).then_some(-input)
         };
         if let Some(v) = start {
             s.set(Key::VisualOffset, v);

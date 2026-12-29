@@ -112,7 +112,7 @@ impl FrontEnd {
     pub(super) fn guide_timed(&mut self, median_ms: Option<f32>, cmds: &mut Vec<Command>) {
         if let Some(ms) = median_ms {
             let input = self.profile.settings.set(Key::InputOffset, ms.round() as i32);
-            let visual = if input.abs() > LATE_OUTPUT_MS { -input } else { 0 };
+            let visual = if input > LATE_OUTPUT_MS { -input } else { 0 };
             self.profile.settings.set(Key::VisualOffset, visual);
             self.profile.calibrated = true;
             self.calibration_done();

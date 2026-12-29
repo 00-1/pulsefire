@@ -86,3 +86,20 @@ fn verify_can_be_cancelled_interrupted_and_skipped() {
     d.click(Act::CalSkip);
     assert!(d.fe.layout().find(Act::CalDone).is_some());
 }
+
+#[test]
+fn taps_far_ahead_of_the_clicks_are_tried_again_and_change_nothing() {
+    let mut d = Driver::new();
+    d.fe.set_calibration_enabled(true, 48_000);
+    d.click(Act::Calibrate);
+    d.click(Act::CalStart);
+    run_step(&mut d, -160, 4);
+    let l = d.fe.layout();
+    assert!(l.find(Act::CalAccept).is_none(), "nothing to accept");
+    assert!(l.labels.iter().any(|l| l.text == "TOO EARLY"));
+    d.click(Act::CalRetry);
+    run_step(&mut d, -70, 4);
+    d.click(Act::CalAccept);
+    assert_eq!(d.fe.profile.settings.get(Key::InputOffset), -70);
+    assert_eq!(d.fe.profile.settings.get(Key::VisualOffset), 0, "early taps never move the picture");
+}

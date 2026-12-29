@@ -19,6 +19,10 @@ pub const MAX_MAD_MS: f64 = 25.0;
 pub const FINE_STEP_MS: f32 = 2.0;
 /// Offsets beyond this are treated as input errors.
 pub const MAX_OFFSET_MS: f32 = 250.0;
+/// Steady taps further ahead of the clicks than this are the player running
+/// ahead, not the machine: sound can only be late. Seen on the first real
+/// headset run, which saved -150 ms and moved the picture by as much.
+pub const MAX_EARLY_MS: f32 = 80.0;
 /// Histogram: 13 bins of 10 ms around [`TapResult::centre_ms`] (65 ms each
 /// way; outer bins clamp).
 pub const HIST_BINS: usize = 13;
@@ -54,6 +58,8 @@ pub enum TapError {
     TooFewTaps { got: usize, need: usize },
     Unsteady { mad_ms: f32 },
     OutOfRange { median_ms: f32 },
+    /// Steady, but ahead of the clicks by more than [`MAX_EARLY_MS`].
+    Early { median_ms: f32 },
 }
 
 impl TapSession {
@@ -128,6 +134,9 @@ impl TapSession {
         }
         if f64::from(r.mad_ms) > MAX_MAD_MS {
             return Err(TapError::Unsteady { mad_ms: r.mad_ms });
+        }
+        if r.median_ms < -MAX_EARLY_MS {
+            return Err(TapError::Early { median_ms: r.median_ms });
         }
         Ok(r)
     }
@@ -296,8 +305,10 @@ mod tests {
                             assert_eq!(session.tap(f + 1), None);
                         }
                     }
-                    if extra == 0 {
-                        assert_eq!(session.result().unwrap().median_ms, sign as f32 * 250.0);
+                    if extra == 0 && sign < 0 {
+                        assert_eq!(session.result(), Err(TapError::Early { median_ms: -250.0 }));
+                    } else if extra == 0 {
+                        assert_eq!(session.result().unwrap().median_ms, 250.0);
                     } else {
                         assert!(matches!(session.result(), Err(TapError::OutOfRange { .. })));
                     }
