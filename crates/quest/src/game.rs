@@ -1351,7 +1351,8 @@ impl Play {
                 (Part::Obstacle, Judgement::MinePassed) if o.hand.is_some() => Some(("✓ SLUG", true)),
                 (Part::Note, Judgement::MineHit) => Some(("X MINE", false)),
                 (Part::Note, Judgement::MinePassed) => Some(("✓ AVOIDED", true)),
-                (_, Judgement::Stray) => Some(("X STRAY", false)),
+                // A free stray is explained at the target. Nag here only when it costs life.
+                (_, Judgement::Stray) if delta < 0.0 => Some(("X STRAY", false)),
                 _ => None,
             };
             if let Some((word, ok)) = notice {
@@ -1664,8 +1665,12 @@ impl Play {
                 }
                 let size = self.judge.radius * 0.85;
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
-                self.say(FxKind::Advice("BREAK", 0), a(o.pos), t, [0.52; 3]);
-                self.first_break.get_or_insert((a(o.pos), t));
+                // The first break of a run says HOLD instead, one word at a time.
+                if self.first_break.is_some() {
+                    self.say(FxKind::Advice("BREAK", 0), a(o.pos), t, [0.52; 3]);
+                } else {
+                    self.first_break = Some((a(o.pos), t));
+                }
                 if self.view.reduce_motion {
                     self.still_rest = self.judge.holds().iter().enumerate().find(|(_, h)| Some(h.id) == o.note_id)
                         .map(|(i, h)| (i, ((o.frame - h.start) as f32 / (h.end - h.start).max(1) as f32).clamp(0.0, 1.0), t));
