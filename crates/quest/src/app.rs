@@ -1138,6 +1138,9 @@ impl App {
             return;
         }
         self.fe.pause(&mut self.cmds);
+        if self.run.as_ref().is_some_and(|r| r.play.sitting()) {
+            self.fe.offer_seated_restart();
+        }
         self.pause_needs_pose = true;
         self.attempts.snapshot();
         log::info!("run pause");
@@ -1867,7 +1870,7 @@ impl App {
                 // Watching: the recorded hands (ghost blasters) when the replay has them.
                 let ghost = r.watch.as_ref().and_then(|w| game::ghost_hands(&w.poses, frame, self.rate));
                 if let (Some(w), None) = (&r.watch, r.paused_frame) {
-                    r.play.watch_head(frame, &w.poses);
+                    r.play.watch_head(frame, &w.poses, &w.inputs);
                 }
                 r.play.build_tracked_scene(frame, input.t, beat, &r.prep.pulses, r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), input.head, scene);
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {

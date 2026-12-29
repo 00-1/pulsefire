@@ -106,6 +106,7 @@ pub enum Act {
     Back,
     Resume,
     Restart,
+    SitRestart,
     RestartAt(u32),
     FullSong,
     QuitSong,
@@ -467,6 +468,8 @@ pub struct FrontEnd {
     audio_fault: AudioFault,
     /// The controller whose loss paused the run, until it is back.
     hand_lost: Option<Hand>,
+    offer_seat: bool,
+    seat_offered: bool,
     quit_only: bool,
     rate: u32,
     t: f64,
@@ -680,6 +683,8 @@ impl FrontEnd {
             cal_return: Screen::Title,
             audio_fault: AudioFault::None,
             hand_lost: None,
+            offer_seat: false,
+            seat_offered: false,
             quit_only: false,
             rate: 48_000,
             t: 0.0,
@@ -801,6 +806,9 @@ impl FrontEnd {
         let was = self.screen;
         let streaming = self.calibration_running() || self.syncing() || self.verifying();
         self.screen = s;
+        if s != Screen::Paused {
+            self.offer_seat = false;
+        }
         if was == Screen::Results {
             self.drop_tally();
         }
@@ -863,6 +871,17 @@ impl FrontEnd {
     pub fn pause(&mut self, cmds: &mut Vec<Command>) {
         if self.screen == Screen::Playing {
             self.go(Screen::Paused, cmds);
+        }
+    }
+
+    /// Once per run, on a pause where a seated restart is possible.
+    pub fn offer_seated_restart(&mut self) {
+        if self.screen == Screen::Paused && !self.one_try() && !self.seat_offered && !self.profile.settings.flag(Key::Seated)
+            && self.profile.settings.obstacles() != pulsefire_core::obstacle::Level::Off
+        {
+            self.offer_seat = true;
+            self.seat_offered = true;
+            self.dirty = true;
         }
     }
 
@@ -1210,6 +1229,7 @@ impl FrontEnd {
         let speed_pct = if tut { 100 } else { speed_pct };
         let section = section.filter(|&i| !tut && usize::from(i) < self.sections(song).len());
         self.start_timing();
+        self.seat_offered = false;
         self.current = Some((song, d, no_fail));
         self.current_speed = speed_pct;
         self.current_section = section;
@@ -1397,6 +1417,13 @@ impl FrontEnd {
             Act::Resume => {
                 cmds.push(Command::Resume);
                 self.go(Screen::Playing, cmds);
+            }
+            Act::SitRestart => {
+                if self.offer_seat && !self.one_try() {
+                    self.profile.settings.set(Key::Seated, 1);
+                    cmds.push(Command::SaveProfile);
+                    self.activate_quiet(Act::Restart, cmds);
+                }
             }
             // A tour or an endless run gives one try.
             Act::Restart | Act::Retry | Act::RestartAt(_) | Act::FullSong if self.one_try() => {}
@@ -1982,7 +2009,11 @@ impl FrontEnd {
 
     fn pause_layout(&self) -> Layout<Act> {
         let mut l = Layout::new(1.2, 0.8);
-        l.label("PAUSED", 0.0, 0.375, ui::HEAD_PX * 1.4, Align::Centre, ui::ACCENT);
+        if self.offer_seat {
+            l.label("SITTING? WALLS ONLY", -0.08, 0.37, ui::BODY_PX, Align::Centre, ui::ACCENT);
+        } else {
+            l.label("PAUSED", 0.0, 0.375, ui::HEAD_PX * 1.4, Align::Centre, ui::ACCENT);
+        }
         if let Some((s, d, nf)) = self.current {
             let mut sp = if self.current_speed != 100 { format!(" {}", speed_label(self.current_speed)) } else { String::new() };
             if let Some(x) = self.current_section.and_then(|i| self.sections(s).get(usize::from(i)).cloned()) {
@@ -2011,8 +2042,14 @@ impl FrontEnd {
         let fault = !prompt && self.audio_fault != AudioFault::None;
         let practice = !self.one_try() && (self.current_section.is_some() || self.current_speed != 100);
         let cx = if prompt || fault || practice { -0.30 } else { 0.0 };
-        l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, ButtonLook::Primary);
-        l.row_button(Act::Restart, Rect::new(cx, -0.11, 0.62, 0.1), Icon::Retry, "RESTART", !self.one_try(), ButtonLook::Normal);
+        let resume = if self.offer_seat { ButtonLook::Normal } else { ButtonLook::Primary };
+        l.row_button(Act::Resume, Rect::new(cx, 0.05, 0.62, 0.12), Icon::Play, "RESUME", true, resume);
+        let restart = Rect::new(cx, -0.11, 0.62, 0.1);
+        if self.offer_seat {
+            l.row_button(Act::SitRestart, restart, Icon::Retry, "SIT + RETRY", true, ButtonLook::Primary);
+        } else {
+            l.row_button(Act::Restart, restart, Icon::Retry, "RESTART", !self.one_try(), ButtonLook::Normal);
+        }
         l.row_button(Act::QuitSong, Rect::new(cx, -0.24, 0.62, 0.1), Icon::Quit, "QUIT", true, ButtonLook::Normal);
         if let Some(h) = self.hand_lost {
             let text = if h == Hand::Left { "LEFT LOST" } else { "RIGHT LOST" };
@@ -2714,6 +2751,36 @@ mod tests {
                 _ => Some((200, -170)),
             };
             assert_eq!(p.route_offsets(Bluetooth), expected);
+        }
+    }
+
+    #[test]
+    fn seated_retry_is_optional_and_offered_once() {
+        for accept in [false, true] {
+            let mut d = Driver::new();
+            d.click(Act::Play);
+            d.click(Act::Start);
+            d.take();
+            d.fe.pause(&mut d.cmds);
+            d.fe.offer_seated_restart();
+            d.frame(MenuInput::default());
+            let l = d.fe.layout();
+            assert_no_collisions(l, "seated retry");
+            assert_eq!(l.buttons[d.fe.default_focus().unwrap()].act, Act::SitRestart);
+            assert!(l.labels.iter().any(|l| l.text == "SITTING? WALLS ONLY"));
+            if accept {
+                d.click(Act::SitRestart);
+                let commands = d.take();
+                assert!(commands.contains(&Command::SaveProfile));
+                assert!(commands.iter().any(|c| matches!(c, Command::StartSong { .. })));
+            } else {
+                d.click(Act::Resume);
+            }
+            assert_eq!(d.fe.profile.settings.flag(Key::Seated), accept);
+            d.fe.pause(&mut d.cmds);
+            d.fe.offer_seated_restart();
+            d.frame(MenuInput::default());
+            assert!(d.fe.layout().find(Act::SitRestart).is_none());
         }
     }
 
