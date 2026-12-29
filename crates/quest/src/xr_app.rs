@@ -392,6 +392,9 @@ pub fn run(app: AndroidApp) -> Res<()> {
     exts.khr_vulkan_enable2 = true;
     #[cfg(target_os = "android")]
     {
+        if !avail.khr_android_create_instance {
+            return Err("runtime lacks XR_KHR_android_create_instance".into());
+        }
         exts.khr_android_create_instance = true;
         exts.khr_android_thread_settings = avail.khr_android_thread_settings;
     }
@@ -568,10 +571,28 @@ unsafe fn run_vulkan(
 
     // Swapchain format: prefer sRGB RGBA8 so linear clear values are encoded correctly.
     let formats = session.enumerate_swapchain_formats().map_err(xe("swapchain formats"))?;
-    let format = [vk::Format::R8G8B8A8_SRGB, vk::Format::B8G8R8A8_SRGB]
-        .into_iter()
-        .find(|f| formats.contains(&(f.as_raw() as _)))
-        .unwrap_or_else(|| vk::Format::from_raw(formats[0] as _));
+    let format = color_format(&formats, |f| {
+        let features = vk_instance.get_physical_device_format_properties(pdev, f).optimal_tiling_features;
+        if !features.contains(vk::FormatFeatureFlags::COLOR_ATTACHMENT_BLEND) {
+            return false;
+        }
+        // Match the transient stereo color attachment in Renderer::with_cache.
+        match vk_instance.get_physical_device_image_format_properties(
+            pdev,
+            f,
+            vk::ImageType::TYPE_2D,
+            vk::ImageTiling::OPTIMAL,
+            vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+            vk::ImageCreateFlags::empty(),
+        ) {
+            Ok(p) => p.max_array_layers >= VIEW_COUNT && p.sample_counts.contains(vk::SampleCountFlags::TYPE_4),
+            Err(e) => {
+                log::warn!("swapchain format {} MSAA query: {e:?}", f.as_raw());
+                false
+            }
+        }
+    })
+    .ok_or_else(|| format!("no blendable stereo 4x color format in {formats:?}"))?;
     log::info!("swapchain format {}", format.as_raw());
 
     let hands = make_hands(instance, &session)?;
@@ -2258,6 +2279,29 @@ fn set_refresh_rate(session: &xr::Session<xr::Vulkan>, want: f32) {
     }
 }
 
+fn color_format(formats: &[u32], usable: impl Fn(vk::Format) -> bool) -> Option<vk::Format> {
+    [vk::Format::R8G8B8A8_SRGB, vk::Format::B8G8R8A8_SRGB]
+        .into_iter()
+        .filter(|f| formats.contains(&(f.as_raw() as u32)))
+        .chain(formats.iter().map(|&f| vk::Format::from_raw(f as i32)))
+        .find(|&f| usable(f))
+}
+
+#[test]
+fn swapchain_color_selection() {
+    use vk::Format as F;
+    let depth = F::D32_SFLOAT.as_raw() as u32;
+    let rgba = F::R8G8B8A8_SRGB.as_raw() as u32;
+    let bgra = F::B8G8R8A8_SRGB.as_raw() as u32;
+    let linear = F::R8G8B8A8_UNORM.as_raw() as u32;
+    let color = |f: F| f != F::D32_SFLOAT;
+    assert!(color_format(&[], color).is_none());
+    assert!(color_format(&[depth], color).is_none());
+    assert!(color_format(&[depth, linear], color) == Some(F::R8G8B8A8_UNORM));
+    assert!(color_format(&[linear, bgra, rgba], color) == Some(F::R8G8B8A8_SRGB));
+    assert!(color_format(&[rgba, bgra], |f| f == F::B8G8R8A8_SRGB) == Some(F::B8G8R8A8_SRGB));
+}
+
 unsafe fn make_swapchain(
     instance: &xr::Instance,
     system: xr::SystemId,
@@ -2279,6 +2323,14 @@ unsafe fn make_swapchain(
         width: crate::perf::scaled_side(v.recommended_image_rect_width, v.max_image_rect_width, scale),
         height: crate::perf::scaled_side(v.recommended_image_rect_height, v.max_image_rect_height, scale),
     };
+    // Both array layers share one extent, even with asymmetric view limits.
+    let resolution = vk::Extent2D {
+        width: resolution.width.min(v.max_image_rect_width).min(views[1].max_image_rect_width),
+        height: resolution.height.min(v.max_image_rect_height).min(views[1].max_image_rect_height),
+    };
+    if resolution.width == 0 || resolution.height == 0 {
+        return Err("runtime reported an empty eye extent".to_owned().into());
+    }
     log::info!("eye resolution {}x{} scale {scale}%", resolution.width, resolution.height);
     if renderer.fdm {
         let (handle, images, maps) = make_foveated_swapchain(instance, session, format, resolution)?;
@@ -2304,6 +2356,9 @@ unsafe fn make_swapchain(
         .into_iter()
         .map(vk::Image::from_raw)
         .collect();
+    if images.is_empty() || images.iter().any(|i| i.as_raw() == 0) {
+        return Err("runtime returned no usable swapchain images".to_owned().into());
+    }
     let targets = renderer.make_targets(&images, &[], resolution)?;
     Ok(Swapchain { handle, resolution, targets, fov_level: None })
 }
@@ -2398,10 +2453,13 @@ unsafe fn make_foveated_swapchain(
     )?;
     images.truncate(count as usize);
     maps.truncate(count as usize);
+    if images.is_empty() || images.iter().any(|i| i.image == 0) {
+        return Err("runtime returned no usable foveated images".to_owned().into());
+    }
     if let Some(m) = maps.first() {
         log::info!("density map {}x{} for {} images", m.width, m.height, count);
     }
-    if maps.iter().any(|m| m.image == 0) {
+    if maps.iter().any(|m| m.image == 0 || m.width == 0 || m.height == 0) {
         return Err("runtime returned no density map image".to_owned().into());
     }
     Ok((
