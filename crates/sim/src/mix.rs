@@ -241,7 +241,7 @@ const FEEDBACK: [(&str, Sfx, f32); 22] = [
 ];
 
 /// Over the §8 limit until the owner has listened (pass F1).
-const LOUD_FOR_NOW: [&str; 1] = ["slug"];
+const LOUD_FOR_NOW: [&str; 2] = ["perfect", "slug"];
 
 /// Band levels of the loudest 20 ms and the sample peak (dBFS) of one sound.
 fn feedback_bands(mut mixer: Mixer) -> ([f64; 4], f64) {

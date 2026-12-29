@@ -126,6 +126,10 @@ pub enum Sfx {
     Stray,
     /// Quiet filtered pulse on each held hold tick.
     HoldTick,
+    /// Trigger drum, phrase answer or gated beam. All follow hit volume.
+    Stroke { left: bool, layers: u8 },
+    Answer,
+    Beam { hand: u8, ms: u16 },
     /// The run has failed: a detuned buzz that sinks away (400 ms).
     Fail,
     /// Back out of danger: a rising fifth in the song's key (variant as
@@ -285,6 +289,9 @@ impl Sfx {
             Sfx::UiMove | Sfx::Metronome => 0.06,
             Sfx::UiSelect => SFX_TAIL_SECS,
             Sfx::HoldTick => 0.05,
+            Sfx::Stroke { .. } => 0.085,
+            Sfx::Answer => 0.30,
+            Sfx::Beam { ms, .. } => f32::from(ms.min(800)) * 0.001,
             Sfx::Obstacle(ObstacleCue::Slug) => SFX_TAIL_SECS,
             Sfx::Obstacle(_) => 0.09,
         }
@@ -347,7 +354,7 @@ impl Sfx {
     /// these are dropped first. They also lose their voice to a feedback sound.
     /// Feedback sounds are the shot click, judgements, the calibration click and select.
     pub fn cosmetic(self) -> bool {
-        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Rush | Sfx::Smash)
+        matches!(self, Sfx::Reward(_) | Sfx::Bullseye | Sfx::Milestone | Sfx::Recover | Sfx::Answer | Sfx::Beam { .. } | Sfx::HoldTick | Sfx::Stray | Sfx::UiMove | Sfx::Whoosh | Sfx::BossRise | Sfx::BossSink | Sfx::Split | Sfx::Clang | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Rush | Sfx::Smash)
     }
 
     /// A phrase over the music that ducks under a hit on the same tick.
@@ -358,7 +365,7 @@ impl Sfx {
     /// The boss's fight, a gunship on its way in, taking aim or turning
     /// away, or a wall or beam on its way in.
     pub(crate) fn stops_with_music(self) -> bool {
-        matches!(self, Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop | Gunship::Gather | Gunship::Leave) | Sfx::Rush)
+        matches!(self, Sfx::Answer | Sfx::Beam { .. } | Sfx::BossRise | Sfx::BossSink | Sfx::Gunship(Gunship::Swoop | Gunship::Gather | Gunship::Leave) | Sfx::Rush)
     }
 
     /// A judgement sound that a combo accent on the same tick ducks under.
@@ -745,7 +752,7 @@ impl Voice {
         if self.tier == 0.0 {
             return grade;
         }
-        let k = TIER_GLOW * self.tier;
+        let k = TIER_GLOW * self.tier * if self.patch == Patch::Sfx(Sfx::HitPerfect) && self.impact == Impact::Plain && self.freq > 0.0 { 0.6 } else { 1.0 };
         grade * (1.0 - 0.5 * k) + sine(adv(&mut self.ph[3], (4.0 * f0).min(0.4 / dt), dt)) * decay(t, 0.06) * k
     }
 
@@ -988,18 +995,47 @@ impl Voice {
                 let blip = sine(adv(&mut self.ph[0], f, dt)) * decay(t, 0.02) * 0.35;
                 ((n - low) * decay(t, 0.01) + blip) * v * 0.5
             }
+            Patch::Sfx(Sfx::Stroke { left, layers }) => {
+                // A falling drum skin settles one or two octaves below the tune.
+                // Its second partial carries the weight on small speakers.
+                let f = self.freq * if left && self.freq >= 800.0 { 0.25 } else { 0.5 };
+                let p = adv(&mut self.ph[0], f * (1.0 + 1.6 * decay(t, 0.004)), dt);
+                let skin = sine(p) + if left { 0.24 } else { 0.44 } * sine(2.0 * p);
+                let mut y = skin * decay(t, 0.024);
+                if layers >= 1 {
+                    y += 0.32 * sine(3.0 * p) * decay(t, 0.032);
+                }
+                if layers >= 2 {
+                    y += 0.22 * sine(4.0 * p) * decay(t, 0.045);
+                }
+                y * v * 0.49
+            }
+            Patch::Sfx(Sfx::Answer) => {
+                let p = adv(&mut self.ph[0], self.freq * 0.5, dt);
+                let open = sine(3.0 * p) * decay(t, 0.048);
+                (open + sine(p) * decay(t, 0.14)) * (t / 0.009).min(1.0) * v * 0.26
+            }
+            Patch::Sfx(Sfx::Beam { .. }) => {
+                let p = adv(&mut self.ph[0], self.freq * 0.5, dt);
+                (sine(p) + 0.28 * sine(2.0 * p)) * (t / 0.008).min(1.0) * v * 0.18
+            }
             Patch::Sfx(Sfx::HitPerfect) => {
                 // A crack, then the target's note and the twelfth above it.
                 let f0 = if self.freq > 0.0 { self.freq } else { 660.0 };
-                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.11);
+                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.16);
                 // In tune with the song, except on pips: there `strike` rings
                 // the octave and the twelfth by turns, and this must not
                 // fill in the one left out.
                 let ratio = if matches!(self.impact, Impact::PipOdd | Impact::PipEven) { 2.76 } else { 3.0 };
                 let b = sine(adv(&mut self.ph[1], f0 * ratio, dt)) * decay(t, 0.07) * 0.6;
-                let body = self.after_crack(a + b, 1.5, t, dt);
+                let body = if self.freq > 0.0 && self.impact == Impact::Plain {
+                    // Aim can predict this note. Only the trigger plays the skin.
+                    (a + b) * (t / 0.009).min(1.0) * 0.64
+                } else {
+                    self.after_crack(a + b, 1.5, t, dt)
+                };
                 let grade = self.brighten(body, f0, t, dt);
-                self.strike(grade * v * 0.40, t, dt)
+                self.strike(grade * v * 0.46, t, dt)
             }
             Patch::Sfx(Sfx::Bullseye) => {
                 // Over the Perfect's own partials (1 and 3), in key with them.
@@ -1011,12 +1047,13 @@ impl Voice {
                 // A Perfect's lower partial alone, plus a quick falling sine,
                 // behind a softer crack.
                 let f0 = if self.freq > 0.0 { self.freq } else { 560.0 };
-                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.08);
+                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.1);
                 let f1 = 500.0 + 700.0 * decay(t, 0.03);
                 let b = sine(adv(&mut self.ph[1], f1, dt)) * decay(t, 0.05) * 0.5;
                 let body = self.after_crack(a + b, 0.8, t, dt);
                 let grade = self.brighten(body, f0, t, dt);
-                self.strike(grade * v * 0.36, t, dt)
+                let level = if self.freq > 0.0 && self.impact == Impact::Plain { 0.30 } else { 0.40 };
+                self.strike(grade * v * level, t, dt)
             }
             Patch::Sfx(Sfx::HitGood) => {
                 let f = (300.0 + 600.0 * decay(t, 0.05)) * (0.95 + 0.1 * self.var);
@@ -1507,7 +1544,7 @@ mod tests {
     }
 
     #[test]
-    fn a_hit_opens_with_a_crack_and_its_note_follows() {
+    fn only_great_cracks_before_the_plain_tuned_note() {
         // Level over 2 kHz against level under it, from `a` to `b` ms.
         let bright = |sfx: Sfx, a: usize, b: usize| {
             let mut v = Voice::default();
@@ -1527,7 +1564,7 @@ mod tests {
         for sfx in [Sfx::HitPerfect, Sfx::HitGreat] {
             let (crack, note) = (bright(sfx, 0, 1), bright(sfx, 10, 40));
             println!("{sfx:?}: {crack:+.1} dB, then {note:+.1} dB; peak and energy {:?}", sfx_level(sfx));
-            assert!(crack > 0.0 && note < -6.0, "{sfx:?}: {crack} dB, then {note} dB");
+            assert!((if sfx == Sfx::HitPerfect { crack < -5.0 } else { crack > 0.0 }) && note < -6.0, "{sfx:?}: {crack} dB, then {note} dB");
         }
     }
 

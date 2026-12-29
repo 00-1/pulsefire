@@ -1857,7 +1857,7 @@ impl App {
                         host.cue(c);
                     }
                 }
-                Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Split | Sfx::SlugPop | Sfx::Charge(_) | Sfx::Milestone | Sfx::HoldTick) => {
+                Cue::Sfx(mut cmd) if matches!(cmd.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Stroke { .. } | Sfx::Beam { .. } | Sfx::Answer | Sfx::Bullseye | Sfx::Split | Sfx::SlugPop | Sfx::Charge(_) | Sfx::Milestone | Sfx::HoldTick) => {
                     if hit_gain > 0.0 {
                         cmd.gain *= hit_gain;
                         host.cue(Cue::Sfx(cmd));

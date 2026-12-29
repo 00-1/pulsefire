@@ -468,10 +468,7 @@ parts has a shot, check these bars by ear (bars start at 1).
 | Copper Circuit | snare 14 and pluck 75 | bell 39 |
 | Undertow | snare 24, 32 and pluck 73 | — |
 
-Perfect and Great keep their attack time. Their main tones now decay by
-about 9 dB in 110 and 80 ms. This leaves more room for the tune. The click
-still follows the trigger. At 40 ms late, Easy can keep the on-beat Perfect,
-while Normal gives Great. Listen for a second attack, especially on Normal.
+At 40 ms late, Easy can keep the on-beat Perfect, while Normal gives Great. Listen for a second attack, especially on Normal.
 
 ### Song list (all original, procedurally generated)
 
@@ -790,7 +787,7 @@ Shot clicks and judgement sounds go straight to the bounded one-shot queue. The 
 | Event | Sound (procedural) | Haptic (duration / amplitude, × strength) | Visual |
 | --- | --- | --- | --- |
 | Shot (any edge) | Noise click and falling blip, up to 80 ms. Left hand pitched 10% lower than right | 10 ms / 0.30 | Barrel kick-back spring, 90 ms tracer; a hit whitens it and doubles its halo for 40 ms |
-| Perfect | A 2 ms crack over 2 kHz, then the target note and the twelfth above it, up to 120 ms. Great has a softer crack | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring. Shards and ring hang for 30 ms before they fly. PERFECT, also with reduced motion |
+| Perfect | A drum on the press and a note on the beat. The plain tuned note swells in over 9 ms. Special surfaces keep their crack | 25 ms / 0.90 | The enemy breaks into 24 voxels in its own colours, in two fans either side of the shot, which thin out in a dither order; white flash ring. Shards and ring hang for 30 ms before they fly. PERFECT, also with reduced motion |
 | Great | Target note plus a falling sine, up to 120 ms | 20 ms / 0.70 | 16 voxels, ring. Small + EARLY or LATE + |
 | Good | Falling sine plus filtered noise, up to 100 ms | 15 ms / 0.50 | 8 grey voxels, dim ring, small + EARLY or LATE + |
 | Bullseye, on top of the hit | A quiet glint two octaves over the target's note (one over a high note), up to 100 ms | none | A small white ring in the middle for 80 ms, flaring while a Perfect hangs. Reduced motion leaves it out |
@@ -894,10 +891,16 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 * Each layer sits 6 to 19 LU under the plain song and all three add at most 2.5 LU. Where hits and obstacle warnings stand out (150 Hz to 2 kHz) the music rises by at most 1.5 dB. The sim report measures all of it and fails outside. They only use voices the song leaves free.
 * Every song's first drop climbing from x2 to x8 and Overdrive, then losing it all, is in the `multiplier-layers` artifact of the CI workflow.
 
+**Playing the song.** Perfect and Great play a short drum in the shooting hand. Great plays it just over half as hard. Good keeps its dull fall. The drum falls to the note an octave down, sometimes two on the left, with more upper sound on the right. Beats one and three carry more weight in sound, touch and the existing scenery reply. Its spacing and Reduce Motion still apply. At full SFX the music dips about 3 dB in 2 ms and returns by 72 ms.
+
+Three and six consecutive Perfect shots add the third and fourth harmonics. A lower grade, miss or broken hold takes them away. Each clean four bars with targets gets a short answer at the next downbeat, using the note there. Holds sound between ticks, changing pitch with them. Breaking the hold stops that hand. The 300 ms answer and held notes are exceptions to the short tail rule.
+
+[Timing and listening test](HIT_AUDIO.md)
+
 **Perfects ring on the beat** (`audio/src/body.rs`, `quest/src/game/hit_body.rs`). A sound started when a shot is judged reaches the ear late by the frame, the audio buffer and the headset's own delay.
 
 * So the note of every target is filed with the mixer 350 ms ahead. It starts on the target's exact sample if a hand that may shoot it is on it at that moment, as the mixer sees it.
-* A Perfect keeps that note and gets no other. Anything else cuts it: Great, Good and Miss sound when they are judged, as does a Perfect whose hand arrived too late. The click, haptics and everything drawn always stay with the trigger.
+* A Perfect keeps that note. The drum never waits for it. Anything else cuts it: Great, Good and Miss sound when they are judged, as does a Perfect whose hand arrived too late. The click, haptics and everything drawn always stay with the trigger.
 * A hand can rest on its targets without firing. Once one of its notes was cut and the judge has seen no shot, the rest pass in silence until that hand shoots something. The other hand's notes ring on, and a late shot is not taken for an idle hand.
 * A filed note keeps its place in the room while the head turns, until it starts. A pause between an early Perfect and its beat sounds the note at once.
 * A twin files one chord, for when both hands are on their halves. WATCH knows its shots and rings them all on the beat.
@@ -908,7 +911,7 @@ The three danger rows (`quest/src/danger.rs`) only apply to runs that can fail: 
 **Feedback never masks the beat:**
 
 * SFX are high-passed at 250 Hz (the kick and bass own the low end), and the SFX bus peaks at least 6 dB below the drum bus.
-* **One exception: hits and shots have a body** (`audio/src/synth/thump.rs`). Under each lies a 25 ms sine that falls fast, like the start of a kick drum: for a hit to its own note a few octaves down, heavier for a Perfect than a Good. It is added after the filter. Each kind sounds one at a time, so a twin is no heavier than a single. The sim fails if one comes within 6 dB of the quietest kick with its LAB knob all the way up.
+* **One exception: hits and shots have a body** (`audio/src/synth/thump.rs`). Except for plain tuned Perfects, which use the trigger drum instead, under each lies a 25 ms sine that falls fast, like the start of a kick drum: for a hit to its own note a few octaves down, heavier for a Perfect than a Good. It is added after the filter. Each kind sounds one at a time, so a twin is no heavier than a single. The sim fails if one comes within 6 dB of the quietest kick with its LAB knob all the way up.
 * Small speakers lose the kick's fundamental. An opt-in stage (`audio/src/speaker.rs`) adds its harmonics 2 to 4, does the same for the bass, and trims the music below 80 Hz. Whether it becomes the default on the built-in speakers is decided on the headset (pass F2).
 * Ordinary feedback tails last at most 120 ms or one sixteenth note, whichever is shorter. Mines, combo accents, recovery, failure and the boss entrance keep their own lengths.
 * At most 8 SFX voices play at once. When full, cosmetic voices are dropped (and counted) before hit voices. If all eight are busy with feedback, a dodge or duck warning takes the oldest voice it can use. A new sound cannot replace a warning already playing.

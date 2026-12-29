@@ -459,6 +459,8 @@ pub struct Mixer {
     /// Current dip (0 = none), and where the last kick is pushing it.
     duck: f32,
     duck_target: f32,
+    stroke_left: usize,
+    stroke_depth: f32,
     delay: Delay,
     reverb: Reverb,
     /// The same room behind the hits, which are mixed after the music. It
@@ -637,6 +639,8 @@ impl Mixer {
             ambience: Ambience::new(rate),
             duck: 0.0,
             duck_target: 0.0,
+            stroke_left: 0,
+            stroke_depth: 0.0,
             delay: Delay::new(rate),
             reverb: Reverb::new(rate),
             hit_room: Reverb::new(rate),
@@ -716,6 +720,8 @@ impl Mixer {
         self.controls.mute_warnings(false);
         self.stop_boss_rise();
         self.declick = self.last;
+        self.stroke_left = 0;
+        self.stroke_depth = 0.0;
         (self.duck, self.duck_target) = (0.0, 0.0);
         // The declick tail replaces the low-pass ringing out on its own.
         self.filter.st = [[0.0; 2]; 2];
@@ -922,6 +928,17 @@ impl Mixer {
     /// Start a feedback sound on the next sample. Returns its voice, or None
     /// if it was dropped.
     fn start_sfx(&mut self, c: SfxCmd) -> Option<usize> {
+        if let Sfx::Beam { hand, ms } = c.sfx {
+            for (v, space) in self.sfx.iter_mut().zip(self.spaces.iter_mut()) {
+                if v.active && matches!(v.patch, Patch::Sfx(Sfx::Beam { hand: h, .. }) if h == hand) {
+                    self.release.add(v, space, self.dt, 1.0, self.facing);
+                    v.active = false;
+                }
+            }
+            if ms == 0 {
+                return None;
+            }
+        }
         let slot = self.sfx_slot(c.sfx)?;
         self.start_sfx_in(slot, c);
         Some(slot)
@@ -941,7 +958,7 @@ impl Mixer {
             Sfx::Shot => Sfx::shot_pitch(c.variant),
             Sfx::Whoosh => Sfx::whoosh_hz(c.variant),
             Sfx::UiMove => Sfx::ui_move_hz(c.variant),
-            Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Bullseye | Sfx::Split | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
+            Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood | Sfx::Stroke { .. } | Sfx::Answer | Sfx::Beam { .. } | Sfx::Bullseye | Sfx::Split | Sfx::HoldTick | Sfx::Miss => Sfx::tuned_hz(c.variant),
             _ => 0.0,
         };
         let var = match c.sfx {
@@ -961,7 +978,12 @@ impl Mixer {
             c.pan
         };
         self.sfx[slot].start(Patch::Sfx(c.sfx), freq, c.gain * self.sfx_gain, 0.0, pan, var, self.serial);
-        self.thumps.start(c.sfx, freq, c.gain * self.sfx_gain, pan);
+        if matches!(c.sfx, Sfx::Stroke { .. }) && c.gain * self.sfx_gain > 0.0 {
+            self.stroke_left = self.rate as usize / 14;
+        }
+        if c.sfx != Sfx::HitPerfect || freq == 0.0 || crate::synth::Impact::from_variant(c.variant) != crate::synth::Impact::Plain {
+            self.thumps.start(c.sfx, freq, c.gain * self.sfx_gain, pan);
+        }
         if matches!(c.sfx, Sfx::HitPerfect | Sfx::HitGreat | Sfx::HitGood) {
             self.sfx[slot].set_impact(c.variant);
             if knobs::get(Knob::HitRoom) > 0.0 {
@@ -974,7 +996,7 @@ impl Mixer {
         }
         // The mine crunch and an obstacle's smash under it, accents and the
         // fail keep their own §8 lengths.
-        if !matches!(c.sfx, Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Smash) {
+        if !matches!(c.sfx, Sfx::Beam { .. } | Sfx::Answer | Sfx::Reward(_) | Sfx::MineHit | Sfx::Milestone | Sfx::Recover | Sfx::Fail | Sfx::BossRise | Sfx::BossSink | Sfx::Charge(_) | Sfx::Gunship(_) | Sfx::Smash) {
             self.sfx[slot].cap_len(self.sfx_tail);
         }
         // GAME_DESIGN §8: combo accents duck under a hit on the same tick,
@@ -1336,6 +1358,17 @@ impl Mixer {
                 }
             }
             ramp_gain(scratch, &mut self.gains[1], sfx_target, 1.0);
+            // The output still holds music only. A 2 ms attack and a
+            // linear return in 70 ms. No stacking on two-handed shots.
+            let span = self.rate as usize / 14;
+            for frame in out.chunks_exact_mut(2).take(self.stroke_left) {
+                let rise = self.stroke_depth + 500.0 * self.dt;
+                self.stroke_depth = rise.min((self.stroke_left - 1) as f32 / span as f32);
+                let gain = 1.0 - 0.29 * self.stroke_depth * sfx_target;
+                frame[0] *= gain;
+                frame[1] *= gain;
+                self.stroke_left -= 1;
+            }
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
                 *o += s;
             }
@@ -1562,6 +1595,59 @@ mod tests {
             m.render(c);
         }
         out
+    }
+
+    #[test]
+    fn stroke_and_duck_follow_samples_and_beams_stop_per_hand() {
+        for rate in [44100, 48000, 96000] {
+            let play = |mut seed: u32, music, stroke| {
+                let q = Arc::new(SfxQueue::new());
+                let mut m = Mixer::new(rate, q.clone());
+                if music {
+                    m.load(Arc::from([FrameEvent { vel: 0.3, ..kick(0) }]), 0);
+                    m.set_playing(true);
+                }
+                if stroke {
+                    let sfx = Sfx::Stroke { left: true, layers: 2 };
+                    assert!(q.push(SfxCmd { sfx, variant: Sfx::tuned_variant(81, 7), gain: 0.5, pan: 0.0 }));
+                }
+                let mut out = vec![0.0; rate as usize / 4];
+                let mut rest = &mut out[..];
+                while !rest.is_empty() {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let (chunk, more) = rest.split_at_mut(rest.len().min(2 * (1 + seed as usize % 769)));
+                    m.render(chunk);
+                    rest = more;
+                }
+                out
+            };
+            let mix = play(1, true, true);
+            for seed in [0, 17, u32::MAX] {
+                let other = play(seed, true, true);
+                assert!(mix.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-5));
+            }
+            let dry = play(1, true, false);
+            let drum = play(1, false, true);
+            let ratio = |ms| {
+                let i = rate as usize * ms / 500;
+                let energy = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
+                let music: Vec<_> = (i..i + 128).map(|j| mix[j] - drum[j]).collect();
+                energy(&music) / energy(&dry[i..i + 128])
+            };
+            assert!((0.48..0.61).contains(&ratio(3usize)));
+            assert!((0.99..1.01).contains(&ratio(80usize)));
+
+            let q = Arc::new(SfxQueue::new());
+            let mut m = Mixer::new(rate, q.clone());
+            let beam = |hand, ms| SfxCmd { sfx: Sfx::Beam { hand, ms }, gain: 0.5, pan: 0.0, variant: Sfx::tuned_variant(76, 0) };
+            for hand in 0..2 { q.push(beam(hand, 250)); }
+            m.render(&mut [0.0; 128]);
+            q.push(beam(0, 0));
+            render_all(&mut m, rate as usize / 50, 13);
+            let mut live = m.sfx.iter().filter(|v| v.active);
+            assert_eq!(live.next().unwrap().patch, Patch::Sfx(beam(1, 250).sfx));
+            assert!(live.next().is_none());
+        }
     }
 
     fn onset(buf: &[f32]) -> usize {
