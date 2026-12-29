@@ -19,7 +19,7 @@ pub const PROFILE_VERSION: u32 = 1;
 
 /// Line kinds this build reads. Others (from newer builds) are kept
 /// verbatim in [`Profile::extra`] and written back on save.
-const KNOWN_LINES: [&str; 16] = ["set", "untaught", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career", "weekly"];
+const KNOWN_LINES: [&str; 17] = ["hints", "set", "untaught", "tutorial", "calibrated", "seen", "route", "offsets", "best", "practice", "medal", "mission", "tour", "daily", "drawn", "career", "weekly"];
 
 /// A tunable setting, its range and step. Used by the settings screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -611,6 +611,8 @@ pub struct Profile {
     /// (`tutorial::later_bits`): each is played before the first chart
     /// that needs it.
     pub untaught: u8,
+    /// First song hints seen, low bits HOLD, BOTH, WAIT.
+    pub hints: u64,
     /// Lessons a newer build left for later that this build does not have
     /// (bits past `tutorial::LATER`, wider than `untaught` too). This build
     /// cannot teach them, so they neither start a lesson nor are cleared;
@@ -1019,6 +1021,9 @@ impl Profile {
         }
         let _ = writeln!(s, "tutorial {}", u8::from(self.tutorial_done));
         // Written at 0 too when a newer build appended a field to it.
+        if self.hints != 0 || self.tails.contains_key("hints") {
+            let _ = writeln!(s, "hints {}", self.hints);
+        }
         let untaught = u64::from(self.untaught) | self.untaught_newer;
         if untaught != 0 || self.tails.contains_key("untaught") {
             let _ = writeln!(s, "untaught {untaught}");
@@ -1154,6 +1159,7 @@ impl Profile {
                 }
                 ["tutorial", _, ..] => p.tutorial_done = flag(&f, 1, &mut held),
                 // Damaged: as if taught. TUTORIAL has every lesson.
+                ["hints", v, ..] => p.hints = v.parse().unwrap_or(0),
                 ["untaught", v, ..] => {
                     let bits: u64 = v.parse().unwrap_or(0);
                     let ours = crate::tutorial::later_bits(crate::tutorial::LATER);
@@ -1359,7 +1365,7 @@ impl Profile {
             // replaces the earlier one: so it does its trailing fields.
             if p.extra.len() == extras {
                 match f[0] {
-                    "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "weekly" | "career" => {
+                    "hints" | "tutorial" | "untaught" | "calibrated" | "route" | "daily" | "weekly" | "career" => {
                         p.tails.retain(|k, _| k.split(' ').next() != Some(f[0]));
                         p.flags.retain(|k, _| k.split(' ').next() != Some(f[0]));
                     }

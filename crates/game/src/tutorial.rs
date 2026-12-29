@@ -1,7 +1,7 @@
 //! Staged First Light tutorial (GAME_DESIGN §7 "Tutorial flow"), taught by
 //! doing: each stage is a short hand-built chart of one note type, played
 //! over a long First Light practice track. A stage repeats until passed,
-//! at most [`MAX_TRIES`] times, then moves on anyway so nobody gets stuck.
+//! at most [`MAX_TRIES`] times, then shows an example so nobody gets stuck.
 //! The last stage is a scored mixed run that cannot fail.
 //!
 //! On screen there is only a one-word stage label (hand colours for L/R), a
@@ -485,9 +485,11 @@ pub fn passed(stage: Stage, s: &ScoreState) -> bool {
     let ratio = |a: u32, b: u32| b > 0 && a * 4 >= b * 3;
     match stage {
         Stage::Mix => true,
+        // TwinHalf gives feedback only. Only complete pairs score hits.
+        Stage::Twins => hits >= 3 && ratio(hits, judged),
         Stage::Holds => {
             let ticks = s.ticks_held + s.ticks_dropped;
-            judged > 0 && hits * 3 >= judged * 2 && ticks > 0 && s.ticks_held * 5 >= ticks * 3
+            hits > s.holds_broken && judged > 0 && hits * 3 >= judged * 2 && ticks > 0 && s.ticks_held * 5 >= ticks * 3
         }
         // Fourteen shots include three follow-up armour hits, four
         // shards and three weak spots. Two misses leave room for slips
@@ -510,7 +512,7 @@ pub enum Verdict {
     Passed,
     /// Try the same stage again.
     Retry,
-    /// Out of tries: on to the next stage anyway.
+    /// Out of tries: demonstrate during the changeover.
     MovedOn,
     /// The mixed run is over: show results.
     Done,
@@ -522,7 +524,7 @@ pub struct Tutorial {
     stages: Vec<Stage>,
     /// Only [`FIRST`]: the mixed run keeps to what they taught.
     first: bool,
-    /// Lessons on the way into a song: one try each, no mixed run.
+    /// Lessons on the way into a song: up to three tries each, no mixed run.
     warm_up: bool,
     hand: Option<Hand>,
     stage: usize,
@@ -851,7 +853,7 @@ impl Tutorial {
             Verdict::Done
         } else if if self.first && stage == Stage::Tough { armour_passed(score) } else { passed(stage, score) } {
             Verdict::Passed
-        } else if self.warm_up || self.tries + 1 >= MAX_TRIES {
+        } else if self.tries + 1 >= MAX_TRIES {
             Verdict::MovedOn
         } else {
             Verdict::Retry
@@ -887,6 +889,12 @@ impl Tutorial {
         if self.done() { Verdict::Done } else { v }
     }
 
+    pub fn example(&self, t: f64) -> Option<(Stage, f32)> {
+        let (Verdict::MovedOn, start) = self.flash? else { return None };
+        let u = (t - start) / FLASH_SECS;
+        (0.0..1.0).contains(&u).then(|| (self.stages[self.stage - 1], u as f32))
+    }
+
     /// Stage label, progress pips and the verdict flash on a panel below
     /// the strike shell. `head`/`yaw` place it; `below` is the angle (radians
     /// down from eye level) of the gameplay HUD's lowest edge, so the label
@@ -920,7 +928,7 @@ impl Tutorial {
             let (text, c) = match v {
                 Verdict::Passed => ("OK", GOOD),
                 Verdict::Retry => ("AGAIN", WARN),
-                Verdict::MovedOn => ("NEXT", WHITE),
+                Verdict::MovedOn => ("WATCH", WHITE),
                 Verdict::Done => ("CLEAR", GOOD),
             };
             let mut l = label(text, 0.0, 0.22, px * 1.4, c);
@@ -1260,6 +1268,9 @@ mod tests {
         // Holds need the ticks too, not just the heads.
         let c = stage_chart(Stage::Holds, 0);
         let mut s = perfect_score(&c);
+        s.holds_broken = 3;
+        assert!(!passed(Stage::Holds, &s));
+        s.holds_broken = 0;
         s.ticks_dropped = s.ticks_held;
         assert!(!passed(Stage::Holds, &s));
         // Mines: one mine hit fails an otherwise perfect attempt.

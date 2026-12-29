@@ -366,6 +366,7 @@ pub struct FrontEnd {
     current_modifier: Modifier,
     /// The tutorial in progress is the first launch's short one.
     first_lessons: bool,
+    quick_losses: u8,
     /// Practice tempo for the next start (100 = full speed).
     speed_pct: u32,
     /// The run in progress (for Restart / Retry).
@@ -619,6 +620,7 @@ impl FrontEnd {
             modifier: if one_hand { Modifier::OneHand } else { Modifier::None },
             current_modifier: Modifier::None,
             first_lessons: false,
+            quick_losses: 0,
             speed_pct: 100,
             current: None,
             current_speed: 100,
@@ -864,6 +866,11 @@ impl FrontEnd {
         if self.screen == Screen::Playing {
             self.go(Screen::Paused, cmds);
         }
+    }
+
+    /// Called once at the end of a full live song, before the results open.
+    pub fn track_loss(&mut self, quick: bool) {
+        self.quick_losses = if quick { self.quick_losses.saturating_add(1) } else { 0 };
     }
 
     /// Host: the song ended (cleared or failed). Records it and shows results.
@@ -1207,6 +1214,10 @@ impl FrontEnd {
     fn start(&mut self, song: usize, d: Difficulty, no_fail: bool, speed_pct: u32, section: Option<u8>, cmds: &mut Vec<Command>) {
         // The tutorial always runs at full tempo (its lessons are timed).
         let tut = self.songs[song].tutorial;
+        let d = if tut { Difficulty::Easy } else { d };
+        if tut && self.early() {
+            self.difficulty = Difficulty::Easy;
+        }
         let speed_pct = if tut { 100 } else { speed_pct };
         let section = section.filter(|&i| !tut && usize::from(i) < self.sections(song).len());
         self.start_timing();
@@ -1886,6 +1897,7 @@ impl FrontEnd {
         self.select_missions(&mut l, unlocked);
         let can_play = unlocked && (s.tutorial || progress::difficulty_unlocked(p, s, self.difficulty));
         let (icon, play) = if self.section > 0 { (Icon::Loop, "LOOP") } else { (Icon::Play, "PLAY") };
+        let play = if self.early() && !s.tutorial && self.section == 0 { diff_label(self.difficulty) } else { play };
         let solo_lesson = s.tutorial && p.settings.flag(Key::OneHand);
         let start = if solo_lesson { Act::TutorialOneHand } else { Act::Start };
         let play_x = if simple { 0.0 } else { 0.545 };
@@ -2103,7 +2115,7 @@ impl FrontEnd {
             }
             // After a clear A/X leads on, so a player who only ever presses
             // the green button still meets something new.
-            let (on, songs) = if step.is_some() && (s.tutorial || r.won()) { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
+            let (on, songs) = if step.is_some() && (s.tutorial || r.won() || self.quick_losses >= 2) { (ButtonLook::Primary, ButtonLook::Normal) } else { (ButtonLook::Normal, ButtonLook::Primary) };
             buttons.extend(step.as_ref().map(|(icon, text)| (Act::NextStep, *icon, text.as_str(), on)));
             buttons.push((Act::ToSongSelect, Icon::Songs, "SONGS", songs));
             // With all five, the two best-known icons go without their words.
@@ -3327,7 +3339,7 @@ mod tests {
         d.click(Act::PrevSong);
         d.cmds.clear();
         d.click(Act::Start);
-        assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { song: 0, .. })), "PLAY starts the tutorial at any chosen difficulty");
+        assert!(d.take().iter().any(|c| matches!(c, Command::StartSong { song: 0, difficulty: Difficulty::Easy, .. })), "the hidden choice must not label a lesson Hard");
     }
 
     #[test]

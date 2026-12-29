@@ -32,7 +32,8 @@ impl FrontEnd {
         if !self.guided {
             return;
         }
-        self.difficulty = self.usual_difficulty();
+        self.quick_losses = 0;
+        self.difficulty = if self.early() { Difficulty::Easy } else { self.usual_difficulty() };
         self.open_difficulty();
         if self.screen == Screen::Title && !players::in_use(&self.profile) && self.songs.iter().any(|s| s.tutorial) {
             self.screen = Screen::Welcome;
@@ -474,6 +475,7 @@ mod tests {
     fn song_select_opens_on_the_difficulty_played_most() {
         for (bests, want) in [
             ("", Difficulty::Easy),
+            ("best a hard 0 1 8000 F 0 0 3 0\n", Difficulty::Easy),
             ("best a easy 0 1 8000 B 0 0 1 1\n", Difficulty::Easy),
             ("best a easy 0 1 8000 B 0 0 2 1\nbest b hard 0 1 8000 B 0 0 2 1\n", Difficulty::Hard),
             ("best a normal 0 1 8000 B 0 0 2 1\nbest b normal 0 1 8000 B 0 0 2 1\nbest b hard 0 1 8000 B 0 0 3 1\n", Difficulty::Normal),

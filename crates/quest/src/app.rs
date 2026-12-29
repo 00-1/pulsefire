@@ -1580,25 +1580,32 @@ impl App {
                     }
                 }
                 if let (Some(tut), None) = (&mut r.tutorial, r.end_t) {
-                    // Attempt over one beat after its last note: judge it, then
-                    // queue the next attempt on a bar the targets can reach.
+                    // Once the last note settles, judge the attempt and
+                    // queue the next attempt on a downbeat.
                     let beat = r.prep.beat_frames(self.rate);
-                    if r.play.finished() && now > r.last_note + beat {
+                    let short = self.fe.first_lessons() && !tut.is_warm_up();
+                    if r.play.finished() && now > r.last_note + if short { beat / 4 } else { beat } {
                         tut.review(&r.play.judge);
                         let v = tut.finish(&r.play.score, input.t);
-                        let (sfx, gain) = match v {
+                        let feedback = if tut.example(input.t).is_some() { Verdict::MovedOn } else { v };
+                        let (sfx, gain) = match feedback {
                             Verdict::Passed | Verdict::Done => (Sfx::Milestone, 0.6),
                             Verdict::Retry => (Sfx::UiMove, 0.5),
                             Verdict::MovedOn => (Sfx::UiSelect, 0.5),
                         };
                         self.cues.push(Cue::Sfx(SfxCmd { sfx, pan: 0.0, gain, variant: r.play.milestone_key }));
-                        if matches!(v, Verdict::Passed | Verdict::Done) {
+                        if matches!(feedback, Verdict::Passed | Verdict::Done) {
                             for hand in 0..2 {
                                 self.cues.push(Cue::Haptic { hand, amplitude: 0.5, ms: 40 });
                             }
                         }
                         let bar = 4 * beat;
-                        let start_bar = ((now + r.play.judge.approach_frames() + beat) / bar + 1) as u64;
+                        // Keep retries on the next downbeat. Leave time to
+                        // watch the example before a new skill starts.
+                        let lead = if short && v == Verdict::Retry { beat }
+                            else if short { r.play.judge.approach_frames() }
+                            else { r.play.judge.approach_frames() + beat };
+                        let start_bar = ((now + lead) / bar + 1) as u64;
                         let fits = start_bar + tut.stage().bars() + 1 <= tutorial::practice_bars();
                         if v == Verdict::Done || !fits {
                             r.end_t = Some(input.t + tutorial::FLASH_SECS);
@@ -1624,6 +1631,7 @@ impl App {
                     }
                 } else if r.end_t.is_none() && r.section.is_none() {
                     if r.play.score.failed {
+                        r.play.quick_loss = now < 20 * i64::from(self.rate);
                         r.end_t = Some(input.t + FAIL_SECS);
                         host.mute_warnings();
                         host.lowpass(pulsefire_audio::mixer::FAIL_SWEEP_HZ, 1500.0);
@@ -1757,6 +1765,9 @@ impl App {
             log::info!("{}", std::mem::take(&mut self.hits.tally).line());
             self.attempts.snapshot();
             log::info!("{}", runlog::end(&result));
+            if r.tutorial.is_none() {
+                self.fe.track_loss(r.play.quick_loss);
+            }
             self.fe.song_finished(result, &mut self.cmds);
             // Keep the run for Watch Replay; the best run per chart goes to disk.
             self.last_run = None;
@@ -1869,6 +1880,11 @@ impl App {
                     r.play.watch_head(frame, &w.poses);
                 }
                 r.play.build_tracked_scene(frame, input.t, beat, &r.prep.pulses, r.paused_frame.is_none(), ghost.as_ref().unwrap_or(&input.hands), input.head, scene);
+                if r.tutorial.is_none() && r.watch.is_none() && r.section.is_none() && r.endless.is_none()
+                    && r.paused_frame.is_none() && r.end_t.is_none()
+                {
+                    r.play.hints(frame, &mut self.fe.profile.hints, scene);
+                }
                 if let (None, Some(b)) = (r.paused_frame, r.count_in.at(frame)) {
                     game::count_in_scene(scene, &r.play.judge.arena, b, r.count_in.beats as u32, r.play.view.reduce_motion);
                 }
@@ -1947,6 +1963,9 @@ impl App {
                     let (b, k) = (r.play.hud_base(), r.play.hud_scale());
                     let below = r.play.judge.arena.head.y - (b[1] - game::HUD_BOTTOM * k);
                     let pitch = (below / (game::HUD_DIST * k)).atan();
+                    if let Some((stage, u)) = tut.example(input.t) {
+                        r.play.example(stage, r.hand as usize, u, scene);
+                    }
                     tut.overlay(r.play.judge.arena.head, 0.0, pitch, input.t, r.play.view.hands, &mut self.quads);
                     pull_above_floor(r.play.judge.arena.head, &mut self.quads);
                     for q in &self.quads {
@@ -2294,7 +2313,7 @@ impl App {
         self.preview = None;
         self.pace_load = None;
         self.attempts = Attempts::default();
-        log::info!("{}", runlog::start(runlog::Kind::Tutorial, prep.spec.id, diff, 100, play.modifier(), &self.fe.profile));
+        log::info!("{}", runlog::start(runlog::Kind::Tutorial, prep.spec.id, Difficulty::Easy, 100, play.modifier(), &self.fe.profile));
         self.run_serial = self.run_serial.wrapping_add(1);
         self.run = Some(Running {
             hand,
@@ -2773,6 +2792,9 @@ impl App {
                 host.lowpass(20_000.0, 100.0);
             }
             Command::QuitSong => {
+                if self.run.as_ref().is_some_and(|r| r.play.showed_hint()) {
+                    self.save_profile(host);
+                }
                 self.attempts.snapshot();
                 log::info!("run quit");
                 self.run = None;
@@ -3721,6 +3743,24 @@ mod tests {
             rig.step(&[], None, false);
         }
         panic!("steady taps were not taken");
+    }
+
+    #[test]
+    fn first_launch_with_every_attempt_missed() {
+        let mut rig = Rig::new();
+        rig.app.fe.set_guided(true);
+        rig.step(&[], None, false);
+        let start = rig.t_ns;
+        rig.press(pulsefire_game::Act::Posture(false));
+        accept_guide_clicks(&mut rig, 1);
+        rig.shoot_start_target();
+        for _ in 0..90 * 180 {
+            if rig.app.screen() == Screen::Results { break; }
+            rig.step(&[], None, false);
+        }
+        assert_eq!(rig.app.screen(), Screen::Results);
+        eprintln!("idle guide {} ms", (rig.t_ns - start) / 1_000_000);
+        assert!(rig.t_ns - start < 180_000_000_000, "{}", rig.t_ns - start);
     }
 
     /// A player who does what the panels suggest: STAND, the clicks (tapped

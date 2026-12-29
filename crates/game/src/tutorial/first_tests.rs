@@ -45,14 +45,21 @@ fn every_later_lesson_is_called_for_by_its_own_notes() {
 }
 
 #[test]
-fn a_warm_up_gives_each_lesson_one_try_and_then_ends() {
+fn a_warm_up_gives_each_lesson_three_tries_and_then_ends() {
     let bits = later_bits([Stage::Mines, Stage::Twins]);
     let mut t = Tutorial::warm_up(bits, None).unwrap();
     assert_eq!(t.stages, [Stage::Twins, Stage::Mines]);
     assert_eq!(t.teaches(), bits);
     let nothing_hit = ScoreState::new(Difficulty::Easy, true);
+    for _ in 0..2 {
+        assert_eq!(t.finish(&nothing_hit, 0.0), Verdict::Retry);
+    }
     assert_eq!(t.finish(&nothing_hit, 0.0), Verdict::MovedOn);
     assert_eq!(t.stage(), Stage::Mines);
+    assert_eq!(t.example(0.0), Some((Stage::Twins, 0.0)));
+    for _ in 0..2 {
+        assert_eq!(t.finish(&nothing_hit, 1.0), Verdict::Retry);
+    }
     assert_eq!(t.finish(&nothing_hit, 1.0), Verdict::Done);
     assert!(Tutorial::warm_up(0, None).is_none());
     assert!(Tutorial::warm_up(later_bits([Stage::Twins, Stage::Colours]), Some(Hand::Left)).is_none());
