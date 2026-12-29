@@ -395,6 +395,7 @@ pub fn run(app: AndroidApp) -> Res<()> {
         exts.khr_android_create_instance = true;
         exts.khr_android_thread_settings = avail.khr_android_thread_settings;
     }
+    exts.ext_local_floor = avail.ext_local_floor;
     exts.fb_display_refresh_rate = avail.fb_display_refresh_rate;
     exts.khr_convert_timespec_time = avail.khr_convert_timespec_time;
     exts.ext_performance_settings = avail.ext_performance_settings;
@@ -574,24 +575,6 @@ unsafe fn run_vulkan(
     log::info!("swapchain format {}", format.as_raw());
 
     let hands = make_hands(instance, &session)?;
-    // Play space: the root (STAGE, else LOCAL) re-anchored on the player's
-    // head yaw and floor position by `PlaySpace::recentred`, so the arena
-    // always faces where the player stood when the app started, shot the
-    // tutorial's step 1 target, or used the system recentre.
-    let root = if session.create_reference_space(xr::ReferenceSpaceType::STAGE, xr::Posef::IDENTITY).is_ok() {
-        xr::ReferenceSpaceType::STAGE
-    } else {
-        xr::ReferenceSpaceType::LOCAL
-    };
-    let mut stage = session.create_reference_space(root, xr::Posef::IDENTITY).map_err(xe("reference space"))?;
-    let mut play_space = PlaySpace::default();
-    // Held only so the runtime reports LOCAL recentres (long-press Meta
-    // button) even when the root is STAGE.
-    let _local_probe = session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY).ok();
-    // Face the player on start; later on request or a runtime recentre,
-    // only on a fresh tracked head from this session (`RecentreGate`).
-    let mut recentre = RecentreGate::default();
-
     let mut shaders = ShaderCache::load(&device, app.internal_data_path().map(|d| d.join("pipelines.bin")));
     let mut renderer = Renderer::with_cache(&vk_instance, &device, pdev, format, PIPELINE_DEPTH, fdm, shaders.cache)?;
 
@@ -715,6 +698,23 @@ unsafe fn run_vulkan(
     let data_dir = app.internal_data_path().unwrap_or_else(|| std::path::PathBuf::from("/data/local/tmp"));
     // Every player slot is read here, so switching needs no file access.
     let (slots, on_disk) = Slots::open(data_dir);
+    let seated = on_disk.profiles[on_disk.player].settings.flag(Key::Seated);
+    let (mut root, mut stage) = crate::reference_space::Root::open(avail.ext_local_floor, seated, |kind, play| {
+        session.create_reference_space(kind, posef(play))
+    }).map_err(xe("reference space"))?;
+    log::info!("play space {:?}, floor y {:.2} m", root.kind, root.play.pos[1]);
+    // Keep LOCAL alive for Meta-button events even on a floor-based root.
+    let _local_probe = if root.kind == xr::ReferenceSpaceType::LOCAL {
+        None
+    } else {
+        session.create_reference_space(xr::ReferenceSpaceType::LOCAL, xr::Posef::IDENTITY).ok()
+    };
+    // Face the player on start; later on request or a runtime recentre,
+    // only on a fresh tracked head from this session (`RecentreGate`).
+    let mut recentre = RecentreGate::default();
+    let mut changes = std::collections::VecDeque::new();
+    let mut root_since = i64::MIN;
+
     let mut game = App::new(on_disk.profiles[on_disk.player].clone(), audio_out::RATE);
     // `adb shell setprop debug.pulsefire.haptics sync` (then restart): a pulse
     // on every calibration click, for tools/haptic_sync.py.
@@ -835,7 +835,11 @@ unsafe fn run_vulkan(
                 }
                 xr::Event::ReferenceSpaceChangePending(e) => {
                     log::info!("reference space {:?} changes at {}", e.reference_space_type(), e.change_time().as_nanos());
-                    recentre.space_change_pending(e.change_time().as_nanos());
+                    let time = e.change_time().as_nanos();
+                    if e.reference_space_type() == root.kind {
+                        changes.push_back((time, e.pose_valid().then(|| e.pose_in_previous_space())));
+                    }
+                    recentre.space_change_pending(time);
                 }
                 xr::Event::UserPresenceChangedEXT(e) => {
                     log::info!("user present: {}", e.is_user_present());
@@ -1046,28 +1050,31 @@ unsafe fn run_vulkan(
         if game.take_recentre() {
             recentre.request();
         }
-        // The head is last frame's: it must have been located after the root
-        // changed, or the old-root pose is applied on top of the new root.
-        game.set_recentre_waits(recentre.wanted());
-        if let Some((head, yaw)) = recentre.due(game.can_recentre() && lc.input_live() && fs.should_render) {
-            // Between frames only: this frame's views, hands and layer all use the new space.
-            match session.create_reference_space(root, posef(&play_space.recentred(head, yaw))) {
-                Ok(space) => {
-                    stage = space;
-                    play_space = play_space.recentred(head, yaw);
-                    recentre.done();
-                    game.recentred();
-                    log::info!("recentred: yaw {:.1} deg at ({:.2}, {:.2})", play_space.yaw.to_degrees(), play_space.pos[0], play_space.pos[2]);
-                }
-                Err(e) => {
-                    if let lost @ Failure::Lost(..) = runtime("recentre")(e) {
-                        return Err(lost);
+        // A runtime change takes effect at display time, including while
+        // paused. Preserve the physical arena separately from facing it.
+        while changes.front().is_some_and(|&(time, _)| time <= t_display) {
+            let (time, pose) = changes.pop_front().unwrap();
+            root_since = time;
+            if let Some(next) = pose.and_then(|p| root.rebased(p)) {
+                match session.create_reference_space(next.kind, posef(&next.play)) {
+                    Ok(space) => {
+                        stage = space;
+                        root = next;
+                        continue;
                     }
-                    log::warn!("recentre failed: {e}");
-                    recentre.failed();
+                    Err(e) => match runtime("reference space change")(e) {
+                        lost @ Failure::Lost(..) => return Err(lost),
+                        Failure::Fatal(reason) => log::warn!("{reason}"),
+                    },
                 }
             }
+            root.lost_origin();
+            if game.playing() {
+                log::warn!("cannot preserve play space during a song: pausing");
+                lc.origin_lost();
+            }
         }
+        game.set_recentre_waits(recentre.wanted());
         if offset_at.elapsed() >= Duration::from_secs(1) {
             offset_at = Instant::now();
             xr_to_mono = xr_mono_offset(instance).or(xr_to_mono);
@@ -1079,30 +1086,64 @@ unsafe fn run_vulkan(
             None => fake.anchor(now_ns),
         };
 
-        // Resolve head tracking before either input path can deliver a shot
-        // or press RESUME. Keep drawing valid views through tracking loss.
-        // Fixed storage: `Session::locate_views` builds two Vecs and calls the runtime twice per frame.
-        let (flags, view_count) = locate_views(&session, &stage, fs.predicted_display_time, &mut views)?;
+        if lc.display_gap(t_display, game.playing()) {
+            log::warn!("no picture for over {} ms mid-song: pausing", crate::lifecycle::STALL_NS / 1_000_000);
+        }
+        // Measure on this frame, before input can start a run on the
+        // provisional LOCAL floor. Only a successful move needs a new
+        // locate, so views, hands and the submitted layer share a space.
         let required = xr::ViewStateFlags::ORIENTATION_VALID | xr::ViewStateFlags::POSITION_VALID;
-        let views_ok = view_count == VIEW_COUNT as usize && flags.contains(required);
+        let mut panel_moved = false;
+        let (flags, views_ok, live) = loop {
+            let (flags, count) = locate_views(&session, &stage, fs.predicted_display_time, &mut views)?;
+            let views_ok = count == VIEW_COUNT as usize && flags.contains(required);
+            if views_ok {
+                let (a, b) = (views[0].pose.position, views[1].pose.position);
+                head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
+                let o = views[0].pose.orientation;
+                head_rot = [o.x, o.y, o.z, o.w];
+                yaw = app::yaw_of(head_rot);
+            }
+            let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
+            let live = lc.view_input(views_ok && fs.should_render, tracked, t_display, game.playing());
+            recentre.views(live.then_some((head, yaw)), tracked, t_display);
+            if recentre.take_panel_reanchor() && game.screen() == pulsefire_game::Screen::Paused {
+                game.fe.reanchor();
+                panel_moved = true;
+            }
+            let seated = game.fe.profile.settings.flag(Key::Seated);
+            let Some(next) = root.next(&recentre, game.can_recentre(), seated) else {
+                break (flags, views_ok, live);
+            };
+            match session.create_reference_space(next.kind, posef(&next.play)) {
+                Ok(space) => {
+                    stage = space;
+                    root = next;
+                    if root.kind == xr::ReferenceSpaceType::LOCAL && tracked {
+                        log::info!("estimated LOCAL floor y {:.2} m", root.play.pos[1]);
+                    }
+                    recentre.done();
+                    game.recentred();
+                    log::info!("recentred: yaw {:.1} deg at ({:.2}, {:.2})", root.play.yaw.to_degrees(), root.play.pos[0], root.play.pos[2]);
+                }
+                Err(e) => {
+                    if let lost @ Failure::Lost(..) = runtime("recentre")(e) {
+                        return Err(lost);
+                    }
+                    log::warn!("recentre failed: {e}");
+                    recentre.failed();
+                    break (flags, views_ok, live);
+                }
+            }
+        };
         if views_ok {
-            let (a, b) = (views[0].pose.position, views[1].pose.position);
-            head = [(a.x + b.x) / 2.0, (a.y + b.y) / 2.0, (a.z + b.z) / 2.0];
-            let o = views[0].pose.orientation;
-            yaw = app::yaw_of([o.x, o.y, o.z, o.w]);
-            head_rot = [o.x, o.y, o.z, o.w];
             if let Some(a) = &audio {
                 // `yaw` turns to the left.
                 a.controls().set_facing(-yaw);
             }
         }
-        let tracked = flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED | xr::ViewStateFlags::POSITION_TRACKED);
-        if lc.display_gap(t_display, game.playing()) {
-            log::warn!("no picture for over {} ms mid-song: pausing", crate::lifecycle::STALL_NS / 1_000_000);
-        }
-        let live = lc.view_input(views_ok && fs.should_render, tracked, t_display, game.playing());
-        recentre.views(live.then_some((head, yaw)), tracked, t_display);
-
+        let waiting_for_floor = game.can_recentre() && root.waiting_for_floor(&recentre);
+        let live = live && !waiting_for_floor;
         let rotating = views_ok && fs.should_render && flags.contains(xr::ViewStateFlags::ORIENTATION_TRACKED);
         let quit_only = lc.poll_quit(game.screen() == pulsefire_game::Screen::Paused, rotating, t_display);
         let poll = live || quit_only;
@@ -1115,7 +1156,7 @@ unsafe fn run_vulkan(
         let mut presses = [None; 2];
         let mut observed_ns = now_ns;
         let mut releases = [None; 2];
-        let gate_reset = lc.take_gate_reset();
+        let gate_reset = lc.take_gate_reset() || panel_moved || waiting_for_floor;
         if gate_reset {
             last_sync_xr = None;
             game.fe.cancel_holds();
@@ -1224,6 +1265,8 @@ unsafe fn run_vulkan(
                     game.perf.edge_sync(mono_ns, press.seen_ns);
                 }
                 let pose = press.aim(t_display, (pose, flags), |t| {
+                    // Before the change the same offset meant another space.
+                    if t < root_since { return None; }
                     locate_hand(&hands.aim_spaces[h], &stage, xr::Time::from_nanos(t))
                 }).tilted(tilt);
                 shots.push(Shot { hand: h, pose, mono_ns });
@@ -1242,7 +1285,7 @@ unsafe fn run_vulkan(
                 frame_ns: fs.predicted_display_period.as_nanos(),
                 head,
                 head_rot,
-                head_lost: lc.head_lost(),
+                head_lost: lc.head_lost() || waiting_for_floor,
                 quit_only,
                 yaw,
                 hands: hand_poses,
@@ -1284,7 +1327,7 @@ unsafe fn run_vulkan(
                     game.frame(&input, &mut host, &mut scene);
                     quality.dim(&mut scene, fs.predicted_display_period.as_nanos() as f32 / 1e9);
                     #[cfg(not(target_os = "android"))]
-                    app.publish(crate::desktop::player::Observed::of(&game, clock, &play_space, stick));
+                    app.publish(crate::desktop::player::Observed::of(&game, clock, &root.play, stick));
                 }
             }
         }
@@ -1792,6 +1835,11 @@ fn locate_views(
         o.pose.orientation = if flags.contains(sys::ViewStateFlags::ORIENTATION_VALID) { v.pose.orientation } else { xr::Quaternionf::IDENTITY };
         o.pose.position = if flags.contains(sys::ViewStateFlags::POSITION_VALID) { v.pose.position } else { xr::Vector3f::default() };
         o.fov = v.fov;
+        let p = o.pose.position;
+        let q = o.pose.orientation;
+        if !input_poll::usable(HandPose { pos: [p.x, p.y, p.z], rot: [q.x, q.y, q.z, q.w], valid: true }) {
+            return Ok((sys::ViewStateFlags::EMPTY, count as usize));
+        }
     }
     Ok((flags, count as usize))
 }

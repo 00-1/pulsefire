@@ -306,7 +306,17 @@ impl Lifecycle {
         let gap = self.last_display.replace(display_ns).map_or(0, |last| display_ns.saturating_sub(last));
         let stalled = playing && !self.suspended && gap > STALL_NS;
         self.pending_pause |= stalled;
+        // The host reads actions and plays early shot clicks before it
+        // takes this pause. Discard stale presses before that sync too.
+        self.reset_gates |= stalled;
         stalled
+    }
+
+    /// The runtime could not relate the new origin to the old arena.
+    /// Don't judge another dodge until the player has seen the change.
+    pub fn origin_lost(&mut self) {
+        self.pending_pause = true;
+        self.reset_gates = true;
     }
 
     /// May this frame supply input? Keep the song and its trigger gates
@@ -336,7 +346,7 @@ impl Lifecycle {
             self.presence = Presence::PresentOrUnsupported;
             self.reset_gates = true;
         }
-        self.input_live()
+        !self.pending_pause && self.input_live()
     }
 
     /// The latest head pose is frozen or guessed: it may aim the camera but
@@ -438,8 +448,12 @@ pub struct RecentreGate {
     /// `wanted` only because the game asked (`request`): `cancel` may drop
     /// it. Start-up and runtime space changes always go through.
     game_only: bool,
+    /// Do not retry a failed height adjustment every display frame.
+    failed: bool,
     /// The runtime's reference space change time (display-time ns).
     after: i64,
+    /// The pause panel may face the player while the arena is locked.
+    panel_pending: bool,
     /// Latest usable head: play-space position, yaw, display time.
     head: Option<([f32; 3], f32, i64)>,
     /// Display time of the first valid-but-untracked view in a row.
@@ -449,7 +463,7 @@ pub struct RecentreGate {
 impl Default for RecentreGate {
     /// Wants a recentre: face the player on start.
     fn default() -> RecentreGate {
-        RecentreGate { wanted: true, game_only: false, after: i64::MIN, head: None, untracked_since: None }
+        RecentreGate { wanted: true, game_only: false, failed: false, after: i64::MIN, panel_pending: false, head: None, untracked_since: None }
     }
 }
 
@@ -478,6 +492,13 @@ impl RecentreGate {
         self.wanted = true;
         self.game_only = false;
         self.after = self.after.max(change_ns);
+        self.panel_pending = true;
+        self.head = None;
+    }
+
+    /// Called after locating this frame. Leave the arena request pending.
+    pub fn take_panel_reanchor(&mut self) -> bool {
+        self.due(true).is_some() && std::mem::take(&mut self.panel_pending)
     }
 
     /// A pause can start and end in one event drain, without an intervening
@@ -491,7 +512,7 @@ impl RecentreGate {
     /// live, valid, renderable views, `tracked` when both position and orientation
     /// are also tracked, `display_ns` the frame's predicted display time.
     pub fn views(&mut self, pose: Option<([f32; 3], f32)>, tracked: bool, display_ns: i64) {
-        let Some((pos, yaw)) = pose else {
+        let Some((pos, yaw)) = pose.filter(|(p, yaw)| yaw.is_finite() && p.iter().all(|v| v.is_finite())) else {
             self.interrupted();
             return;
         };
@@ -514,8 +535,17 @@ impl RecentreGate {
         self.head.filter(|h| h.2 >= self.after).map(|h| (h.0, h.1))
     }
 
+    /// The five-second fallback can face a menu, but cannot measure a
+    /// LOCAL floor. A later tracked pose can still establish its height.
+    pub fn tracked_height(&self, can: bool) -> Option<f32> {
+        let (pos, _, time) = self.head?;
+        (can && (!self.failed || self.wanted) && self.untracked_since.is_none() && time >= self.after).then_some(pos[1])
+    }
+
     /// The play space moved: the stored head is in the old space.
     pub fn done(&mut self) {
+        self.failed = false;
+        self.panel_pending = false;
         self.wanted = false;
         self.game_only = false;
         self.head = None;
@@ -523,6 +553,8 @@ impl RecentreGate {
 
     /// Creating the new space failed: give up until the next request.
     pub fn failed(&mut self) {
+        self.failed = true;
+        self.panel_pending = false;
         self.wanted = false;
         self.game_only = false;
     }
@@ -946,6 +978,33 @@ mod tests {
     }
 
     #[test]
+    fn a_system_recentre_can_move_the_pause_panel_once_without_moving_the_run() {
+        let mut g = RecentreGate::default();
+        g.done();
+        let head = ([0.2, 1.6, 0.1], 0.4);
+        g.views(Some(head), true, 20);
+        g.space_change_pending(20);
+        assert!(!g.take_panel_reanchor(), "cached before the event");
+        g.views(Some(head), false, 21);
+        assert!(!g.take_panel_reanchor());
+        g.views(Some(head), true, 22);
+        assert!(g.take_panel_reanchor());
+        assert!(!g.take_panel_reanchor());
+        assert_eq!(g.due(false), None, "paused and resumed runs stay fixed");
+        assert_eq!(g.due(true), Some(head), "still pending on results");
+    }
+
+    #[test]
+    fn an_unknown_origin_stops_input_until_the_pause_is_taken() {
+        let mut lc = started();
+        lc.take_gate_reset();
+        lc.origin_lost();
+        assert!(!lc.view_input(true, true, 1, true));
+        assert!(lc.take_gate_reset() && lc.take_pause());
+        assert!(!lc.take_pause());
+    }
+
+    #[test]
     fn a_runtime_that_never_reports_tracked_still_recentres_after_the_fallback() {
         let mut g = RecentreGate::default();
         let mut t = 0;
@@ -1261,12 +1320,17 @@ mod tests {
     fn only_a_gap_between_two_frames_of_play_counts_as_a_stall() {
         const FRAME: i64 = 11_111_111;
         let mut lc = started();
+        lc.take_gate_reset();
         assert!(!lc.display_gap(90 * STALL_NS, true), "the first frame follows nothing");
         assert!(!lc.display_gap(90 * STALL_NS + FRAME, true));
         assert!(!lc.display_gap(92 * STALL_NS, false), "a menu may wait for a song to load");
         assert!(!lc.display_gap(93 * STALL_NS, true), "exactly the limit");
         assert!(!lc.take_pause());
-        assert!(lc.display_gap(94 * STALL_NS + 1, true) && lc.take_pause());
+        assert!(!lc.take_gate_reset(), "a hitch keeps live holds");
+        assert!(lc.display_gap(94 * STALL_NS + 1, true));
+        assert!(!lc.view_input(true, true, 94 * STALL_NS + 1, true), "no polling before the pause");
+        assert!(lc.take_gate_reset(), "before the input sync and early shot click");
+        assert!(lc.take_pause());
         assert!(!lc.display_gap(96 * STALL_NS, true), "already paused");
     }
 

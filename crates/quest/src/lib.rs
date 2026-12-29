@@ -96,6 +96,8 @@ pub mod render;
 pub mod xr_app;
 #[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
 mod xr_exit;
+#[cfg(any(test, target_os = "android", feature = "xr-desktop"))]
+mod reference_space;
 
 #[cfg(target_os = "android")]
 #[no_mangle]

@@ -2,8 +2,8 @@
 
 use crate::math::{self, Quat};
 
-/// Offset of the host's play space in its root (STAGE) space: a yaw about
-/// +Y and a floor position (y stays at the root's floor). The arena is built
+/// Offset of the host's play space in its root space: a yaw about
+/// +Y and a floor position (estimated for LOCAL). The arena is built
 /// facing -Z of the play space, so recentring turns it to face the player.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlaySpace {

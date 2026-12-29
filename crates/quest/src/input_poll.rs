@@ -250,7 +250,10 @@ impl Shared {
         let sync_xr = xr_to_mono.map(|o| synced_ns - o);
         // Either hand can pause. Match the frame path's menu check even
         // if the shot is on the first hand and Menu on the second.
-        let click_live = self.cfg.click && !self.buttons.menu && !raw.iter().any(|r| r.menu);
+        // The frame thread can still be stuck inside xrWaitFrame. Once
+        // the stall limit passes, leave the decision to that thread.
+        let click_live = self.cfg.click && synced_ns.saturating_sub(self.frame_ns) <= crate::lifecycle::STALL_NS
+            && !self.buttons.menu && !raw.iter().any(|r| r.menu);
         let mut stick = [0.0f32; 2];
         for (h, r) in raw.iter().enumerate() {
             let hand = &mut self.hands[h];
@@ -600,6 +603,14 @@ mod tests {
         for v in [&b""[..], b"frame", b"poll", b"poll0", b"poll4 "] {
             assert_eq!(period_ms(v), None);
         }
+    }
+
+    #[test]
+    fn stale_frame_leaves_the_click_to_the_next_frame() {
+        let mut s = armed();
+        let t = 1000 * MS + crate::lifecycle::STALL_NS + 1;
+        s.apply(s.start(), edge(true, t), t, 50, |_| panic!("click during a display stall"));
+        assert!(!s.take().press[0].unwrap().clicked);
     }
 
     #[test]
