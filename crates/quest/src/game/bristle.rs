@@ -71,7 +71,7 @@ mod tests {
             assert!(b.rattle > SNAP * 0.9, "{b:?}");
         }
         // The snap goes both ways.
-        let hands = aimed(POS, AWAY);
+        let hands = aimed(POS, POS);
         let snaps: Vec<f32> = (0..20).map(|k| bristle(POS, SIZE, &hands, false, 1.0 + f64::from(k) * 0.01).rattle).collect();
         assert!(snaps.iter().any(|&x| x > 0.05) && snaps.iter().any(|&x| x < -0.05), "{snaps:?}");
     }
@@ -143,7 +143,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shot_mine_blows_apart_from_its_x_as_it_was_last_drawn() {
+    fn a_shot_mine_drops_in_grey_without_throwing_its_thorns() {
         let src = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nmine 1920 1 - d3\n";
         let rim_of = |p: &Play| scale3(MINE_RIM, p.view.brightness);
         // At the snap's widest and at a quarter of it, the other way.
@@ -158,24 +158,10 @@ mod tests {
             let rim = rim_of(&p);
             let bars: Vec<Instance> = sc.lists[MeshId::Cube as usize].iter().filter(|x| x.color[..3] == rim[..]).copied().collect();
             assert_eq!(bars.len(), 2);
-            let drawn = bars[0].scale[0] * 0.5;
-            let centre = [bars[0].pos[0], bars[0].pos[1], bars[0].pos[2]];
-            let axes: Vec<[f32; 3]> = bars.iter().map(|x| math::quat_rotate(x.rot, [1.0, 0.0, 0.0])).collect();
             p.shoot(frame, Hand::Left, gun, t, &mut Vec::new());
             p.update(frame + 1, t, &mut Vec::new());
-            let mut after = Scene::default();
-            p.particles.iter().for_each(|x| x.draw(t, &mut after));
-            let thorns: Vec<[f32; 3]> = after.lists[MeshId::Cube as usize].iter().filter(|x| x.color[..3] == rim[..]).map(|x| [0, 1, 2].map(|k| x.pos[k] - centre[k])).collect();
-            assert_eq!(thorns.len(), 12, "every thorn piece");
-            let far = thorns.iter().map(|o| dot3(*o, *o).sqrt()).fold(0.0, f32::max);
-            for o in &thorns {
-                let len = dot3(*o, *o).sqrt();
-                // On one of the bars as drawn, scissor and all, and inside it.
-                assert!(axes.iter().any(|x| dot3(*o, *x).abs() > len * 0.9995), "off the drawn bars: {o:?} {axes:?}");
-                assert!(len < drawn, "{len} past the drawn thorn {drawn}");
-            }
-            // The tips start out where the drawn thorns end, not a third short.
-            assert!(far > drawn * 0.65, "tip {far} of drawn {drawn} at {t}");
+            assert!(p.particles.is_empty());
+            assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Ghost { .. }) && f.colour == [0.35; 3]));
         }
     }
 }

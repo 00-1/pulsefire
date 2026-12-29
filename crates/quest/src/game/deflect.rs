@@ -164,6 +164,8 @@ impl Play {
             self.clangs.push(Clang { target, t0: t, f0: self.fight_clock(press.frame) });
             let (amplitude, ms) = CLANG_HAPTIC;
             (Sfx::Clang, amplitude, ms)
+        } else if self.explain_stray(press, outcome, t, cues) {
+            return;
         } else if let Some((amplitude, ms)) = self.ring_plates(press, outcome, t) {
             (Sfx::Clang, amplitude, ms)
         } else {
@@ -225,14 +227,14 @@ mod tests {
         p.update(frame, 10.0, &mut cues);
         assert_eq!((p.score.score, p.score.stray), (0, 2));
         assert!(cues.contains(&Cue::Haptic { hand: 0, amplitude: CLANG_HAPTIC.0, ms: CLANG_HAPTIC.1 }));
-        assert!(cues.contains(&Cue::Haptic { hand: 1, amplitude: 0.20, ms: 8 }));
+        assert!(cues.contains(&Cue::Haptic { hand: 1, amplitude: 0.38, ms: 35 }));
         let mut watch = guard("R");
         let mut next = 0;
         watch.watch(&p.replay.inputs, &mut next, frame, 10.0, &mut Vec::new());
         assert_eq!(watch.outcomes(), p.outcomes());
         for play in [&p, &watch] {
-            assert_eq!(play.fx.len(), 1);
-            let spark = play.fx[0];
+            assert!(play.fx.iter().any(|f| matches!(f.kind, FxKind::Advice("EARLY", _))));
+            let spark = play.fx.iter().find(|f| f.colour == SPARK).unwrap();
             assert_eq!(spark.colour, SPARK);
             assert!((v(spark.pos) - c).len() < 0.08);
         }

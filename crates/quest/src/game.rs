@@ -516,9 +516,10 @@ enum FxKind {
     Ghost { size: f32 },
     /// Short floating word at the hit point.
     Mark(Judgement),
+    Advice(&'static str, i64),
     /// What the hit was worth, on a line above its word.
     Gain(popups::Gain),
-    /// Expanding flat ring (Perfect flash, mine shockwave).
+    /// Expanding flat ring (graded hits).
     Shock { radius: f32, secs: f32 },
     /// A mine left alone: its X folds up where it stood.
     Fold { size: f32 },
@@ -532,10 +533,16 @@ struct Fx {
     colour: [f32; 3],
 }
 
+impl FxKind {
+    fn word(self) -> bool {
+        matches!(self, Self::Mark(_) | Self::Advice(..))
+    }
+}
+
 fn fx_secs(k: FxKind) -> f64 {
     match k {
         FxKind::Ghost { .. } => GHOST_SECS,
-        FxKind::Mark(_) | FxKind::Gain(_) => MARK_SECS,
+        FxKind::Mark(_) | FxKind::Advice(..) | FxKind::Gain(_) => MARK_SECS,
         FxKind::Shock { secs, .. } => secs as f64,
         FxKind::Fold { .. } => f64::from(aftermath::FOLD_SECS),
     }
@@ -754,7 +761,7 @@ pub struct Play {
     kicks: Vec<Kick>,
     /// Shields struck lately, rocking back (`deflect.rs`).
     clangs: Vec<deflect::Clang>,
-    /// Armour plates lit by off-beat shots (`plate_ring.rs`).
+    /// Armour plates dulled by off-beat shots (`plate_ring.rs`).
     plate_rings: Vec<plate_ring::Ring>,
     /// Armour plates coming off their enemies (`shed.rs`).
     sheds: Vec<shed::Shed>,
@@ -1341,7 +1348,7 @@ impl Play {
             if combo_milestone(combo, self.score.combo) {
                 milestone = Some((self.score.combo, a(o.pos)));
             }
-            if combo >= 10 && self.score.combo == 0 {
+            if combo > 0 && self.score.combo == 0 {
                 // A delayed poll can earn and lose a milestone together.
                 // Don't play the arpeggio over the loss or fail sweep.
                 milestone = None;
@@ -1508,8 +1515,8 @@ impl Play {
     }
 
     fn push_fx(&mut self, fx: Fx) {
-        if matches!(fx.kind, FxKind::Mark(_) | FxKind::Gain(_)) {
-            let like = |f: &Fx| std::mem::discriminant(&f.kind) == std::mem::discriminant(&fx.kind);
+        if matches!(fx.kind, FxKind::Mark(_) | FxKind::Advice(..) | FxKind::Gain(_)) {
+            let like = |f: &Fx| f.kind.word() == fx.kind.word() && (f.kind.word() || matches!(f.kind, FxKind::Gain(_)));
             if self.fx.iter().filter(|f| like(f)).count() >= MAX_MARKS {
                 let oldest = self.fx.iter().position(like).unwrap();
                 self.fx.remove(oldest);
@@ -1612,6 +1619,7 @@ impl Play {
                 }
                 let size = self.judge.radius * 0.85;
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
+                self.say(FxKind::Advice("BREAK", 0), a(o.pos), t, [0.52; 3]);
                 self.drop_rest(o, t);
                 return;
             }
@@ -1676,41 +1684,45 @@ impl Play {
                 self.flee(o, t);
                 // A missed burst says it once, at its head.
                 if !pip {
-                    self.push_fx(Fx { kind: FxKind::Mark(Judgement::Miss), pos: p, t0: t, colour: [1.0, 0.2, 0.2] });
+                    self.say(FxKind::Mark(Judgement::Miss), p, t, [0.52; 3]);
                 }
             }
-            Judgement::Perfect | Judgement::Great | Judgement::Good if !pip => {
+            Judgement::Perfect | Judgement::Great | Judgement::Good => {
                 let c = match o.judgement {
                     Judgement::Perfect => [1.0, 0.9, 0.5],
                     Judgement::Great => [0.5, 0.9, 1.0],
                     _ => [0.6, 0.6, 0.7],
                 };
-                // Ring, shards and sound tell a Perfect from a Great. Without
-                // the shards a Great says so, and no word means Perfect.
-                if o.judgement == Judgement::Good || (o.judgement == Judgement::Great && self.view.reduce_motion) {
-                    self.push_fx(Fx { kind: FxKind::Mark(o.judgement), pos: p, t0: t, colour: c });
-                }
-                // GAME_DESIGN §8: white flash ring, ring, dim ring (all under 40% of a target).
-                let (scale, secs, colour) = match o.judgement {
-                    Judgement::Perfect => (2.4, 0.2, [0.4, 0.4, 0.38]),
-                    Judgement::Great => (2.0, 0.18, [0.26, 0.28, 0.3]),
-                    _ => (1.6, 0.15, [0.12, 0.12, 0.14]),
+                let word = if o.judgement == Judgement::Perfect {
+                    FxKind::Mark(Judgement::Perfect)
+                } else {
+                    FxKind::Advice(if o.error < 0 { "+ EARLY" } else { "LATE +" }, o.error)
                 };
-                let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
-                let t0 = t + f64::from(hold);
-                self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: twin.unwrap_or(p), t0, colour });
+                self.say(word, p, t, c);
+                if !pip {
+                    // GAME_DESIGN §8: white flash ring, ring, dim ring (all under 40% of a target).
+                    let (scale, secs, colour) = match o.judgement {
+                        Judgement::Perfect => (2.4, 0.2, [0.4, 0.4, 0.38]),
+                        Judgement::Great => (2.0, 0.18, [0.26, 0.28, 0.3]),
+                        _ => (1.6, 0.15, [0.12, 0.12, 0.14]),
+                    };
+                    let radius = self.judge.radius * scale * (1.0 + 0.4 * heat);
+                    let t0 = t + f64::from(hold);
+                    self.push_fx(Fx { kind: FxKind::Shock { radius, secs }, pos: twin.unwrap_or(p), t0, colour });
+                }
             }
             Judgement::MinePassed => {
                 let size = self.judge.radius * 0.85;
                 self.push_fx(Fx { kind: FxKind::Fold { size }, pos: p, t0: t, colour: scale3(MINE_RIM, self.view.brightness) });
             }
-            Judgement::MineHit if self.view.reduce_motion => {
-                // Preserve a local penalty cue without shards or a shockwave.
-                self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: p, t0: t, colour: MINE_RIM });
-            }
             Judgement::MineHit => {
-                self.mine_hit = t;
-                self.push_fx(Fx { kind: FxKind::Shock { radius: 1.6, secs: 0.3 }, pos: p, t0: t, colour: [0.5, 0.1, 0.6] });
+                if !self.view.reduce_motion {
+                    self.mine_hit = t;
+                    self.startle(p, startle::MINE_REACH, t);
+                }
+                let size = self.judge.radius * bristle::at_shot(p, self.judge.radius, aim, self.view.reduce_motion, t).reach;
+                self.say(FxKind::Mark(Judgement::MineHit), p, t, [0.52; 3]);
+                self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: p, t0: t, colour: [0.35; 3] });
             }
             _ => {}
         }
@@ -1719,7 +1731,7 @@ impl Play {
             Judgement::Great => (Some(Sfx::HitGreat), o.hand.map(|h| self.view.hands[h as usize]).unwrap_or(ANY_COLOUR), 2.0 / 3.0),
             Judgement::Good => (Some(Sfx::HitGood), [0.55, 0.55, 0.65], 1.0 / 3.0),
             Judgement::Miss => (Some(Sfx::Miss), [0.35, 0.08, 0.1], 0.0),
-            Judgement::MineHit => (Some(Sfx::MineHit), MINE_COLOUR, 1.0),
+            Judgement::MineHit => (Some(Sfx::Miss), MINE_COLOUR, 0.0),
             Judgement::MinePassed | Judgement::Stray => (None, [0.0; 3], 0.0),
         };
         if let Some(sfx) = sfx {
@@ -1765,7 +1777,7 @@ impl Play {
             // A glint on the hit, and a spark that flares while a Perfect's pieces still hang.
             self.push_fx(Fx { kind: FxKind::Shock { radius: self.judge.radius * knobs::get(Knob::BullseyeSpark), secs: BULLSEYE_SECS }, pos: twin.unwrap_or(p), t0: t, colour: BULLSEYE_COLOUR });
         }
-        if let (Some(h), true) = (o.hand, burst > 0.0) {
+        if let (Some(h), true) = (o.hand, graded || o.judgement == Judgement::MineHit) {
             // GAME_DESIGN §8 haptic table (scaled by the strength setting in the app).
             let hand = h as usize;
             let gap = o.frame.saturating_sub(self.impact_frame[hand]);
@@ -1803,7 +1815,7 @@ impl Play {
                 amplitude *= 0.8;
             }
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
-            self.last_hit[h as usize] = t;
+            if graded { self.last_hit[h as usize] = t; }
             if twin.is_some() {
                 let other = 1 - h as usize;
                 cues.push(Cue::Haptic { hand: other, amplitude, ms });
@@ -1817,13 +1829,7 @@ impl Play {
                 self.hit_glow = t;
                 self.hit_window.take();
             }
-            // The creatures around it flinch, further from a mine's blast.
-            self.startle(p, if o.judgement == Judgement::MineHit { startle::MINE_REACH } else { startle::REACH }, t);
-            // A mine goes off its own way: the X blows apart along its thorns.
-            if o.judgement == Judgement::MineHit {
-                self.blow_mine(o, aim, variant, t);
-                return;
-            }
+            self.startle(p, startle::REACH, t);
             // Wings, rotors, tails and sails come off whole.
             if let Some(tg) = &target {
                 self.tear_limbs(o, tg, hold, t);
@@ -1937,29 +1943,6 @@ impl Play {
         };
         debris::scatter(&mut self.particles, MAX_PARTICLES, &swarm, t);
         true
-    }
-
-    /// The mine shot in `o` by `aim` goes off: its thorns, shell and a red
-    /// flash. The X starts as it was last drawn, bristling at that gun.
-    fn blow_mine(&mut self, o: &Outcome, aim: Option<Ray>, variant: u32, t: f64) {
-        let p = a(o.pos);
-        let scale = self.judge.targets().iter().find(|g| Some(g.id) == o.note_id).map_or(1.0, |g| g.radius_scale);
-        let size = self.judge.radius * scale * 0.9;
-        let b = self.view.brightness;
-        let thorns = bristle::at_shot(p, self.judge.radius * scale, aim, self.view.reduce_motion, t);
-        let mine = debris::Mine {
-            pos: p,
-            face: self.face_head(p),
-            size,
-            reach: size * MINE_THORN * thorns.reach,
-            rattle: thorns.rattle,
-            along: self.away(p),
-            thorn: scale3(MINE_RIM, b),
-            shell: scale3(MINE_SHELL, b),
-            spark: MINE_COLOUR,
-            seed: variant.wrapping_mul(31) ^ 13,
-        };
-        debris::blast(&mut self.particles, MAX_PARTICLES, &mine, t);
     }
 
     /// Unit direction from the head through `p`: debris flies this way.
@@ -2123,6 +2106,7 @@ impl Play {
         let in_view = self.pending_obstacles().first().is_some_and(|o| o.distance(frame, self.rate) <= pulsefire_core::obstacle::VIEW_M);
         let guide = if sights && self.fail_t.is_none() { self.clearance.guide(frame, t) } else { None };
         scene.sightlines.begin(viewer, in_view || guide.is_some());
+        let mut due = None;
         for i in self.judge.visible_range(frame) {
             if live <= 0.0 {
                 break;
@@ -2147,7 +2131,13 @@ impl Play {
                     c = FIZZLE;
                 }
             }
-            let glow_k = core_glow(to_hit) * live;
+            let error = frame - tg.frame;
+            let good = self.judge.windows.good;
+            let open = error.abs() <= good;
+            let next = tg.kind != NoteKind::Mine && error <= good && *due.get_or_insert(tg.frame) == tg.frame;
+            let peak = 1.0 - error.abs() as f32 / good.max(1) as f32;
+            let strength = if open { 0.78 + 0.22 * peak } else { core_glow(to_hit).min(0.54) };
+            let glow_k = strength * live;
             // Protect the aim point, including a guard's exposed spot or
             // a mine's centre. The closing ring can span several lanes.
             scene.sightlines.protect(p, size * 0.6);
@@ -2240,6 +2230,10 @@ impl Play {
                             _ => (SIDE_MARK, 0.0),
                         };
                         let off = math::quat_rotate(q, [side * size * x, 0.0, size * z]);
+                        // The moving band crosses the hand bar. Keep a dark
+                        // edge between them even when both hands look alike.
+                        let back = math::quat_rotate(q, [side * size * x, 0.0, size * (z + 0.05)]);
+                        scene.push(MeshId::Cube, a(v(p) + v(back)), [size * 0.42, size * 1.16, size * 0.05], q, [0.03, 0.03, 0.04, 0.2]);
                         scene.push(
                             MeshId::Cube,
                             [p[0] + off[0], p[1] + off[1], p[2] + off[2]],
@@ -2257,10 +2251,29 @@ impl Play {
                 Role::Pip(_) => RING_SECS,
                 _ => ring_lead(self.judge.approach_frames() as f32 / self.rate as f32),
             };
-            if tg.kind != NoteKind::Mine && to_hit < lead && to_hit > -0.1 {
+            if tg.kind != NoteKind::Mine && (to_hit < lead || open) && error <= good {
+                let face = self.face_head(p);
                 let rs = ring_scale(size, to_hit);
-                grades.protect(p, rs);
-                scene.push(MeshId::Ring, p, [rs, rs, 1.0], self.face_head(p), [c[0], c[1], c[2], ring_level(to_hit, lead) * live]);
+                let outer = rs * 1.15;
+                grades.protect(p, outer.max(size * 1.6));
+                let level = if open { strength } else { ring_level(to_hit, lead) * if next { 0.65 } else { 0.32 } };
+                // Concentric strips share the same plane. At zero the
+                // inner edge of the moving band touches the fixed rim.
+                let ink = [c[0], c[1], c[2], live * level];
+                scene.push(MeshId::Ring, p, [rs, rs, 1.0], face, ink);
+                scene.push(MeshId::Ring, p, [size, size, 1.0], face, [0.75, 0.8, 0.85, live * if open { strength } else { 0.35 }]);
+                if next || open {
+                    scene.push(MeshId::Ring, p, [outer, outer, 1.0], face, ink);
+                }
+                if open {
+                    // Four square teeth, clear of the left/right hand bar.
+                    for x in [-0.91, 0.91] {
+                        for y in [-0.91, 0.91] {
+                            let off = math::quat_rotate(face, [x * size, y * size, 0.3 * size]);
+                            scene.push(MeshId::Cube, a(v(p) + v(off)), [0.43 * size; 3], face, [1.0, 1.0, 1.0, strength * live]);
+                        }
+                    }
+                }
             } else if tg.kind != NoteKind::Mine {
                 grades.protect(p, size);
             }
@@ -2425,7 +2438,7 @@ impl Play {
                     glow(scene, head, f.pos, radius, c, shock_tone::flash(k), false);
                 }
                 FxKind::Fold { size } => aftermath::fold_scene(scene, f.pos, self.face_head(f.pos), size, c, k),
-                FxKind::Mark(_) | FxKind::Gain(_) => {} // Prepared together before the target loop.
+                FxKind::Mark(_) | FxKind::Advice(..) | FxKind::Gain(_) => {} // Prepared together before the target loop.
             }
         }
         grades.draw(scene);
@@ -3264,6 +3277,13 @@ fn hud(scene: &mut Scene, s: &ScoreState, factor: u32, shown: u64, base: [f32; 3
     let level = if s.multiplier() >= 4 { crate::beat_tone::level(pulse.max(swell)) } else { 0.8 };
     let combo_col = crate::break_tone::colour([tier[0], tier[1], tier[2], level], broke);
     number(scene, u64::from(s.combo), 4, [base[0] - 1.1 * k, base[1] - 0.95 * k, base[2]], 0.26 * k * (1.0 + 0.35 * swell), combo_col);
+    if broke > 0.0 {
+        // A broken underline, even for a streak of one.
+        for side in [-1.0, 1.0] {
+            scene.push(MeshId::Cube, [base[0] + (-1.1 + side * 0.18) * k, base[1] - 1.24 * k, base[2]],
+                [0.28 * k, 0.045 * k, 0.02 * k], math::quat_axis_angle([0.0, 0.0, 1.0], side * 0.25), [0.5; 4]);
+        }
+    }
     // Multiplier: an x and its digit.
     let (mult, mc) = ([base[0] + 1.1 * k, base[1] - 0.95 * k, base[2]], [tier[0], tier[1], tier[2], 1.0]);
     // Two digits in Overdrive: the first stays clear of the x.
@@ -3923,7 +3943,7 @@ mod tests {
         p.shoot(frame, Hand::Left, pose, 1.0, &mut cues);
         p.update(frame + 10, 1.0, &mut cues);
         assert!(p.particles.is_empty() && !p.tracers.is_empty());
-        assert!(!p.fx.iter().any(|f| matches!(f.kind, FxKind::Mark(_))), "no word for a Perfect");
+        assert!(p.fx.iter().any(|f| f.kind == FxKind::Mark(Judgement::Perfect)));
         assert!(p.fx.iter().any(|f| matches!(f.kind, FxKind::Shock { .. })), "its ring stays");
         assert!(cues.iter().any(|c| matches!(c, Cue::Haptic { hand: 0, ms: 25, .. })));
         let draw = |p: &Play| {
@@ -4171,6 +4191,40 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn open_corners_and_scoring_agree_at_every_boundary() {
+        let mut seed = 19u32;
+        for d in ["easy", "normal", "hard", "expert"] {
+            let src = format!("pulsefire-chart 1\nsong test\ndifficulty {d}\nseed 1\ntempo 0 120\ntap 960 1 L d2\n");
+            let chart = Chart::parse(&src).unwrap();
+            let mut scene = Scene::default();
+            for k in 0..64 {
+                let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+                p.view.reduce_motion = k % 2 == 0;
+                let w = p.judge.windows.good;
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let error = [-w-1, -w, 0, w, w+1].get(k).copied().unwrap_or(i64::from(seed) % (3*w) - 3*w/2);
+                let frame = p.judge.targets()[0].frame + error;
+                scene.clear();
+                p.build_scene(frame, 1.0, 0.0, &[HandPose::default(); 2], &mut scene);
+                let side = 0.43 * p.judge.radius;
+                let corners = scene.lists[MeshId::Cube as usize].iter()
+                    .filter(|i| i.scale[..3] == [side; 3] && i.color[..3] == [1.0; 3]).count();
+                let mut cues = Vec::new();
+                p.shoot(frame, Hand::Left, aim_at(&p, 0, frame), 1.0, &mut cues);
+                p.update(frame, 1.0, &mut cues);
+                let hit = p.outcomes().last().unwrap().judgement != Judgement::Stray;
+                assert_eq!(hit, error.abs() <= w);
+                assert_eq!(corners, if hit { 4 } else { 0 }, "{d} {error}");
+                if hit && error.abs() > p.judge.windows.perfect {
+                    let word = if error < 0 { "+ EARLY" } else { "LATE +" };
+                    assert!(p.fx.iter().any(|f| f.kind == FxKind::Advice(word, error)));
+                }
+            }
+        }
+    }
+
 
     #[test]
     fn core_glow_and_timing_ring_follow_gdd_2() {
@@ -4754,7 +4808,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shot_mine_blows_its_x_apart_in_its_own_colours() {
+    fn a_shot_mine_sinks_without_a_hit_flash() {
         let src = "pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty hard\nppq 480\ntempo 0 120.0\nmine 960 1 - d3\n";
         let chart = Chart::parse(src).unwrap();
         for calm in [false, true] {
@@ -4770,30 +4824,13 @@ mod tests {
             let rim = scale3(MINE_RIM, p.view.brightness);
             let thorns: Vec<Instance> = scene.lists[MeshId::Cube as usize].iter().filter(|i| i.color[..3] == rim[..]).copied().collect();
             assert_eq!(thorns.len(), 2, "the X");
-            let centre = [thorns[0].pos[0], thorns[0].pos[1], thorns[0].pos[2]];
-            let reach = thorns[0].scale[0] * 0.5;
             let mut cues = Vec::new();
             p.shoot(frame, Hand::Left, gun, t, &mut cues);
             p.update(frame + 1, t, &mut cues);
-            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::MineHit)));
-            if calm {
-                assert!(p.particles.is_empty());
-                continue;
-            }
-            assert_eq!(p.particles.len(), debris::MINE_VOXELS);
-            let mut after = Scene::default();
-            p.particles.iter().for_each(|x| x.draw(t, &mut after));
-            let thrown = &after.lists[MeshId::Cube as usize];
-            assert_eq!(thrown.len(), debris::MINE_VOXELS);
-            // Every piece starts inside the X, and none in a hand colour or gold.
-            for c in thrown {
-                let d = (0..3).map(|k| (c.pos[k] - centre[k]).powi(2)).sum::<f32>().sqrt();
-                assert!(d < reach, "{d} from the core, reach {reach}");
-                for hand in p.view.hands {
-                    assert!(c.color[..3] != hand[..]);
-                }
-            }
-            assert!(thrown.iter().filter(|c| c.color[..3] == rim[..]).count() >= 12, "the thorns break up");
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Miss)));
+            assert!(p.particles.is_empty());
+            assert!(!p.fx.iter().any(|f| matches!(f.kind, FxKind::Shock { .. })));
+            assert!(p.fx.iter().any(|f| f.kind == FxKind::Mark(Judgement::MineHit)));
         }
     }
 
@@ -5799,7 +5836,7 @@ mod tests {
             p.view.overlay = true;
             let on = scene(&p);
             let rings = |sc: &Scene| sc.lists[MeshId::Ring as usize].iter().map(|r| r.scale[0]).collect::<Vec<_>>();
-            let added: Vec<f32> = rings(&on).into_iter().filter(|r| !rings(&off).contains(r)).collect();
+            let added = rings(&on).split_off(rings(&off).len());
             let hit = p.judge.hit_radius(&tg);
             let plain_r = p.judge.radius * tg.radius_scale;
             assert!(added.iter().any(|&r| (r - hit).abs() < 1e-5), "assist {assist}: ring at the judged radius {hit}: {added:?}");
@@ -6095,7 +6132,7 @@ mod tests {
         let hand = if tg.kind == NoteKind::Right { Hand::Right } else { Hand::Left };
         p.shoot(tg.frame, hand, aim_at(&p, i0, tg.frame), 2.0, &mut cues);
         p.update(tg.frame + 10, 2.0, &mut cues);
-        assert!(!p.fx.iter().any(|x| matches!(x.kind, FxKind::Mark(_))), "no word for a Perfect");
+        assert!(p.fx.iter().any(|x| x.kind == FxKind::Mark(Judgement::Perfect)));
         assert!(p.fx.iter().any(|x| matches!(x.kind, FxKind::Shock { .. })));
         assert_eq!(p.tracers.last().unwrap().hit, Some(2.0), "its tracer flares");
         assert!(cues.contains(&Cue::Haptic { hand: hand as usize, amplitude: 0.30, ms: 10 }));
