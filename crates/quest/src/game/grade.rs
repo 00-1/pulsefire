@@ -2,6 +2,7 @@
 //! go to both eyes. A conflict in either eye ends the word for both.
 
 use super::popups::Label;
+use super::{a, Cue, Form, Input, Kick, MAX_KICKS, NoteKind, Outcome, Sfx, SfxCmd, TargetState, TargetView, ring_scale, ray_sphere};
 use super::{math, text, v, Fx, FxKind, Judgement, Play, Quat, Scene, Vec3, MARK_SECS, MAX_MARKS};
 use pulsefire_core::geom::v3;
 use pulsefire_game::font;
@@ -88,6 +89,7 @@ impl Grades {
                 FxKind::Mark(Judgement::Good) => ("GOOD", None),
                 FxKind::Mark(Judgement::MineHit) => ("MINE", None),
                 FxKind::Mark(_) => ("MISS", None),
+                FxKind::Advice(word, _) => (word, None),
                 FxKind::Gain(g) => ("", Some(g)),
                 _ => continue,
             };
@@ -96,10 +98,13 @@ impl Grades {
                 continue;
             }
             // Solid tiles shrink as they dim so they never finish as black text.
-            let full = label.map_or(WORD_PX, |g| g.px());
+            let full = match f.kind {
+                FxKind::Advice(_, _) => 0.026,
+                _ => label.map_or(WORD_PX, |g| g.px()),
+            };
             let px = full * (1.0 - 0.85 * k * k);
             // Over the word of the same hit, or in its place.
-            let worded = label.is_some() && play.fx.iter().any(|w| matches!(w.kind, FxKind::Mark(_)) && w.t0 == f.t0 && w.pos == f.pos);
+            let worded = label.is_some() && play.fx.iter().any(|w| w.kind.word() && w.t0 == f.t0 && w.pos == f.pos);
             let up = if worded { LABEL_UP + 0.5 * font::HEIGHT as f32 * full } else { 0.0 };
             let label = label.map(|g| g.label());
             let rise = if play.view.reduce_motion { 0.0 } else { 0.35 * (1.0 - (1.0 - k) * (1.0 - k)) };
@@ -139,6 +144,73 @@ impl Grades {
     }
 }
 
+impl Play {
+    // The judge has already advanced past expired targets. Include the
+    // last delivery grace and undo later hits in this poll for display.
+    pub(super) fn mistimed(&self, e: &Input, later: &[Outcome], t: f64) -> Option<(usize, TargetView, i64)> {
+        let j = &self.judge;
+        let w = j.windows;
+        let first = j.targets().partition_point(|g| g.frame < e.frame - w.good - w.late_grace);
+        let prior = &self.kicks[..self.kicks.partition_point(|k| k.t0 < t && k.f0 < e.frame)];
+        (first..j.visible_range(e.frame).end).filter_map(|i| {
+            let g = &j.targets()[i];
+            let error = e.frame - g.frame;
+            if g.kind == NoteKind::Mine || e.frame < g.arrive - j.lead_frames(g)
+                || self.drawn_by_another(i, e.frame) {
+                return None;
+            }
+            match j.state(i) {
+                TargetState::Pending => {}
+                TargetState::Done(Judgement::Miss) if error > w.good => {}
+                _ if later.iter().any(|o| o.note_id == Some(g.id) && o.target_frame == g.frame
+                    && o.hand.is_some_and(|h| g.kind.accepts(h))) => {}
+                _ => return None,
+            }
+            let view = self.target_view(g, e.frame, self.live_scale(t),
+                || Self::kick_offset(prior, i, self.fight_clock(e.frame), self.rate))?;
+            let r = view.size * j.hit_radius(g) / (j.radius * g.radius_scale);
+            let depth = ray_sphere(e.ray, v(view.pos), r)?;
+            Some((depth, i, view, error))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, i, view, error)| (i, view, error))
+    }
+
+    pub(super) fn explain_stray(&mut self, e: &Input, index: usize, t: f64, cues: &mut Vec<Cue>) -> bool {
+        let Some((i, view, error)) = self.mistimed(e, &self.outcomes[index + 1..], t) else { return false };
+        let g = self.judge.targets()[i];
+        if matches!(g.form, Form::Armour { left: 1.. }) { self.dull_plates(g.id, e.frame); }
+        let good = self.judge.windows.good;
+        let word = if error < -good { "EARLY" } else if error > good { "LATE" }
+            else if !g.kind.accepts(e.hand) { "WRONG HAND" } else { return false };
+        // trace_shot already springs the nearest grazed shell. An assisted
+        // shot or a nearer graze can leave this particular shell still.
+        if !self.kicks.iter().any(|k| k.target == i && (k.t0 == t || k.f0 == e.frame)) {
+            if self.kicks.len() >= MAX_KICKS { self.kicks.remove(0); }
+            self.kicks.push(Kick { target: i, dir: a(e.ray.dir.norm()), t0: t, f0: self.fight_clock(e.frame) });
+        }
+        let head = self.judge.arena.head;
+        let delta = v(view.pos) - head;
+        let scale = self.judge.arena.strike / delta.len();
+        let mut pos = a(head + delta * scale);
+        // Leave room for the closing ring, including its outer band.
+        pos[1] += 1.35 * ring_scale(view.size, view.to_hit) * scale;
+        if word != "WRONG HAND" {
+            self.last_err = Some((error as f32 * 1000.0 / self.rate as f32, t));
+        }
+        self.say(FxKind::Advice(word, error), pos, t, [0.52; 3]);
+        cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Miss, pan: self.listener.pan(v(view.pos)), gain: 0.4, variant: 0 }));
+        cues.push(Cue::Haptic { hand: e.hand as usize, amplitude: 0.38, ms: 35 });
+        true
+    }
+
+    pub(super) fn say(&mut self, kind: FxKind, pos: [f32; 3], t: f64, colour: [f32; 3]) {
+        if self.fx.iter().any(|f| f.kind.word() && t - f.t0 < 0.14) {
+            if !matches!(kind, FxKind::Advice("LATE" | "WRONG HAND" | "BREAK" | "EARLY", _) | FxKind::Mark(Judgement::MineHit)) { return; }
+            self.fx.retain(|f| !f.kind.word() || t - f.t0 >= 0.14);
+        }
+        self.push_fx(Fx { kind, pos, t0: t, colour });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,6 +228,51 @@ mod tests {
     fn mark(pos: [f32; 3]) -> Fx {
         Fx { kind: FxKind::Mark(Judgement::Perfect), pos, t0: 0.0, colour: INK }
     }
+
+    #[test]
+    fn a_stray_has_a_reason_only_on_a_visible_target() {
+        for (offset, hand, expected) in [
+            (-1, Hand::Left, "EARLY"),
+            (1, Hand::Left, "LATE"),
+            (0, Hand::Right, "WRONG HAND"),
+        ] {
+            let mut p = play("tap 960 1 L d2");
+            let g = p.judge.targets()[0];
+            let error = offset * (p.judge.windows.good + 1);
+            let frame = g.frame + error;
+            let dir = p.judge.position(&g, frame) - v(HEAD);
+            let pose = HandPose { pos: HEAD, rot: math::quat_look(a(dir)), valid: true };
+            let mut cues = Vec::new();
+            p.shoot(frame, hand, pose, 1.0, &mut cues);
+            p.update(frame, 1.0, &mut cues);
+            assert_eq!(p.outcomes().last().unwrap().judgement, Judgement::Stray);
+            assert!(p.particles.is_empty());
+            assert!(cues.iter().any(|c| matches!(c, Cue::Sfx(s) if s.sfx == Sfx::Miss)));
+            if offset <= 0 {
+                assert_eq!(p.judge.state(0), TargetState::Pending);
+            }
+            let mut scene = Scene::default();
+            p.build_tracked_scene(frame, 1.0, 0.0, &PulseTrack::default(), true,
+                &[HandPose::default(); 2], HEAD, &mut scene);
+            assert!(p.fx.iter().any(|f| f.kind == FxKind::Advice(expected, error)));
+        }
+    }
+
+    #[test]
+    fn advice_survives_a_later_hit_in_the_same_poll() {
+        let mut p = play("tap 960 1 R d2");
+        let g = p.judge.targets()[0];
+        let dir = p.judge.position(&g, g.frame) - v(HEAD);
+        let pose = HandPose { pos: HEAD, rot: math::quat_look(a(dir)), valid: true };
+        let mut cues = Vec::new();
+        for hand in [Hand::Left, Hand::Right] {
+            p.shoot(g.frame, hand, pose, 1.0, &mut cues);
+        }
+        p.update(g.frame, 1.0, &mut cues);
+        assert_eq!(p.judge.state(0), TargetState::Done(Judgement::Perfect));
+        assert!(p.fx.iter().any(|f| f.kind == FxKind::Advice("WRONG HAND", 0)));
+    }
+
 
     #[test]
     fn a_word_edge_can_cover_a_target_in_just_one_eye() {
@@ -235,8 +352,7 @@ mod tests {
         p.update(tg.frame, 0.0, &mut cues);
         assert_eq!(p.score.perfect, 1);
         assert_eq!(p.judge.active_hold(Hand::Left), Some(0));
-        // A Perfect has no word of its own: put one there.
-        p.push_fx(mark(a(p.judge.position(&tg, tg.frame))));
+        assert!(p.fx.iter().any(|f| f.kind == FxKind::Mark(Judgement::Perfect)));
         let mut scene = Scene::default();
         let mut draw = |ms: i64| {
             scene.clear();
