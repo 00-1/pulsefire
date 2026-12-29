@@ -2440,7 +2440,8 @@ impl Play {
                 }
             }
             if let Some((p, _)) = self.first_break.filter(|(_, start)| (0.0..0.85).contains(&(t - start))) {
-                self.word(scene, p, "HOLD");
+                // Under the hit, clear of the grade that may still be above it.
+                self.word(scene, [p[0], p[1] - 1.3, p[2]], "HOLD");
             }
             if let Some((p, _)) = self.end_mark.filter(|(_, start)| (0.0..0.38).contains(&(t - start))) {
                 let point = |x, y| [p[0] + x, p[1] + y, p[2]];
