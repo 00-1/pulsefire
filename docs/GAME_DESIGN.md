@@ -381,12 +381,66 @@ The chart hash (SHA-256 of the normalised text) is stored with scores and replay
 * Weight (2026-12-20): a verse's kick and bass stand 3 dB back, a build's kicks give way to its roll, and a softer sub drop marks every eighth bar of a drop after the first. Drops have 4.4 to 5.9 dB more below 100 Hz than verses (`cargo run --release -p pulsefire-audio --example drive`).
 * Verses and breaks (2026-12-19): each song also has its own four-bar verse tune on its lead voice, a verse bass line and a plucked figure for breaks. The tune stays inside the hook's range and rests on the chord twice a bar. In a long verse it gains a third below from the ninth bar.
 * Intros and builds (2026-12-19): each song opens on its own one-bar figure in its lead voice, with soft kicks under the second half. A build starts on the half bars, its plucks climb the chord a tone with each quarter of its length, and the kick and bass make room for the song's own snare roll on the last beat while the lights are down. Figures on 16ths are charted on Expert only, so Hard charts ramp from intro to build to verse. Breaks rest the hands: Normal charts their figure on the half bars, Hard on the beats and syncopations.
-* Rolls under builds (2026-12-19): from the middle of a build a quiet snare plays eighths, then sixteenths, then thirty-seconds on the last beat (shuffled and 12/8 songs stay on their own grid), while the pads' filter opens from 600 Hz to 4 kHz. Only the mixer plays it (`Song::build_rolls`), so charts and replays do not change. The tutorial has none.
+* Rolls under builds (2026-12-19): from the middle of a build a quiet snare plays eighths, then sixteenths, then thirty-seconds on the last beat (shuffled and 12/8 songs stay on their own grid), while the pads' filter opens from 600 Hz to 4 kHz. The roll adds no targets. It can back an Easy armour shot (see below). The tutorial has none.
 * Stereo (2026-12-19, `audio/src/song/stage.rs`): kick, bass, snare and the tune stand in the middle; hats and plucks change sides hit by hit; pads, and the noise of snares and claps, spread to both. `pulsefire-sim width` fails a song that leans more than 0.8 dB to one ear in any band, lets its bass leave the middle, or is narrow above 150 Hz.
 * Touch (2026-12-20, `audio/src/song/touch.rs`): hats, arps and ghost strokes drift in loudness, slow swells under small differences, so no two bars of hats are alike. Up to 30% of a stroke's velocity on hats and ghosts, 20% on arps. The tune and every note a chart is made from keep their level, and nothing moves in time: players time their shots by what they hear.
 * Effects in space (2026-12-19, `audio/src/space.rs`): in headphones, shots, hits, hold ticks, misses, strays and mines come from where they happen. The far ear hears them darker and up to 0.66 ms later, and they stay put while the head turns. They are as loud at the side as ahead, and the near ear gets them with no delay. Movement warnings (which lean towards the way out), rewards and menus keep a plain pan, as does everything on the built-in speakers. `debug.pulsefire.space` = `head` or `pan` forces one.
 * Hits ring in key: a target answers with the melody note on its tick, else a tone of the bar's chord (`Song::hit_notes`), folded into MIDI 70-86.
 * The seed fixes every note, so the WAV render and the chart fixtures are reproducible.
+
+### Can you hear what you shoot?
+
+On Easy in songs 1–6, a hat alone no longer calls for the second shot on armour.
+If a tap two beats from the first shot lands on beat 1 or 3 and is close enough
+for one hand, it becomes that second shot. Otherwise the first shot is a tap.
+A snare roll or a tune answering the main part can still back an existing shot.
+Rules 41 changes three Easy hashes. Replays need a matching chart as before.
+
+At zero offsets, before → after. Each cell gives the share near a clear attack,
+median and 95th percentile distance in ms, then shots on beats 1 or 3 out of all
+shots. One value means unchanged. Count both hands together on a twin, include
+every extra pull and count a hold once. T is the separate tutorial.
+
+| Song | Easy | Normal |
+| --- | --- | --- |
+| T First Light | 100%, 0/0, 56/87 | 100%, 0/0, 63/114 |
+| 1 Glasswork | 100%, 0/0, 107/139 | 100%, 0/1, 117/251 |
+| 2 Ember Relay | 100%, 0/0, 126/166 | 100%, 0/1, 136/289 |
+| 3 Static Bloom | 100%, 0/0, 127/177 | 100%, 0/1, 140/314 |
+| 4 Lantern Drift | 99.1%, 0/1, 90/108 → 100%, 0/0, 90/107 | 100%, 0/1, 107/180 |
+| 5 Copper Circuit | 99.4%, 0/0, 142/176 → 100%, 0/0, 143/176 | 100%, 0/0, 158/289 |
+| 6 Undertow | 97.2%, 0/0, 118/144 → 100%, 0/0, 116/141 | 100%, 0/1, 126/272 |
+
+This estimates audibility. Render the base mix at 48 kHz with song trim, then
+each attack alone for 40 ms, excluding pads and risers. Mark the first 1 ms
+bin within 10 dB of the window average. Count a match within 20 ms if the
+attack is at least −34 dBFS RMS and within 10 dB of the mix, or reaches
+−40 dBFS in one ear's band within 4 dB of the mix there. Use 30 bands one
+ERB apart from 200 Hz, with a half-cosine fade to zero. A solo render misses
+glides and interactions with other voices. Check by ear on the headset.
+
+The six weak hats were 24–33 dB below the mix. Copper Circuit bar 12 beat 4
+and Undertow bar 12 beat 2 now wait for the next kick. Lantern Drift bar 46
+beat 4 and Undertow bars 34, 38 and 42 beat 3 no longer ask for a shot.
+The first offbeat on Normal comes in bar 17, 25, 25, 17, 61 or 34 in song
+order. Easy stays on whole beats.
+
+Some parts play between shots on purpose. Count the busiest instrument by
+distinct clear attacks in a bar, at least three. Where none of the busiest
+parts has a shot, check these bars by ear (bars start at 1).
+
+| Song | Easy | Normal |
+| --- | --- | --- |
+| Glasswork | pluck 27, 55 | — |
+| Ember Relay | snare 15, 24 and bass 25–28, 30, 33–36, 53–56, 58 | bass 50 before twins |
+| Static Bloom | bass 25–28, 53–56 | — |
+| Copper Circuit | snare 14 and pluck 75 | bell 39 |
+| Undertow | snare 24, 32 and pluck 73 | — |
+
+Perfect and Great keep their attack time. Their main tones now decay by
+about 9 dB in 110 and 80 ms. This leaves more room for the tune. The click
+still follows the trigger. At 40 ms late, Easy can keep the on-beat Perfect,
+while Normal gives Great. Listen for a second attack, especially on Normal.
 
 ### Song list (all original, procedurally generated)
 

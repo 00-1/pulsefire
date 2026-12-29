@@ -1794,7 +1794,7 @@ impl Song {
 
     /// The snare under the second half of every build: eighths, sixteenths,
     /// then thirty-seconds on the last beat, growing all the way. (tick,
-    /// velocity). Only the mixer hears of it: charts come from `events`.
+    /// velocity). A roll can back an Easy armour shot but adds no targets.
     fn build_rolls(&self) -> Vec<(u64, f32)> {
         if self.spec.tutorial {
             return Vec::new();
@@ -2356,12 +2356,29 @@ impl Song {
         // Easy has no runs to fold: a lone target may take a second hit on the
         // next beat, where something sounds there.
         if diff == Difficulty::Easy {
-            for i in 0..out.len() {
+            // Rolls and answers can back an existing shot, never create one.
+            let backing = CATALOGUE[1..=6].iter().any(|s| s.id == self.spec.id).then(|| {
+                self.events.iter().chain(&self.extras())
+                    .filter(|e| !matches!(e.instr, Instr::Hat | Instr::OpenHat))
+                    .map(|e| e.tick).chain(self.build_rolls().into_iter().map(|(t, _)| t)).collect::<BTreeSet<_>>()
+            });
+            // Folding a later tap leaves all earlier indices valid.
+            for i in (0..out.len()).rev() {
                 let (n, next) = (out[i], out.get(i + 1).map_or(u64::MAX, |n| n.tick));
                 let eager = if boss.contains(&(n.tick / BAR)) { 1.6 } else { 1.0 };
                 let sounds = self.events.binary_search_by_key(&(n.tick + BEAT), |e| e.tick).is_ok();
                 if n.shape == Shape::Tap && !in_hold(n.tick) && !in_hold(n.tick + BEAT) && sounds && next >= n.tick + TWO_BEATS && unit(hash3(seed, keys[i], 11)) < sr.armour_chance * eager {
-                    out[i].shape = Shape::Armour { n: 1, step: BEAT };
+                    if backing.as_ref().map_or(true, |ticks| ticks.contains(&(n.tick + BEAT))) {
+                        out[i].shape = Shape::Armour { n: 1, step: BEAT };
+                    } else if next == n.tick + TWO_BEATS && next % TWO_BEATS == 0 && out[i + 1].shape == Shape::Tap
+                        && !in_hold(next) && self.tempo.tick_to_seconds(next) - self.tempo.tick_to_seconds(n.tick) <= ARMOUR_STEP_SECS.1
+                    {
+                        // A hat alone is hard to follow. Use the next strong tap.
+                        out[i].shape = Shape::Armour { n: 1, step: TWO_BEATS };
+                        out.remove(i + 1);
+                        keys.remove(i + 1);
+                        hands.remove(i + 1);
+                    }
                 }
             }
         }
@@ -3342,6 +3359,21 @@ mod tests {
                     let n = c.notes.iter().find(|n| n.tick == t).unwrap();
                     let near = c.notes.iter().filter(|m| m.id != n.id && m.shape == Shape::Tap);
                     assert!(near.clone().all(|m| m.tick + figures::ALONE <= t || m.tick >= n.end_tick() + figures::ALONE), "{} {d:?}: {n:?}", spec.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn opening_easy_armour_has_more_than_a_hat_to_shoot_at() {
+        for spec in &CATALOGUE[1..=6] {
+            let song = Song::generate(*spec);
+            let frames: BTreeSet<_> = song.compile(48_000).iter()
+                .filter(|e| !matches!(e.patch, Patch::Instr(Instr::Hat | Instr::OpenHat)))
+                .map(|e| e.frame).collect();
+            for n in song.chart(Difficulty::Easy).notes {
+                if matches!(n.shape, Shape::Armour { .. }) {
+                    assert!(frames.contains(&song.tempo.tick_to_frame(n.end_tick(), 48_000)), "{} at {}", spec.id, n.tick);
                 }
             }
         }

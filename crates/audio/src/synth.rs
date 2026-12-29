@@ -991,7 +991,7 @@ impl Voice {
             Patch::Sfx(Sfx::HitPerfect) => {
                 // A crack, then the target's note and the twelfth above it.
                 let f0 = if self.freq > 0.0 { self.freq } else { 660.0 };
-                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.16);
+                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.11);
                 // In tune with the song, except on pips: there `strike` rings
                 // the octave and the twelfth by turns, and this must not
                 // fill in the one left out.
@@ -999,7 +999,7 @@ impl Voice {
                 let b = sine(adv(&mut self.ph[1], f0 * ratio, dt)) * decay(t, 0.07) * 0.6;
                 let body = self.after_crack(a + b, 1.5, t, dt);
                 let grade = self.brighten(body, f0, t, dt);
-                self.strike(grade * v * 0.46, t, dt)
+                self.strike(grade * v * 0.40, t, dt)
             }
             Patch::Sfx(Sfx::Bullseye) => {
                 // Over the Perfect's own partials (1 and 3), in key with them.
@@ -1011,12 +1011,12 @@ impl Voice {
                 // A Perfect's lower partial alone, plus a quick falling sine,
                 // behind a softer crack.
                 let f0 = if self.freq > 0.0 { self.freq } else { 560.0 };
-                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.1);
+                let a = sine(adv(&mut self.ph[0], f0, dt)) * decay(t, 0.08);
                 let f1 = 500.0 + 700.0 * decay(t, 0.03);
                 let b = sine(adv(&mut self.ph[1], f1, dt)) * decay(t, 0.05) * 0.5;
                 let body = self.after_crack(a + b, 0.8, t, dt);
                 let grade = self.brighten(body, f0, t, dt);
-                self.strike(grade * v * 0.40, t, dt)
+                self.strike(grade * v * 0.36, t, dt)
             }
             Patch::Sfx(Sfx::HitGood) => {
                 let f = (300.0 + 600.0 * decay(t, 0.05)) * (0.95 + 0.1 * self.var);
