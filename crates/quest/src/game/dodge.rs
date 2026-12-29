@@ -144,7 +144,7 @@ impl Play {
         }
         if hit && self.view.reduce_motion {
             // As for a mine: a still mark, out among the targets.
-            self.push_fx(Fx { kind: FxKind::Mark(Judgement::MineHit), pos: obstacles::mark(&o, a(self.dodge_arena().head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
+            self.push_fx(Fx { kind: FxKind::Mark(Judgement::Miss), pos: obstacles::mark(&o, a(self.dodge_arena().head), self.judge.arena.strike), t0: t, colour: MINE_RIM });
         } else if hit {
             // The colours drain for a moment, as after a mine.
             self.mine_hit = t;

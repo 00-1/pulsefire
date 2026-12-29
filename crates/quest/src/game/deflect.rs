@@ -154,7 +154,7 @@ impl Play {
     /// A stray clinks, dull. One that metal turned away clangs instead: a
     /// shield, or an armoured enemy's plates (`plate_ring.rs`). Past those it
     /// may still ring off the boss's armour.
-    pub(super) fn stray_feedback(&mut self, press: &Input, outcome: usize, t: f64, cues: &mut Vec<Cue>) {
+    pub(super) fn stray_feedback(&mut self, press: &Input, outcome: usize, t: f64, damage: bool, cues: &mut Vec<Cue>) {
         let pan = if press.hand == Hand::Left { -0.5 } else { 0.5 };
         let (sfx, amplitude, ms) = if let Some((pos, size, target)) = self.shield_struck(press, &self.outcomes[outcome + 1..], t) {
             self.push_fx(Fx { kind: FxKind::Shock { radius: size * SPARK_SCALE, secs: SPARK_SECS }, pos, t0: t, colour: SPARK });
@@ -174,7 +174,7 @@ impl Play {
             (Sfx::Stray, 0.20, 8)
         };
         cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain: 0.5, variant: 0 }));
-        cues.push(Cue::Haptic { hand: press.hand as usize, amplitude, ms });
+        cues.push(Cue::Haptic { hand: press.hand as usize, amplitude, ms: if damage { ms.max(32) } else { ms } });
     }
 }
 

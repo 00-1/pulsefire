@@ -5,7 +5,7 @@
 //! The last stage is a scored mixed run that cannot fail.
 //!
 //! On screen there is only a one-word stage label (hand colours for L/R), a
-//! row of progress pips and an OK / AGAIN flash. No instructions.
+//! row of progress pips and a short account of the last try.
 //!
 //! Platform-free: the host asks for the current stage's chart at a bar
 //! boundary, plays it with the normal judge, and reports the score when the
@@ -26,7 +26,7 @@ const BEAT: u64 = PPQ as u64;
 pub const BAR: u64 = 4 * BEAT;
 /// Tries per stage before moving on regardless.
 pub const MAX_TRIES: u8 = 3;
-/// How long the OK / AGAIN flash stays up, seconds.
+/// How long the verdict stays up, seconds.
 pub const FLASH_SECS: f64 = 1.6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -504,6 +504,36 @@ pub fn passed(stage: Stage, s: &ScoreState) -> bool {
     }
 }
 
+// Show the first unmet condition. Count successes towards the
+// minimum for this attempt, including shorter drills and the first TOUGH.
+fn report(stage: Stage, first: bool, s: &ScoreState, verdict: Verdict) -> [u8; 64] {
+    use std::io::Write;
+    let hits = s.perfect + s.great + s.good;
+    let total = hits + s.miss;
+    let mut buf = [0; 64];
+    let mut line = &mut buf[..];
+    let (unit, got, need) = match stage {
+        Stage::Mines if s.mine_hit > 0 => ("MINES SHOT", s.mine_hit, 0),
+        Stage::Dodge if s.obstacles_passed < 3 => ("DODGED", s.obstacles_passed, 3),
+        Stage::Slug if s.obstacles_passed < 2 => ("SLUGS SAFE", s.obstacles_passed, 2),
+        Stage::Overdrive if s.overdrives == 0 => ("A OR X", 0, 1),
+        Stage::Holds if hits * 3 >= total * 2 && total > 0 => {
+            let ticks = s.ticks_held + s.ticks_dropped;
+            ("HELD %", 100 * s.ticks_held / ticks.max(1), 60)
+        }
+        Stage::Holds => ("STARTS", hits, (total * 2).div_ceil(3).max(1)),
+        Stage::Tough => ("HITS", hits, if first { 6 } else { 12 }),
+        Stage::Dodge => ("HITS", hits, total.saturating_sub(1).max(2)),
+        Stage::Slug => ("HITS", hits, 1),
+        _ => ("HITS", hits, (total * 3).div_ceil(4).max(1)),
+    };
+    write!(line, "{unit} {got} NEED {need}").unwrap();
+    if matches!(verdict, Verdict::Retry | Verdict::MovedOn) {
+        write!(line, "  NO PENALTY").unwrap();
+    }
+    buf
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
     /// Stage passed; on to the next.
@@ -548,6 +578,7 @@ pub struct Tutorial {
     /// Result of each finished stage (true = passed).
     pub results: Vec<bool>,
     flash: Option<(Verdict, f64)>,
+    report: [u8; 64],
 }
 
 impl Tutorial {
@@ -575,6 +606,7 @@ impl Tutorial {
             tough_misses: None,
             results: Vec::new(),
             flash: None,
+            report: [0; 64],
         }
     }
 
@@ -882,9 +914,15 @@ impl Tutorial {
             self.stage += 1;
             self.tries = 0;
         }
+        self.report = report(stage, self.first, score, v);
         self.flash = Some((v, t));
         // A warm-up has no mixed run to end on.
         if self.done() { Verdict::Done } else { v }
+    }
+
+    /// The last warm-up returns Done for routing. Keep its actual result for sound.
+    pub fn last_verdict(&self) -> Option<Verdict> {
+        self.flash.map(|(v, _)| v)
     }
 
     /// Stage label, progress pips and the verdict flash on a panel below
@@ -894,8 +932,8 @@ impl Tutorial {
     /// the player's left/right colours (SETTINGS > HAND COLOURS), so the L/R
     /// lesson matches the targets.
     pub fn overlay(&self, head: Vec3, yaw: f32, below: f32, t: f64, hands: [[f32; 3]; 2], out: &mut Vec<Quad>) {
-        // Retry flash and used-try ticks: a warning amber, not a hand colour.
-        const WARN: [f32; 3] = [1.00, 0.62, 0.12];
+        // Retry flash and used-try ticks: a warning red, not a hand colour.
+        const WARN: [f32; 3] = [1.00, 0.35, 0.30];
         const DIM: [f32; 3] = [0.25, 0.3, 0.45];
         const WHITE: [f32; 3] = [0.9, 0.93, 1.0];
         const GOOD: [f32; 3] = [0.3, 1.0, 0.55];
@@ -915,17 +953,25 @@ impl Tutorial {
             scale: 1.0,
         };
         let flash = self.flash.filter(|&(_, t0)| t - t0 < FLASH_SECS && t >= t0);
-        if let Some((v, t0)) = flash {
-            let k = ((t - t0) / FLASH_SECS) as f32;
-            let (text, c) = match v {
-                Verdict::Passed => ("OK", GOOD),
-                Verdict::Retry => ("AGAIN", WARN),
-                Verdict::MovedOn => ("NEXT", WHITE),
-                Verdict::Done => ("CLEAR", GOOD),
+        if let Some((v, _)) = flash {
+            let (title, c) = match v {
+                Verdict::Passed => ("✓ PASSED", GOOD),
+                Verdict::Retry => ("X RETRY", WARN),
+                Verdict::MovedOn => ("> MOVING ON", WHITE),
+                Verdict::Done => ("> MIX DONE", WHITE),
             };
-            let mut l = label(text, 0.0, 0.22, px * 1.4, c);
-            l.scale = 1.0 + 0.25 * (1.0 - k).powi(3);
-            text_quads(&pose, &l, 0.0, out);
+            // Keep the moving floor lights out of both lines.
+            let mut row = |text: &str, y: f32, px: f32| {
+                let p = pose.to_world(v3(0.0, y - 3.5 * px, -0.012));
+                let width = crate::font::text_width(text) as f32 * px + 0.12;
+                out.push(Quad { pos: [p.x, p.y, p.z], size: [width, 7.0 * px + 0.032, 0.004], rot: pose.quat(), colour: [0.008, 0.01, 0.02, 1.0] });
+                text_quads(&pose, &Label { text, ..label("", 0.0, y, px, c) }, 0.0, out);
+            };
+            row(title, 0.22, px);
+            if v != Verdict::Done {
+                let line = std::str::from_utf8(&self.report).unwrap().trim_end_matches('\0');
+                row(line, -0.115, 0.031);
+            }
         } else if !self.done() {
             if self.stage() == Stage::Colours {
                 text_quads(&pose, &label("L", -0.3, 0.22, px * 1.4, hands[0]), 0.0, out);
@@ -938,7 +984,7 @@ impl Tutorial {
         // Progress pips: passed green, moved-on white, current pulsing, rest dim.
         let n = self.stages.len();
         let pitch = 0.32;
-        // Clear of the label's foot (-0.22), also while the flash is enlarged.
+        // Clear of the label's foot (-0.22), also while the report is shown.
         const PIPS_Y: f32 = -0.44;
         let q = pose.quat();
         for i in 0..n {
@@ -1904,6 +1950,19 @@ mod tests {
     }
 
     #[test]
+    fn warm_up_keeps_the_actual_result_and_reason() {
+        let mut s = ScoreState::new(Difficulty::Easy, true);
+        s.perfect = 8;
+        for shot in [0, 1] {
+            let mut t = Tutorial::warm_up(later_bits([Stage::Mines]), None).unwrap();
+            s.mine_hit = shot;
+            assert_eq!(t.finish(&s, 1.0), Verdict::Done);
+            assert_eq!(t.last_verdict(), Some(if shot == 0 { Verdict::Passed } else { Verdict::MovedOn }));
+            assert_eq!(t.report.starts_with(b"MINES SHOT 1 NEED 0  NO PENALTY"), shot == 1);
+        }
+    }
+
+    #[test]
     fn overlay_draws_label_pips_and_flash() {
         let mut t = Tutorial::new(true);
         let head = v3(0.0, 1.6, 0.0);
@@ -1911,7 +1970,7 @@ mod tests {
         t.overlay(head, 0.0, 0.29, 0.0, HANDS, &mut q);
         assert!(q.len() > STAGES.len());
         assert!(q.iter().all(|q| q.pos[2] < -6.0 && q.pos[1] < 0.5), "panel sits low and ahead");
-        // The label and the enlarged flash end above the row of pips.
+        // The label and the report end above the row of pips.
         let gap = |q: &[Quad]| {
             let (text, pips) = q.split_at(q.len() - STAGES.len());
             let foot = text.iter().map(|q| q.pos[1] - q.size[1] / 2.0).fold(f32::INFINITY, f32::min);
@@ -1929,10 +1988,10 @@ mod tests {
         t.overlay(head, 0.0, 0.29, 10.1, HANDS, &mut a);
         let mut b = Vec::new();
         t.overlay(head, 0.0, 0.29, 10.0 + FLASH_SECS + 0.1, HANDS, &mut b);
-        // AGAIN (amber text) replaces the label, then the white label returns.
-        let amber = [1.0, 0.62, 0.12, 1.0];
+        // RETRY (red text) replaces the label, then the white label returns.
+        let red = [1.0, 0.35, 0.30, 1.0];
         let white = [0.9, 0.93, 1.0, 1.0];
-        assert!(a.iter().any(|q| q.colour == amber) && !a.iter().any(|q| q.colour == white));
-        assert!(b.iter().any(|q| q.colour == white) && !b.iter().any(|q| q.colour == amber));
+        assert!(a.iter().any(|q| q.colour == red) && !a.iter().any(|q| q.colour == white));
+        assert!(b.iter().any(|q| q.colour == white) && !b.iter().any(|q| q.colour == red));
     }
 }
