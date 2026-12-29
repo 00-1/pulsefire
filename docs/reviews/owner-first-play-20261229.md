@@ -10,3 +10,10 @@ The owner's words: the game is pretty good. Some parts are not totally obvious.
 
 From the log: no crash; 1 frame missed; hit error mean about 0, spread 50 to 66 ms; the timing check had saved
 input -150 ms and picture +150 ms, which spoils point 2 (fixed in 1564); three Hard songs failed inside ten seconds.
+
+Later the same morning:
+
+6. **The big thing to get right:** each hit must feel very satisfying with the music, and so must a sequence of hits.
+7. Sitting down the whole time avoids the duck obstacles.
+
+The last lessons: 22 hits, 14 misses and 83 shots that counted for nothing, with almost no sign of why.
