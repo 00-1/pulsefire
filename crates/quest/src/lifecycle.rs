@@ -897,7 +897,9 @@ mod tests {
         g.request();
         g.space_change_pending(15 * MS);
         g.cancel();
-        assert!(g.wanted() && g.due(true).is_some(), "runtime change kept");
+        assert!(g.wanted() && g.due(true).is_none(), "the pose from before the change is not used");
+        g.views(Some(([0.0, 1.6, 0.0], 0.5)), true, 22 * MS);
+        assert!(g.due(true).is_some(), "runtime change kept");
         g.done();
         // Cancel then a new request (host order) stands.
         g.cancel();
@@ -1473,6 +1475,8 @@ mod tests {
         lc.user_presence(false);
         assert!(!lc.view_input(true, true, 0, false));
         lc.user_presence(true);
+        assert!(!lc.view_input(true, true, 0, false), "not before the host has taken the pause");
+        assert!(lc.take_pause());
         assert!(lc.view_input(true, true, 0, false));
     }
 
