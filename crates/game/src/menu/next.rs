@@ -39,7 +39,7 @@ impl NextStep {
             }
             NextStep::Mission(g) => (g.icon(), g.number().to_string()),
             NextStep::NewSong(_) => (Icon::Gift, "NEW".into()),
-            NextStep::First(_) => (Icon::Play, "PLAY".into()),
+            NextStep::First(_) => (Icon::Play, "EASY".into()),
             NextStep::Song(_) | NextStep::NormalCard(_) => (Icon::Skip, "NEXT".into()),
         }
     }
@@ -67,6 +67,9 @@ impl FrontEnd {
                 return None;
             }
             let down = at.checked_sub(1).map(|i| Difficulty::ALL[i]);
+            if self.quick_losses >= 2 && r.speed_pct == 100 {
+                return Some(down.map_or(NextStep::NoFail, NextStep::Level));
+            }
             // On Easy, No-Fail just carried this run. Offer slower practice
             // while there is a lower tempo, then leave the usual RETRY.
             if down.is_none() && r.carried() {
@@ -461,6 +464,19 @@ mod tests {
         finish(&mut d, attempt(100));
         let saved = Profile::parse(&d.fe.profile.to_text()).unwrap();
         assert_eq!(saved.medals(id, difficulty), modifier.medal_bit());
+    }
+
+    #[test]
+    fn quick_losses_promote_the_lower_level_until_a_longer_run() {
+        let mut d = Driver::new();
+        for quick in [true, true, false] {
+            d.fe.track_loss(quick);
+            let step = finish(&mut d, run(1, Difficulty::Hard, Grade::F, 10, false));
+            assert_eq!(step, Some(NextStep::Level(Difficulty::Normal)));
+            let layout = d.fe.layout();
+            let b = &layout.buttons[layout.find(Act::NextStep).unwrap()];
+            assert_eq!(b.look == ButtonLook::Primary, d.fe.quick_losses == 2);
+        }
     }
 
     #[test]

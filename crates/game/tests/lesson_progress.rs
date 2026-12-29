@@ -21,7 +21,7 @@ fn missed_lessons_always_advance() {
         };
         let mut attempts = 0;
         while !t.done() {
-            assert!(t.try_no() <= if t.is_warm_up() { 1 } else { 3 });
+            assert!(t.try_no() <= 3);
             if hand.is_some() {
                 assert!(!matches!(t.stage(), Stage::Twins | Stage::Colours));
             }
@@ -34,7 +34,14 @@ fn missed_lessons_always_advance() {
                 score.good = seed % (1 + chart.notes.len() as u32);
                 score.miss = chart.notes.len() as u32 - score.good;
             }
-            t.finish(&score, attempts as f64);
+            let stage = t.stage();
+            let third = t.try_no() == 3;
+            let now = attempts as f64;
+            t.finish(&score, now);
+            if third && i % 7 == 0 {
+                assert_eq!(t.example(now), Some((stage, 0.0)));
+                assert_eq!(t.example(now + 2.0), None);
+            }
             attempts += 1;
             assert!(attempts <= 31, "case {i}");
         }

@@ -778,6 +778,11 @@ pub struct Play {
     topples: Vec<topple::Topple>,
     /// Limbs of shot creatures in the air (`torn.rs`).
     torn: Vec<torn::Torn>,
+    pub(crate) quick_loss: bool,
+    hinted: [Option<usize>; 3],
+    first_break: Option<([f32; 3], f64)>,
+    end_mark: Option<([f32; 3], f64)>,
+    still_rest: Option<(usize, f32, f64)>,
     /// Missed creatures getting away (`escape.rs`).
     fleeing: Vec<escape::Fleeing>,
     /// Hits the creatures around them flinch from (`startle.rs`).
@@ -915,6 +920,11 @@ impl Play {
             plate_rings: Vec::with_capacity(plate_ring::MAX_RINGS),
             sheds: Vec::with_capacity(shed::MAX_SHEDS),
             topples: Vec::with_capacity(topple::MAX_TOPPLES),
+            quick_loss: false,
+            hinted: [None; 3],
+            first_break: None,
+            end_mark: None,
+            still_rest: None,
             torn: Vec::with_capacity(torn::MAX_TORN),
             fleeing: Vec::with_capacity(escape::MAX_FLEEING),
             startles: Vec::with_capacity(startle::MAX_STARTLES),
@@ -1612,6 +1622,7 @@ impl Play {
                     if let Some(h) = o.hand {
                         cues.push(Cue::Haptic { hand: h as usize, amplitude: 0.8, ms: 20 });
                     }
+                    self.end_mark = Some((a(o.pos), t));
                     self.unravel_hold(o, variant, t);
                     return;
                 }
@@ -1654,6 +1665,11 @@ impl Play {
                 let size = self.judge.radius * 0.85;
                 self.push_fx(Fx { kind: FxKind::Ghost { size }, pos: a(o.pos), t0: t, colour: [0.35, 0.35, 0.4] });
                 self.say(FxKind::Advice("BREAK", 0), a(o.pos), t, [0.52; 3]);
+                self.first_break.get_or_insert((a(o.pos), t));
+                if self.view.reduce_motion {
+                    self.still_rest = self.judge.holds().iter().enumerate().find(|(_, h)| Some(h.id) == o.note_id)
+                        .map(|(i, h)| (i, ((o.frame - h.start) as f32 / (h.end - h.start).max(1) as f32).clamp(0.0, 1.0), t));
+                }
                 self.drop_rest(o, t);
                 return;
             }
@@ -2322,6 +2338,22 @@ impl Play {
         }
 
         if live > 0.0 {
+            if let Some((i, from, _)) = self.still_rest.filter(|(_, _, start)| (0.0..0.35).contains(&(t - start))) {
+                let h = &self.judge.holds()[i];
+                for k in 1..=8 {
+                    let p = a(self.judge.hold_point(h, from + (1.0 - from) * k as f32 / 8.0));
+                    scene.push(MeshId::Cube, p, [0.11; 3], QUAT_ID, [0.4, 0.4, 0.4, 0.3]);
+                }
+            }
+            if let Some((p, _)) = self.first_break.filter(|(_, start)| (0.0..0.85).contains(&(t - start))) {
+                self.word(scene, p, "HOLD");
+            }
+            if let Some((p, _)) = self.end_mark.filter(|(_, start)| (0.0..0.38).contains(&(t - start))) {
+                let point = |x, y| [p[0] + x, p[1] + y, p[2]];
+                let ink = [1.0, 0.95, 0.65, live];
+                line(scene, point(-0.19, 0.0), point(-0.05, -0.14), 0.055, ink);
+                line(scene, point(-0.05, -0.14), point(0.22, 0.19), 0.055, ink);
+            }
             self.hold_scene(frame, spin_time, (!calm).then_some(beat), live, grades, scene);
         }
         obstacles::scene_from(scene, &self.view, self.judge.obstacles().list(), self.first_pending(), frame, self.rate, &self.dodge_arena(), self.rest.head(self.judge.obstacles().list().get(self.first_pending())), live, pulse.kick);
@@ -2622,6 +2654,96 @@ impl Play {
         if self.view.reduce_motion { HOLD_REST } else { hold_beam_bright(h, frame, self.rate) }
     }
 
+    fn word(&self, scene: &mut Scene, mut p: [f32; 3], word: &str) {
+        let rot = self.face_head(p);
+        let head = a(self.judge.arena.head);
+        let delta = a(v(p) - v(head));
+        let k = (dot3(delta, delta).sqrt() / 7.0).max(0.5);
+        let up = math::quat_rotate(rot, [0.0, 0.65 * k, 0.0]);
+        p = a(v(p) + v(up));
+        let back = math::quat_rotate(rot, [0.0, 0.0, -0.02 * k]);
+        scene.push(MeshId::Tile, a(v(p) + v(back)), [0.81 * k, 0.28 * k, 1.0], rot, [0.02, 0.02, 0.04, 0.3]);
+        text(scene, word, p, rot, 0.03 * k, [1.0; 4]);
+    }
+
+    pub(crate) fn showed_hint(&self) -> bool {
+        self.hinted.iter().any(Option::is_some)
+    }
+
+    pub(crate) fn hints(&mut self, frame: i64, seen: &mut u64, scene: &mut Scene) {
+        if self.modifier == Modifier::Fade { return; }
+        for i in self.judge.visible_range(frame) {
+            let tg = &self.judge.targets()[i];
+            if self.judge.state(i) != TargetState::Pending || frame >= tg.frame { continue; }
+            if frame < tg.frame - self.judge.lead_frames(tg) { continue; }
+            let slot = match tg.role {
+                Role::HoldHead { .. } => 0,
+                Role::TwinHalf { .. } => 1,
+                _ if matches!(tg.form, Form::Armour { left: 1.. }) && tg.sub == 0 => 2,
+                _ => continue,
+            };
+            if *seen & (1 << slot) == 0 {
+                self.hinted[slot] = Some(i);
+                *seen |= 1 << slot;
+            }
+            if self.hinted[slot] == Some(i) {
+                self.word(scene, self.seen_at(tg, frame), ["HOLD", "BOTH", "WAIT"][slot]);
+            }
+        }
+    }
+
+    pub(crate) fn example(&self, stage: pulsefire_game::tutorial::Stage, hand: usize, u: f32, scene: &mut Scene) {
+        use pulsefire_game::tutorial::Stage::*;
+        let [x, y, z] = a(self.judge.arena.head);
+        let ink = [0.74, 0.88, 1.0, 0.7];
+        let point = |dx| [x + dx, y + 0.6, z - 5.0];
+        let sweep = if self.view.reduce_motion { 0.5 } else { u };
+        let lean = if stage == Dodge { sweep * 0.55 } else { 0.0 };
+        let mut shot = |hand: usize, target: [f32; 3], fire: bool| {
+            let pos = [x + lean + if hand == 0 { -0.32 } else { 0.32 }, y - 0.12, z - 1.35];
+            let gun = HandPose { pos, rot: math::quat_look(a(v(target) - v(pos))), valid: true };
+            blaster(scene, &gun, hand, self.view.hands[hand], GunLook::default());
+            scene.push(MeshId::Gem, target, [0.14; 3], QUAT_ID, ink);
+            if fire { line(scene, barrel_tip(&gun), target, 0.018, ink); }
+        };
+        match stage {
+            Twins | Colours => {
+                shot(0, point(-0.7), if stage == Twins { u >= 0.32 } else { u < 0.45 });
+                shot(1, point(0.7), if stage == Twins { u >= 0.32 } else { u > 0.55 });
+            }
+            Holds => {
+                shot(hand, point(1.6 * sweep - 0.8), true);
+                line(scene, point(-0.8), point(0.8), 0.035, ink);
+            }
+            Bursts => {
+                let i = (u * 3.0) as usize;
+                shot(hand, point((i as f32 - 1.0) * 0.55), (u * 3.0).fract() > 0.25);
+                for j in 0..3 {
+                    if j != i { scene.push(MeshId::Gem, point((j as f32 - 1.0) * 0.55), [0.09; 3], QUAT_ID, ink); }
+                }
+            }
+            Tough => shot(hand, point(0.0), (u * 2.0).fract() > 0.45),
+            Mines => {
+                shot(hand, point(0.55), true);
+                text(scene, "X", point(-0.55), QUAT_ID, 0.07, ink);
+            }
+            Dodge => {
+                shot(hand, point(0.9), u > 0.75);
+                scene.push(MeshId::Cube, [x - 0.4, y, z - 3.0], [0.85, 1.5, 0.06], QUAT_ID, [0.22, 0.28, 0.35, 0.45]);
+                text(scene, "LEAN", point(0.6), QUAT_ID, 0.045, ink);
+            }
+            Overdrive => {
+                shot(hand, point(0.5), u > 0.5);
+                text(scene, "A / X", point(-0.5), QUAT_ID, 0.045, ink);
+            }
+            Slug => {
+                let p = point(sweep - 0.5);
+                shot(hand, p, u >= 0.45);
+            }
+            Pulse | Mix => shot(hand, point(0.0), u >= 0.45),
+        }
+    }
+
     fn hold_scene(&self, frame: i64, t: f64, beat: Option<f64>, live: f32, grades: &mut Grades, scene: &mut Scene) {
         const STEPS: usize = 12;
         let approach = self.judge.approach_frames();
@@ -2639,7 +2761,42 @@ impl Play {
                 _ => continue,
             };
             let bright = bright * live;
-            let mut prev = a(self.judge.hold_point(h, from_u));
+            // The solid strip stops at the cursor. The untraced joints
+            // retain their gaps and the arrow points down the next leg.
+            let at = |u| a(self.judge.hold_point(h, u));
+            let ink = [0.95, 0.98, 1.0, live];
+            if h.path.len() == 1 {
+                // With no path to trace, show time beside the aim point.
+                let bar = |u: f32| {
+                    let [x, y, z] = at(0.0);
+                    [x + 0.46, y + (u - 0.5) * 0.64, z]
+                };
+                line(scene, bar(0.0), bar(1.0), 0.045 * live, [0.4, 0.45, 0.5, bright]);
+                if from_u > 0.0 { line(scene, bar(0.0), bar(from_u), 0.085 * live, ink); }
+            }
+            let mut prev = at(0.0);
+            for k in 1..=STEPS {
+                let p = at(from_u.min(k as f32 / STEPS as f32));
+                if p != prev {
+                    line(scene, prev, p, 0.09 * live, ink);
+                }
+                prev = p;
+                if k as f32 >= from_u * STEPS as f32 { break; }
+            }
+            // Keep the chevron in front of the thickest joint.
+            let tip = at(from_u + 0.32 * (1.0 - from_u));
+            let base = at(from_u + 0.22 * (1.0 - from_u));
+            let dx = tip[0] - base[0];
+            let dy = tip[1] - base[1];
+            let len = dx.hypot(dy);
+            if len > 0.06 {
+                let tip = a(v(head) + (v(tip) - v(head)) * 0.96);
+                for sign in [-1.0, 1.0] {
+                    let wing = [tip[0] - (dx + sign * dy) * 0.19 / len,
+                                tip[1] - (dy - sign * dx) * 0.19 / len, tip[2]];
+                    line(scene, wing, tip, 0.045 * live, ink);
+                }
+            }
             for k in 1..=STEPS {
                 let along = |k: f32| from_u + (1.0 - from_u) * k / STEPS as f32;
                 let u = along(k as f32);
@@ -2657,6 +2814,7 @@ impl Play {
             }
             let end = a(self.judge.hold_point(h, 1.0));
             let s = self.judge.radius * 0.35 * live;
+            scene.push(MeshId::Cube, end, [s * 2.1, s * 2.1, s * 0.35], self.face_head(end), ink);
             scene.push(MeshId::Gem, end, [s; 3], QUAT_ID, [colour[0], colour[1], colour[2], bright]);
             if let HoldState::Active { .. } = h.state {
                 let c = a(self.judge.hold_cursor(h, frame));
@@ -5589,9 +5747,30 @@ mod tests {
     }
 
     #[test]
+    fn song_hints_belong_to_the_player_and_begin_at_spawn() {
+        use pulsefire_game::tutorial::{stage_chart, Stage};
+        let mut profile = pulsefire_game::Profile::default();
+        let mut scene = Scene::default();
+        for (stage, bit) in [(Stage::Holds, 1), (Stage::Twins, 2), (Stage::Tough, 4)] {
+            let chart = stage_chart(stage, 2);
+            for first in [true, false] {
+                let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+                let frame = p.judge.targets()[0].frame - p.judge.approach_frames();
+                p.hints(frame - 1, &mut profile.hints, &mut scene);
+                assert!(!p.showed_hint());
+                p.hints(frame, &mut profile.hints, &mut scene);
+                assert_eq!(p.showed_hint(), first);
+                profile = pulsefire_game::Profile::parse(&profile.to_text()).unwrap();
+                assert_ne!(profile.hints & bit, 0);
+            }
+        }
+    }
+
+    #[test]
     fn holds_follow_trigger_and_aim_and_draw_a_tube() {
         let (p, scene) = run_hold(100_000);
         assert_eq!((p.score.ticks_held, p.score.holds_broken), (4, 0), "{:?}", p.score);
+        assert!(p.end_mark.is_some() && p.first_break.is_none());
         assert!(scene.lists[MeshId::Cube as usize].len() >= 12, "tube segments");
         // Let go half way: the hold breaks and the rest is dropped.
         // The recorded replay reproduces the run exactly.
@@ -5602,6 +5781,7 @@ mod tests {
         assert_eq!((p.score.ticks_held, p.score.ticks_dropped, p.score.holds_broken), (1, 3, 1), "{:?}", p.score);
         // A tap on the head (released next frame) also breaks it.
         let (p, _) = run_hold(48_000 + 533);
+        assert!(p.first_break.is_some() && p.end_mark.is_none());
         assert_eq!(p.score.holds_broken, 1);
     }
 
