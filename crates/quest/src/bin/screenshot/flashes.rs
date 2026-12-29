@@ -1,7 +1,6 @@
 //! How much of the view the music's light flashes, and how often, in every
 //! song: the measure photosensitivity guidelines use (WCAG 2.3.1). It
 //! allows three flashes a second, or more if they are small.
-use super::legible::luma;
 use super::*;
 use pulsefire::game::PulseTrack;
 
@@ -9,7 +8,7 @@ use pulsefire::game::PulseTrack;
 /// the darker side is under 0.8.
 const CHANGE: f32 = 0.1;
 const BRIGHT: f32 = 0.8;
-/// Ten degrees of the view in pixels, and how much of such a square may
+/// Approximately ten degrees at the centre of the view in pixels, and how much of such a square may
 /// flash more often than `OFTEN` times in a second.
 const WINDOW: usize = 77;
 const SHARE: f32 = 0.25;
@@ -44,22 +43,99 @@ pub(super) fn measure(cam: &mut Camera, _: &Path) {
                 let mut scene = Scene::default();
                 play.build_scene_with(frame, times[i], beat, Some(&pulses), true, &[HandPose::default(); 2], &mut scene);
                 let mut light = Vec::new();
-                cam.render(&scene, &eyes(), CLEAR, Some(|data: &[u8]| light.extend(data[..(EYE * EYE * 4) as usize].chunks_exact(4).map(luma))));
+                cam.render(&scene, &eyes(), CLEAR, Some(|data: &[u8]| light.extend(data.chunks_exact(4).map(luma))));
                 light
             });
             let [on, off] = &mut seen;
-            let flashes: Vec<bool> = on.iter().zip(off.iter()).map(|(a, b)| (a - b).abs() >= CHANGE && a.min(*b) < BRIGHT).collect();
-            let size = EYE as usize;
-            let view = flashes.iter().filter(|f| **f).count() as f32 / flashes.len() as f32;
-            let square = |x: usize, y: usize| (y..y + WINDOW).map(|y| flashes[y * size + x..][..WINDOW].iter().filter(|f| **f).count()).sum::<usize>();
-            let at = || (0..=size - WINDOW).step_by(WINDOW / 4);
-            let densest = at().flat_map(|y| at().map(move |x| (x, y))).map(|(x, y)| square(x, y)).max().unwrap_or(0) as f32 / (WINDOW * WINDOW) as f32;
+            let (view, densest) = coverage(on, off, EYE as usize, WINDOW);
             worst = (worst.0.max(view), worst.1.max(densest));
         }
-        println!("flashes {}: at most {most} a second, {:.1}% of the view, {:.0}% of the densest 10 degrees", spec.id, worst.0 * 100.0, worst.1 * 100.0);
+        println!("flashes {}: at most {most} a second, {:.1}% of the view, {:.0}% of the densest {WINDOW}px square", spec.id, worst.0 * 100.0, worst.1 * 100.0);
         if most > OFTEN && worst.1 >= SHARE {
             bad.push(spec.id);
         }
     }
     assert!(bad.is_empty(), "large flashes more than {OFTEN} times a second in {bad:?}");
+}
+
+// The screenshot target is R8G8B8A8_SRGB. Decode before comparing luminance.
+fn luma(rgb: &[u8]) -> f32 {
+    let linear = |c: u8| {
+        let v = f32::from(c) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+}
+
+// Readback packs the eyes consecutively. Never average one eye into the other.
+fn coverage(on: &[f32], off: &[f32], size: usize, width: usize) -> (f32, f32) {
+    let area = size * size;
+    assert_eq!(on.len(), area * VIEW_COUNT as usize);
+    assert_eq!(off.len(), on.len());
+    let mut view = 0;
+    let mut peak = 0;
+    for (a, b) in on.chunks_exact(area).zip(off.chunks_exact(area)) {
+        let mask: Vec<bool> = a.iter().zip(b).map(|(&x, &y)| (x - y).abs() >= CHANGE && x.min(y) < BRIGHT).collect();
+        view = view.max(mask.iter().filter(|&&v| v).count());
+        peak = peak.max(densest(&mask, size, width));
+    }
+    (view as f32 / area as f32, peak as f32 / (width * width) as f32)
+}
+
+// Slide by one pixel in both directions, including the bottom and right edges.
+// Rolling column sums keep the work linear in the number of pixels.
+fn densest(mask: &[bool], size: usize, width: usize) -> usize {
+    let mut columns = vec![0usize; size];
+    let mut peak = 0;
+    for y in 0..size {
+        for (x, col) in columns.iter_mut().enumerate() {
+            *col += usize::from(mask[y * size + x]);
+            if y >= width {
+                *col -= usize::from(mask[(y - width) * size + x]);
+            }
+        }
+        if y + 1 >= width {
+            let mut sum = columns[..width].iter().sum::<usize>();
+            peak = peak.max(sum);
+            for x in width..size {
+                sum = sum - columns[x - width] + columns[x];
+                peak = peak.max(sum);
+            }
+        }
+    }
+    peak
+}
+
+#[test]
+fn right_eye_corner_can_exceed_the_limit_alone() {
+    let n = EYE as usize;
+    let off = vec![0.0; 2 * n * n];
+    let mut on = off.clone();
+    for row in on[n * n..].chunks_mut(n).rev().take(20) {
+        row[n - WINDOW..].fill(1.0);
+    }
+    let (_, peak) = coverage(&on, &off, n, WINDOW);
+    assert_eq!(peak, 20.0 / WINDOW as f32);
+    assert!(peak > SHARE);
+}
+
+#[test]
+fn rolling_counts_match_all_squares() {
+    let mut seed = 42u32;
+    for n in 1..=24 {
+        let mask: Vec<bool> = (0..n * n).map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed >> 31 != 0
+        }).collect();
+        for w in 1..=n {
+            let mut expected = 0;
+            for y in 0..=n - w {
+                for x in 0..=n - w {
+                    let count = (y..y + w).map(|r| mask[r * n + x..][..w].iter().filter(|&&v| v).count()).sum::<usize>();
+                    expected = expected.max(count);
+                }
+            }
+            assert_eq!(densest(&mask, n, w), expected);
+        }
+    }
 }
