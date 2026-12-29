@@ -1967,6 +1967,12 @@ mod tests {
         for shot in [0, 1] {
             let mut t = Tutorial::warm_up(later_bits([Stage::Mines]), None).unwrap();
             s.mine_hit = shot;
+            // A warm-up may be tried again before it moves on.
+            for _ in 1..MAX_TRIES {
+                if shot == 1 {
+                    assert_eq!(t.finish(&s, 1.0), Verdict::Retry);
+                }
+            }
             assert_eq!(t.finish(&s, 1.0), Verdict::Done);
             assert_eq!(t.last_verdict(), Some(if shot == 0 { Verdict::Passed } else { Verdict::MovedOn }));
             assert_eq!(t.report.starts_with(b"MINES SHOT 1 NEED 0  NO PENALTY"), shot == 1);

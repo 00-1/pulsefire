@@ -29,7 +29,10 @@ pub(super) fn digits(cam: &mut Camera, out: &Path) {
             let tiles = scene.lists[MeshId::Tile as usize].clone();
             let bars: Vec<_> = tiles.iter().filter(|i| i.pos[2] == z && i.pos[1] < top).copied().collect();
             let edges: Vec<_> = tiles.iter().filter(|i| i.color == INK).copied().collect();
-            assert!(bars.len() > 4 && edges.len() >= bars.len(), "{}: {} bars, {} edges", spec.id, bars.len(), edges.len());
+            // Digits have an edge each; a word below them has one strip.
+            let backed = |b: &Instance| edges.iter().any(|e| (0..2).all(|a| (b.pos[a] - e.pos[a]).abs() + b.scale[a] / 2.0 < e.scale[a] / 2.0));
+            let bare = bars.iter().filter(|b| !backed(b)).count();
+            assert!(bars.len() > 4 && bare == 0, "{}: {} of {} bars with nothing dark behind them", spec.id, bare, bars.len());
             for (k, ratios) in ratios.iter_mut().enumerate() {
                 if k == 0 {
                     scene.lists[MeshId::Tile as usize].retain(|i| i.color != INK);
