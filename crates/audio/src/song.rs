@@ -1132,7 +1132,7 @@ pub struct Song {
 pub struct HitNotes {
     /// (song frame, MIDI note), one per melodic tick, by frame.
     melody: Vec<(i64, u8)>,
-    /// (song frame, MIDI note) per eighth: root, fifth, third, fifth.
+    /// (song frame, MIDI note) per eighth: a four-bar reply.
     chords: Vec<(i64, u8)>,
     /// Frames a lookup may be off by (5 ms).
     slack: i64,
@@ -1708,7 +1708,21 @@ impl Song {
             .bar_chords
             .iter()
             .enumerate()
-            .flat_map(|(b, c)| [c[0], c[2], c[1], c[2], c[0], c[2], c[1], c[2]].into_iter().enumerate().map(move |(i, n)| (b as u64 * BAR + i as u64 * BEAT / 2, n)))
+            .flat_map(|(b, c)| {
+                let line = [
+                    [0, 1, 2, 1, 0, 1, 2, 1],
+                    [0, 2, 1, 0, 1, 2, 1, 2],
+                    [1, 0, 1, 2, 1, 2, 3, 2],
+                    [3, 2, 3, 2, 1, 2, 0, 0],
+                ][b % 4];
+                line.into_iter().enumerate().map(move |(i, k)| {
+                    let n = if k == 3 {
+                        // Highest chord tone in the register after any key lift.
+                        c.map(|p| p + (86 - lift(b as u64 * BAR) - p) / 12 * 12).into_iter().max().unwrap()
+                    } else { c[k] };
+                    (b as u64 * BAR + i as u64 * BEAT / 2, n)
+                })
+            })
             .map(|(t, n)| (self.tempo.tick_to_frame(t, rate), HitNotes::fold(n + lift(t))))
             .collect();
         let climb = climb_tick.map(|t| (self.tempo.tick_to_frame(t, rate), self.spec.key_lift));

@@ -781,6 +781,10 @@ pub struct Play {
     streak_lost: f64,
     /// Display-clock seconds of the last Perfect or Great enemy hit.
     hit_glow: f64,
+    hit_strength: f32,
+    perfect_run: u8,
+    answer_beat: u64,
+    broken_phrase: Option<u64>,
     /// Beats within the flash exclusion window, fixed on the first draw.
     hit_window: std::cell::OnceCell<(f64, f64)>,
     /// The chart's tempo: how far a hit is from the music's accents.
@@ -910,6 +914,10 @@ impl Play {
             mine_hit: f64::MIN,
             streak_lost: f64::MIN,
             hit_glow: f64::MIN,
+            hit_strength: 1.0,
+            perfect_run: 0,
+            answer_beat: 16,
+            broken_phrase: None,
             hit_window: Default::default(),
             tempo: chart.tempo.clone(),
             heat: Heat::default(),
@@ -1298,6 +1306,16 @@ impl Play {
                 continue;
             }
             played = i + 1;
+            if matches!(o.judgement, Judgement::Miss | Judgement::MineHit) && !matches!(o.part, Part::Tick(_)) {
+                self.perfect_run = 0;
+                self.broken_phrase = Some(self.beat_of(o.target_frame) / 16);
+            } else if matches!(o.part, Part::Note | Part::Pip(_)) {
+                match o.judgement {
+                    Judgement::Perfect => self.perfect_run = self.perfect_run.saturating_add(1),
+                    Judgement::Great | Judgement::Good => self.perfect_run = 0,
+                    _ => {}
+                }
+            }
             // In WATCH, the viewer's clock cannot tell when all of the
             // recorded head samples have arrived. Use the judged outcome.
             // Live play normally answered this crossing at display time.
@@ -1368,6 +1386,7 @@ impl Play {
             self.boss_feels(&o, t, cues);
         }
         self.outcomes.truncate(played);
+        self.answer(now, cues);
         debug_assert!(presses.next().is_none());
         batch.clear();
         self.pending = batch;
@@ -1548,6 +1567,53 @@ impl Play {
         self.feedback_at(o, None, o.frame, false, t, cues);
     }
 
+    fn beat_of(&self, frame: i64) -> u64 {
+        (self.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate)) + 0.0001).floor() as u64
+    }
+
+    fn accent(&self, frame: i64) -> f32 {
+        if self.hit_notes.is_none() {
+            return 1.0;
+        }
+        let beat = self.tempo.beat_at_seconds(frame as f64 / f64::from(self.rate));
+        if (beat - beat.round()).abs() > 0.01 {
+            return 0.72;
+        }
+        match beat.round() as u64 % 4 {
+            0 => 1.0,
+            2 => 0.94,
+            _ => 0.84,
+        }
+    }
+
+    fn answer(&mut self, now: i64, cues: &mut Vec<Cue>) {
+        let Some(notes) = &self.hit_notes else { return };
+        let at = |b| self.tempo.tick_to_frame(b * u64::from(pulsefire_core::tempo::PPQ), self.rate);
+        let beat = self.answer_beat;
+        let end = at(beat);
+        if now < end || self.score.failed {
+            return;
+        }
+        self.answer_beat = (self.beat_of(now) / 16 + 1) * 16;
+        if now - end > i64::from(self.rate) / 16 || self.broken_phrase == Some(beat / 16 - 1) {
+            return;
+        }
+        let targets = self.judge.targets();
+        let first = targets.partition_point(|g| g.frame < at(beat - 16));
+        let mut played = false;
+        for (i, g) in targets.iter().enumerate().skip(first).take_while(|(_, g)| g.frame < end) {
+            if g.kind != NoteKind::Mine {
+                if !matches!(self.judge.state(i), TargetState::Done(Judgement::Perfect | Judgement::Great | Judgement::Good)) {
+                    return;
+                }
+                played = true;
+            }
+        }
+        if let (true, Some(note)) = (played, notes.at(end)) {
+            cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Answer, variant: Sfx::tuned_variant(note, 0), gain: 0.56, pan: 0.0 }));
+        }
+    }
+
     /// Multiplier tier of a hit just scored, 0 to 3 (x8).
     pub(crate) fn tier(&self) -> u32 {
         self.score.multiplier().ilog2()
@@ -1560,6 +1626,18 @@ impl Play {
         let variant = o.note_id.unwrap_or(0);
         let pitch = self.hit_notes.as_ref().and_then(|n| n.at(o.target_frame));
         let tuned = pitch.map_or(Sfx::hit_seed(variant), |n| Sfx::tuned_variant(n, variant));
+        let accent = self.accent(o.target_frame);
+        if let (Some(hand), Some(_)) = (o.hand, pitch) {
+            if matches!(o.part, Part::Note | Part::Break) || (matches!(o.part, Part::Tick(_)) && o.judgement == Judgement::Perfect) {
+                if let Some(h) = self.judge.holds().iter().find(|h| Some(h.id) == o.note_id) {
+                    let k = if let Part::Tick(k) = o.part { usize::from(k) } else { 0 };
+                    let next = h.ticks.get(k).copied().unwrap_or(now);
+                    let ms = if o.judgement == Judgement::Miss { 0 } else { ((next - now) * 1000 / i64::from(self.rate)).clamp(0, 800) as u16 };
+                    let sfx = Sfx::Beam { hand: hand as u8, ms };
+                    cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain: 0.55, variant: tuned }));
+                }
+            }
+        }
         match (o.part, o.judgement) {
             // Held tick: quiet pulse and light haptic (GAME_DESIGN §8).
             (Part::Tick(k), Judgement::Perfect) => {
@@ -1746,6 +1824,13 @@ impl Play {
                 _ => variant,
             };
             cues.push(Cue::Sfx(SfxCmd { sfx, pan, gain, variant }));
+            if pitch.is_some() && matches!(o.judgement, Judgement::Perfect | Judgement::Great) {
+                let left = o.hand == Some(Hand::Left);
+                let layers = (self.perfect_run / 3).min(2);
+                let weight = if o.judgement == Judgement::Perfect { 1.0 } else { 0.52 };
+                let sfx = Sfx::Stroke { left, layers };
+                cues.push(Cue::Sfx(SfxCmd { sfx, pan: if left { -0.28 } else { 0.28 }, gain: gain * accent * weight, variant: tuned }));
+            }
             if graded && form == Form::Splitter {
                 cues.push(Cue::Sfx(SfxCmd { sfx: Sfx::Split, pan, gain: 0.7 * gain, variant: tuned }));
             }
@@ -1802,6 +1887,9 @@ impl Play {
             if pip && !matches!(form, Form::Armour { left: 0 }) {
                 amplitude *= 0.8;
             }
+            if matches!(o.judgement, Judgement::Perfect | Judgement::Great) {
+                amplitude *= 0.5 + 0.5 * accent;
+            }
             cues.push(Cue::Haptic { hand: h as usize, amplitude, ms });
             self.last_hit[h as usize] = t;
             if twin.is_some() {
@@ -1815,6 +1903,7 @@ impl Play {
             // Only a graded shot can retrigger the lights.
             if matches!(o.judgement, Judgement::Perfect | Judgement::Great) && t - self.hit_glow >= hit_glow::GAP {
                 self.hit_glow = t;
+                self.hit_strength = accent;
                 self.hit_window.take();
             }
             // The creatures around it flinch, further from a mine's blast.
@@ -2103,7 +2192,7 @@ impl Play {
         let track = pulses.filter(|_| !calm).map(|p| &p.show);
         // Leave the musical pulse alone for mines, obstacles and the HUD.
         let hit = match pulses {
-            Some(p) if track.is_some() && self.fail_t.is_none() => hit_glow::between(t - self.hit_glow, beat, &self.hit_window, &self.tempo, p.accents()),
+            Some(p) if track.is_some() && self.fail_t.is_none() => self.hit_strength * hit_glow::between(t - self.hit_glow, beat, &self.hit_window, &self.tempo, p.accents()),
             _ => 0.0,
         };
         let ride = if calm { 0.0 } else { self.tempo.even_beat_at_seconds(frame as f64 / f64::from(self.rate)) };
@@ -3610,6 +3699,44 @@ mod tests {
     }
 
     #[test]
+    fn the_drum_builds_again_after_a_miss_but_the_phrase_does_not_answer() {
+        let song = pulsefire_audio::Song::generate(pulsefire_audio::song::CATALOGUE[1]);
+        let mut text = String::from("pulsefire-chart 1\nsong t\nseed 0x1\ndifficulty normal\nppq 480\ntempo 0 100.0\n");
+        for i in 1..=8 {
+            text.push_str(&format!("tap {} {i} any d2\n", i * 480));
+        }
+        let chart = Chart::parse(&text).unwrap();
+        for miss in [false, true] {
+            let mut p = Play::new(&chart, RATE, [0.0, 1.6, 0.0]);
+            p.tune(&Arc::new(song.hit_notes(RATE)));
+            let mut cues = Vec::new();
+            for i in 0..8 {
+                let f = p.judge.targets()[i].frame;
+                if !miss || i != 3 {
+                    p.shoot(f, Hand::Right, aim_at(&p, i, f), f as f64 / RATE as f64, &mut cues);
+                }
+                p.update(f, f as f64 / RATE as f64, &mut cues);
+                p.update(f + 12000, (f + 12000) as f64 / RATE as f64, &mut cues);
+            }
+            let end = chart.tempo.tick_to_frame(16 * 480, RATE);
+            for f in [end, end + 1] { p.update(f, 10.0, &mut cues); }
+            let mut layers = Vec::new();
+            let mut answers = 0;
+            for c in cues {
+                if let Cue::Sfx(cmd) = c {
+                    match cmd.sfx {
+                        Sfx::Stroke { layers: k, .. } => layers.push(k),
+                        Sfx::Answer => answers += 1,
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!(answers, usize::from(!miss));
+            assert_eq!(layers, if miss { vec![0,0,1,0,0,1,1] } else { vec![0,0,1,1,1,2,2,2] });
+        }
+    }
+
+    #[test]
     fn perfect_impact_builds_with_each_multiplier_tier() {
         let mut p = play();
         let pos = Vec3 { x: 0.0, y: 1.6, z: -7.0 };
@@ -5014,7 +5141,7 @@ mod tests {
             let o = Outcome { note_id: Some(id), judgement, error: 0, hand: Some(Hand::Right), frame: tg.frame, target_frame: tg.frame, pos: p.judge.position(&tg, tg.frame), part, bullseye: false };
             let mut cues = Vec::new();
             p.feedback(&o, 1.0, &mut cues);
-            cues.into_iter().find_map(|c| if let Cue::Sfx(s) = c { Some(s.variant) } else { None }).unwrap()
+            cues.into_iter().find_map(|c| if let Cue::Sfx(s) = c { (!matches!(s.sfx, Sfx::Beam { .. })).then_some(s.variant) } else { None }).unwrap()
         };
         let tuned = Sfx::tuned_variant(pitch, tg.id);
         assert_eq!(sound(Part::Tick(1), Judgement::Perfect, tg.id), Sfx::hold_tick(tuned, 1, 4));
